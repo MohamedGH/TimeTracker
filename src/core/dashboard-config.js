@@ -224,7 +224,7 @@ export const DASHBOARD_PRESETS = Object.freeze([
       },
       { id: 'w-map', kind: 'map', width: 'full', visible: true },
       { id: 'w-tree', kind: 'categoryTree', width: 'full', visible: true },
-      { id: 'w-insights', kind: 'insights', width: 'full', visible: true },
+      { id: 'w-insights', kind: 'insights', width: 'full', visible: false },
     ],
   },
   {
@@ -309,7 +309,7 @@ export const DASHBOARD_PRESETS = Object.freeze([
         width: 'half',
         visible: true,
       },
-      { id: 'w-insights', kind: 'insights', width: 'full', visible: true },
+      { id: 'w-insights', kind: 'insights', width: 'full', visible: false },
     ],
   },
   {

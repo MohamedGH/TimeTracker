@@ -61,8 +61,9 @@ export function buildCategoryActivityTree({
 
   // Group activities & entries per categoryId
   const activityMapByCat = new Map();
+  const savedActivityById = new Map(safeActivities.filter(a => a?.id).map(a => [a.id, a]));
 
-  const ensureActivityBucket = (catKey, activityName, savedId = null) => {
+  const ensureActivityBucket = (catKey, activityName, savedId = null, parentId = null) => {
     const trimmed = String(activityName || '').trim();
     if (!trimmed) return null;
     if (!activityMapByCat.has(catKey)) activityMapByCat.set(catKey, new Map());
@@ -73,6 +74,7 @@ export function buildCategoryActivityTree({
       catActivities.set(key, {
         id: savedId ? `activity:${savedId}` : `activity:${catKey}:${key}`,
         rawId: savedId,
+        parentId: parentId || null,
         label: trimmed,
         categoryId: catKey === '__uncategorized__' ? null : catKey,
         totalMins: 0,
@@ -80,9 +82,15 @@ export function buildCategoryActivityTree({
         sessions: [],
         isSaved: Boolean(savedId),
       });
-    } else if (savedId && !catActivities.get(key).rawId) {
-      catActivities.get(key).rawId = savedId;
-      catActivities.get(key).isSaved = true;
+    } else {
+      const existing = catActivities.get(key);
+      if (savedId && !existing.rawId) {
+        existing.rawId = savedId;
+        existing.isSaved = true;
+      }
+      if (parentId && !existing.parentId) {
+        existing.parentId = parentId;
+      }
     }
 
     return catActivities.get(key);
@@ -93,7 +101,7 @@ export function buildCategoryActivityTree({
     const catKey = act.categoryId && categoryMap.has(act.categoryId)
       ? act.categoryId
       : (act.cat && categoryMap.has(act.cat) ? act.cat : '__uncategorized__');
-    ensureActivityBucket(catKey, label, act.id);
+    ensureActivityBucket(catKey, label, act.id, act.parentId || null);
   }
 
   for (const entry of safeEntries) {
@@ -101,7 +109,7 @@ export function buildCategoryActivityTree({
     const catKey = entry.categoryId && categoryMap.has(entry.categoryId)
       ? entry.categoryId
       : '__uncategorized__';
-    const bucket = ensureActivityBucket(catKey, label, null);
+    const bucket = ensureActivityBucket(catKey, label, null, null);
     if (!bucket) continue;
     const mins = Math.max(0, Number(entry.mins) || 0);
     bucket.totalMins += mins;
@@ -118,6 +126,71 @@ export function buildCategoryActivityTree({
     });
   }
 
+  const buildActivityTreeNodes = (rawActivities = [], nodeColor = '#948C7E', resolvedCategoryId = null) => {
+    const byRawId = new Map();
+    for (const act of rawActivities) {
+      if (act.rawId) byRawId.set(act.rawId, act);
+    }
+
+    const childBucketsByParentId = new Map();
+    const rootBuckets = [];
+
+    for (const act of rawActivities) {
+      const pId = act.parentId;
+      if (pId && pId !== act.rawId && byRawId.has(pId)) {
+        if (!childBucketsByParentId.has(pId)) childBucketsByParentId.set(pId, []);
+        childBucketsByParentId.get(pId).push(act);
+      } else {
+        rootBuckets.push(act);
+      }
+    }
+
+    const buildNode = (act, visited = new Set()) => {
+      const nodeKey = act.rawId || act.id;
+      if (visited.has(nodeKey)) return null;
+      const nextVisited = new Set(visited);
+      nextVisited.add(nodeKey);
+
+      const childActivityNodes = (act.rawId ? (childBucketsByParentId.get(act.rawId) || []) : [])
+        .map(child => buildNode(child, nextVisited))
+        .filter(Boolean)
+        .sort((a, b) => b.totalMins - a.totalMins || b.sessionCount - a.sessionCount || a.label.localeCompare(b.label, 'fr'));
+
+      const sortedSessions = [...act.sessions]
+        .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.start || '').localeCompare(a.start || ''))
+        .slice(0, 6)
+        .map(s => ({ ...s, color: nodeColor }));
+
+      const subMins = childActivityNodes.reduce((sum, ch) => sum + (ch.totalMins || 0), 0);
+      const subSessions = childActivityNodes.reduce((sum, ch) => sum + (ch.sessionCount || 0), 0);
+      const totalMins = act.totalMins + subMins;
+      const sessionCount = act.sessionCount + subSessions;
+      const descendantActivities = childActivityNodes.reduce((sum, ch) => sum + 1 + (ch.descendantActivities || 0), 0);
+
+      return {
+        id: act.id,
+        activityId: act.rawId || null,
+        parentId: act.parentId && savedActivityById.has(act.parentId) ? act.parentId : null,
+        type: TREE_NODE_TYPES.ACTIVITY,
+        label: act.label,
+        categoryId: resolvedCategoryId,
+        color: nodeColor,
+        directMins: act.totalMins,
+        totalMins,
+        formattedDuration: formatDuration(totalMins),
+        sessionCount,
+        descendantActivities,
+        isSaved: act.isSaved,
+        children: [...childActivityNodes, ...sortedSessions],
+      };
+    };
+
+    return rootBuckets
+      .map(act => buildNode(act))
+      .filter(Boolean)
+      .sort((a, b) => b.totalMins - a.totalMins || b.sessionCount - a.sessionCount || a.label.localeCompare(b.label, 'fr'));
+  };
+
   // Recursive category node builder
   const buildCategoryNode = (cat, visited = new Set()) => {
     if (visited.has(cat.id)) return null;
@@ -130,33 +203,13 @@ export function buildCategoryActivityTree({
 
     const catColor = cat.color || '#948C7E';
     const rawActivities = [...(activityMapByCat.get(cat.id)?.values() || [])];
-
-    const activityNodes = rawActivities
-      .sort((a, b) => b.totalMins - a.totalMins || b.sessionCount - a.sessionCount || a.label.localeCompare(b.label, 'fr'))
-      .map(act => {
-        const sortedSessions = [...act.sessions]
-          .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.start || '').localeCompare(a.start || ''))
-          .slice(0, 6);
-
-        return {
-          id: act.id,
-          activityId: act.rawId || null,
-          type: TREE_NODE_TYPES.ACTIVITY,
-          label: act.label,
-          categoryId: cat.id,
-          color: catColor,
-          totalMins: act.totalMins,
-          formattedDuration: formatDuration(act.totalMins),
-          sessionCount: act.sessionCount,
-          isSaved: act.isSaved,
-          children: sortedSessions.map(s => ({ ...s, color: catColor })),
-        };
-      });
+    const activityNodes = buildActivityTreeNodes(rawActivities, catColor, cat.id);
 
     const allChildren = [...subCats, ...activityNodes];
     const totalMins = allChildren.reduce((sum, child) => sum + (child.totalMins || 0), 0);
     const sessionCount = allChildren.reduce((sum, child) => sum + (child.sessionCount || 0), 0);
-    const activityCount = subCats.reduce((sum, c) => sum + c.activityCount, 0) + activityNodes.length;
+    const localActivityCount = activityNodes.reduce((sum, a) => sum + 1 + (a.descendantActivities || 0), 0);
+    const activityCount = subCats.reduce((sum, c) => sum + c.activityCount, 0) + localActivityCount;
 
     if (!includeEmptyCategories && allChildren.length === 0 && totalMins === 0) {
       return null;
@@ -186,24 +239,11 @@ export function buildCategoryActivityTree({
   const uncategorizedActivities = [...(activityMapByCat.get('__uncategorized__')?.values() || [])];
   if (uncategorizedActivities.length > 0) {
     const uncatColor = '#8B93A1';
-    const uncatNodes = uncategorizedActivities
-      .sort((a, b) => b.totalMins - a.totalMins || a.label.localeCompare(b.label, 'fr'))
-      .map(act => ({
-        id: act.id,
-        activityId: act.rawId || null,
-        type: TREE_NODE_TYPES.ACTIVITY,
-        label: act.label,
-        categoryId: null,
-        color: uncatColor,
-        totalMins: act.totalMins,
-        formattedDuration: formatDuration(act.totalMins),
-        sessionCount: act.sessionCount,
-        isSaved: act.isSaved,
-        children: [...act.sessions].slice(0, 6).map(s => ({ ...s, color: uncatColor })),
-      }));
+    const uncatNodes = buildActivityTreeNodes(uncategorizedActivities, uncatColor, null);
 
     const uncatTotal = uncatNodes.reduce((s, a) => s + a.totalMins, 0);
     const uncatSessions = uncatNodes.reduce((s, a) => s + a.sessionCount, 0);
+    const uncatCount = uncatNodes.reduce((s, a) => s + 1 + (a.descendantActivities || 0), 0);
 
     rootChildren.push({
       id: 'category:__uncategorized__',
@@ -216,7 +256,7 @@ export function buildCategoryActivityTree({
       totalMins: uncatTotal,
       formattedDuration: formatDuration(uncatTotal),
       sessionCount: uncatSessions,
-      activityCount: uncatNodes.length,
+      activityCount: uncatCount,
       children: uncatNodes,
     });
   }

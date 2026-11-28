@@ -118,7 +118,7 @@ describe('Insights & viaTimer UI integration', () => {
     root.remove();
   });
 
-  it('displays separated business and behavioral sections with provenance and respects denied consent', () => {
+  it('displays separated business and behavioral sections on the dedicated insights page and respects denied consent', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     window.localStorage.setItem('time-analytics-consent', 'false');
@@ -140,6 +140,13 @@ describe('Insights & viaTimer UI integration', () => {
       authClient: { isConfigured: () => true, signOut: vi.fn() },
     });
 
+    // Dashboard hides Insights by default now that it has its own dedicated page
+    expect(root.querySelector('[data-insights-card]')).toBeFalsy();
+
+    // Navigate via Side Rail to dedicated Observations & Suggestions personnalisées page
+    root.querySelector('#nav-insights').click();
+    expect(state.tab).toBe('insights');
+
     const businessSection = root.querySelector('[data-insights-section="business"]');
     const behaviorSection = root.querySelector('[data-insights-section="behavior"]');
     expect(businessSection).toBeTruthy();
@@ -159,9 +166,9 @@ describe('Insights & viaTimer UI integration', () => {
     root.remove();
   });
 
-  it('runs pattern detection cleanly, updates dashboard hypotheses without infinite loops, and avoids redundant runs on period switch', async () => {
+  it('runs pattern detection cleanly on the dedicated insights page without infinite loops, and avoids redundant runs on dashboard period switch', async () => {
     setConsentStatus(true);
-    window.location.hash = '#dashboard';
+    window.location.hash = '#insights';
 
     const store = createEventStore();
     for (const [session, baseTs] of [['s1', 1000], ['s2', 10_000]]) {
@@ -178,7 +185,7 @@ describe('Insights & viaTimer UI integration', () => {
 
     const ui = createUI({
       root,
-      state: createBaseState({ tab: 'dashboard' }),
+      state: createBaseState({ tab: 'insights' }),
       persist: vi.fn().mockResolvedValue(undefined),
       authClient: { isConfigured: () => true, signOut: vi.fn() },
     });
@@ -191,7 +198,8 @@ describe('Insights & viaTimer UI integration', () => {
 
     expect(listSpy).toHaveBeenCalledTimes(1);
 
-    // Switching dashboard periods must NOT re-trigger pattern detection unnecessarily
+    // Switching to dashboard and changing dashboard periods must NOT re-trigger pattern detection
+    root.querySelector('#nav-dashboard').click();
     root.querySelector('[data-behavior-target="dashboard-period-30"]').click();
     await new Promise(resolve => setTimeout(resolve, 30));
     expect(listSpy).toHaveBeenCalledTimes(1);

@@ -33,8 +33,167 @@ export function findSavedActivityMatch(activities = [], { activityId = null, lab
   return safe.find(item => normalizeKey(activityLabel(item)) === key) || null;
 }
 
+export function getActivityChildren(activities = [], parentId = null) {
+  const safe = Array.isArray(activities) ? activities : [];
+  const targetParent = parentId || null;
+  return safe.filter(item => (item?.parentId || null) === targetParent);
+}
+
+export function getActivityRoots(activities = []) {
+  const safe = Array.isArray(activities) ? activities : [];
+  const ids = new Set(safe.map(item => item?.id).filter(Boolean));
+  return safe.filter(item => !item?.parentId || !ids.has(item.parentId) || item.parentId === item.id);
+}
+
+export function getActivityAncestors(activities = [], activityId) {
+  const safe = Array.isArray(activities) ? activities : [];
+  const byId = new Map(safe.filter(item => item?.id).map(item => [item.id, item]));
+  const result = [];
+  const visited = new Set([activityId]);
+  let current = byId.get(activityId);
+  while (current?.parentId && !visited.has(current.parentId)) {
+    visited.add(current.parentId);
+    const parent = byId.get(current.parentId);
+    if (!parent) break;
+    result.unshift(parent);
+    current = parent;
+  }
+  return result;
+}
+
+export function getActivityDescendants(activities = [], activityId) {
+  const safe = Array.isArray(activities) ? activities : [];
+  if (!activityId) return [];
+  const childrenByParent = new Map();
+  for (const item of safe) {
+    if (!item?.id) continue;
+    const pKey = item.parentId || null;
+    if (!childrenByParent.has(pKey)) childrenByParent.set(pKey, []);
+    childrenByParent.get(pKey).push(item);
+  }
+  const result = [];
+  const visited = new Set([activityId]);
+  const queue = [activityId];
+  while (queue.length) {
+    const parentId = queue.shift();
+    for (const child of childrenByParent.get(parentId) || []) {
+      if (!child?.id || visited.has(child.id)) continue;
+      visited.add(child.id);
+      result.push(child);
+      queue.push(child.id);
+    }
+  }
+  return result;
+}
+
+export function wouldActivityCreateCycle(activities = [], activityId, newParentId) {
+  if (!newParentId) return false;
+  if (!activityId) return false;
+  if (activityId === newParentId) return true;
+  return getActivityDescendants(activities, activityId).some(item => item.id === newParentId);
+}
+
+export function formatActivityHierarchyPath(activities = [], activityId, separator = ' › ') {
+  const safe = Array.isArray(activities) ? activities : [];
+  const self = safe.find(item => item?.id === activityId);
+  if (!self) return '';
+  return [...getActivityAncestors(safe, activityId), self]
+    .map(item => activityLabel(item))
+    .filter(Boolean)
+    .join(separator);
+}
+
+export function deleteSavedActivityState(activities = [], activityId) {
+  const safe = Array.isArray(activities) ? activities : [];
+  if (!activityId) return safe;
+  const target = safe.find(item => item?.id === activityId);
+  const fallbackParentId = target?.parentId || null;
+  return safe
+    .filter(item => item?.id !== activityId)
+    .map(item => {
+      if ((item?.parentId || null) !== activityId) return item;
+      const next = { ...item };
+      if (fallbackParentId && fallbackParentId !== item.id) {
+        next.parentId = fallbackParentId;
+      } else {
+        delete next.parentId;
+      }
+      return next;
+    });
+}
+
 /**
- * Updates an activity's label, category, and optional start/end content across saved activities,
+ * Computes direct and rolled-up durations/counts for every saved activity.
+ * Parent activity totalMins = directMins + sum(all descendant sub-activities' directMins).
+ * Pure function: ({ activities, entries }) -> Map<string, Rollup>
+ */
+export function computeActivityRollups({ activities = [], entries = [] } = {}) {
+  const safeActivities = Array.isArray(activities) ? activities.filter(item => item?.id) : [];
+  const safeEntries = Array.isArray(entries) ? entries : [];
+
+  const byExactKey = new Map();
+  const byLabel = new Map();
+  for (const act of safeActivities) {
+    const lbl = normalizeKey(activityLabel(act));
+    if (!lbl) continue;
+    const cat = act.categoryId ?? act.cat ?? null;
+    const composite = `${cat || ''}::${lbl}`;
+    if (!byExactKey.has(composite)) byExactKey.set(composite, act);
+    if (!byLabel.has(lbl)) byLabel.set(lbl, act);
+  }
+
+  const directStats = new Map(
+    safeActivities.map(act => [act.id, { directMins: 0, directCount: 0 }])
+  );
+
+  for (const entry of safeEntries) {
+    const lbl = normalizeKey(entry?.activity);
+    if (!lbl) continue;
+    const cat = entry?.categoryId ?? entry?.cat ?? null;
+    const matched = byExactKey.get(`${cat || ''}::${lbl}`) || byLabel.get(lbl) || null;
+    if (!matched) continue;
+    const bucket = directStats.get(matched.id);
+    if (!bucket) continue;
+    bucket.directMins += Math.max(0, Number(entry?.mins) || 0);
+    bucket.directCount += 1;
+  }
+
+  const rollups = new Map();
+  for (const act of safeActivities) {
+    const direct = directStats.get(act.id) || { directMins: 0, directCount: 0 };
+    const directChildren = getActivityChildren(safeActivities, act.id);
+    const descendants = getActivityDescendants(safeActivities, act.id);
+    let subMins = 0;
+    let subCount = 0;
+    for (const desc of descendants) {
+      const descStats = directStats.get(desc.id);
+      if (!descStats) continue;
+      subMins += descStats.directMins;
+      subCount += descStats.directCount;
+    }
+    const totalMins = direct.directMins + subMins;
+    const totalCount = direct.directCount + subCount;
+    rollups.set(act.id, {
+      id: act.id,
+      directMins: direct.directMins,
+      directCount: direct.directCount,
+      subMins,
+      subCount,
+      totalMins,
+      totalCount,
+      directAvgMins: direct.directCount > 0 ? Math.round(direct.directMins / direct.directCount) : null,
+      totalAvgMins: totalCount > 0 ? Math.round(totalMins / totalCount) : null,
+      childrenCount: directChildren.length,
+      descendantsCount: descendants.length,
+      hasChildren: directChildren.length > 0,
+    });
+  }
+
+  return rollups;
+}
+
+/**
+ * Updates an activity's label, category, parentId, and optional start/end content across saved activities,
  * time entries, and any matching active timer.
  * Pure function: (stateSlice, editPayload) -> nextStateSlice
  */
@@ -46,6 +205,7 @@ export function updateActivityAndEntries(
     oldCategoryId = null,
     newLabel,
     newCategoryId = null,
+    newParentId = undefined,
     content = undefined,
     startContent = undefined,
     endContent = undefined,
@@ -66,6 +226,14 @@ export function updateActivityAndEntries(
   const nextStartContent = hasStartContentUpdate ? cleanContent(startContent) : undefined;
   const nextEndContent = hasEndContentUpdate ? cleanContent(endContent) : undefined;
 
+  const hasParentUpdate = newParentId !== undefined;
+  const resolvedParentId = hasParentUpdate
+    ? (newParentId ? String(newParentId).trim() : null)
+    : undefined;
+  if (hasParentUpdate && activityId && resolvedParentId && wouldActivityCreateCycle(activities, activityId, resolvedParentId)) {
+    throw new Error('Une activité ne peut pas être placée dans l’une de ses sous-activités.');
+  }
+
   let matchedSaved = false;
   const updatedActivities = (Array.isArray(activities) ? activities : []).map(item => {
     const itemCat = item.categoryId ?? item.cat ?? null;
@@ -83,6 +251,13 @@ export function updateActivityAndEntries(
         label: trimmedLabel,
         categoryId: nextCat,
       };
+      if (hasParentUpdate) {
+        if (resolvedParentId && resolvedParentId !== item.id) {
+          updated.parentId = resolvedParentId;
+        } else {
+          delete updated.parentId;
+        }
+      }
       if (hasContentUpdate) {
         if (nextContent) updated.content = nextContent;
         else delete updated.content;
@@ -701,11 +876,28 @@ export function mergeActivitiesState(
     nextActivitiesRaw.push(...safeActivities);
   }
 
-  // Ensure uniqueness by (normalizedLabel, categoryId)
+  // Reparent any sub-activities that pointed to a merged source activity
+  const survivingTargetId = targetSavedItem?.id || sourceSavedItems[0]?.id || null;
+  const reparentedActivitiesRaw = nextActivitiesRaw.map(item => {
+    if (!item?.parentId || !sourceIds.has(item.parentId)) return item;
+    const next = { ...item };
+    if (
+      survivingTargetId
+      && survivingTargetId !== item.id
+      && !wouldActivityCreateCycle(nextActivitiesRaw, item.id, survivingTargetId)
+    ) {
+      next.parentId = survivingTargetId;
+    } else {
+      delete next.parentId;
+    }
+    return next;
+  });
+
+  // Ensure uniqueness by (normalizedLabel, categoryId, parentId)
   const seenKeys = new Set();
   const nextActivities = [];
-  for (const item of nextActivitiesRaw) {
-    const k = buildActivityCompositeKey(activityLabel(item), item.categoryId ?? item.cat ?? null);
+  for (const item of reparentedActivitiesRaw) {
+    const k = `${buildActivityCompositeKey(activityLabel(item), item.categoryId ?? item.cat ?? null)}::${item.parentId || ''}`;
     if (seenKeys.has(k)) continue;
     seenKeys.add(k);
     nextActivities.push(item);

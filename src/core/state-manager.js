@@ -10,7 +10,11 @@ import { today } from './time.js';
 import { createDefaultQuickTilesConfig } from './mobile/quick-tiles.js';
 import { normalizeLocation, stripEntryGeoLocations } from './geo/geo-location.js';
 import { mergeCategoriesState } from '../state/category-actions.js';
-import { mergeActivitiesState, findSavedActivityMatch } from '../state/activity-actions.js';
+import {
+  mergeActivitiesState,
+  findSavedActivityMatch,
+  deleteSavedActivityState,
+} from '../state/activity-actions.js';
 import { splitTimeEntryState } from '../state/entry-actions.js';
 import {
   startAsyncTimerInList,
@@ -619,6 +623,7 @@ export function appReducer(state, action) {
         id = crypto.randomUUID(),
         label,
         categoryId = null,
+        parentId = null,
         content = '',
         startContent = '',
         endContent = '',
@@ -626,6 +631,7 @@ export function appReducer(state, action) {
       const cleanContent = typeof content === 'string' ? content.trim() : '';
       const cleanStart = typeof startContent === 'string' ? startContent.trim() : '';
       const cleanEnd = typeof endContent === 'string' ? endContent.trim() : '';
+      const cleanParentId = typeof parentId === 'string' && parentId.trim() && parentId !== id ? parentId.trim() : null;
       const newActivity = {
         id,
         label: String(label).trim(),
@@ -633,13 +639,21 @@ export function appReducer(state, action) {
         useCount: 1,
         lastUsedAt: new Date().toISOString(),
         avgDurationMins: null,
+        ...(cleanParentId ? { parentId: cleanParentId } : {}),
         ...(cleanContent ? { content: cleanContent } : {}),
         ...(cleanStart ? { startContent: cleanStart } : {}),
         ...(cleanEnd ? { endContent: cleanEnd } : {}),
       };
       return {
         ...state,
-        activities: [...state.activities.filter(a => (a.label || a.activity) !== newActivity.label), newActivity],
+        activities: [
+          ...state.activities.filter(a => !(
+            (a.label || a.activity) === newActivity.label
+            && (a.categoryId ?? null) === (categoryId ?? null)
+            && (a.parentId ?? null) === (cleanParentId ?? null)
+          )),
+          newActivity,
+        ],
       };
     }
 
@@ -648,7 +662,7 @@ export function appReducer(state, action) {
       const record = target ? createTrashRecord({ kind: TRASH_ITEM_KINDS.ACTIVITY, item: target }) : null;
       return {
         ...state,
-        activities: state.activities.filter(a => a.id !== action.payload),
+        activities: deleteSavedActivityState(state.activities, action.payload),
         deletedItems: record ? pushTrashRecord(state.deletedItems, record) : (state.deletedItems || []),
       };
     }

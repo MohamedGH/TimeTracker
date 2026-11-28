@@ -93,6 +93,9 @@ export async function createAppState() {
           const startContent = typeof a.startContent === 'string' ? a.startContent.trim() : '';
           const endContent = typeof a.endContent === 'string' ? a.endContent.trim() : '';
           const defaultTargetMins = normalizeTargetMins(a.defaultTargetMins);
+          const parentId = typeof a.parentId === 'string' && a.parentId.trim() && a.parentId !== a.id
+            ? a.parentId.trim()
+            : null;
           return stampItem({
             id: a.id,
             label: String(a.label || a.name || a.activity || '').trim(),
@@ -100,6 +103,7 @@ export async function createAppState() {
             useCount: Number.isFinite(a.useCount) ? Math.max(0, a.useCount) : 1,
             lastUsedAt: a.lastUsedAt || null,
             avgDurationMins: Number.isFinite(a.avgDurationMins) ? Math.max(0, a.avgDurationMins) : null,
+            ...(parentId ? { parentId } : {}),
             ...(a.isAsync ? { isAsync: true } : {}),
             ...(defaultTargetMins ? { defaultTargetMins } : {}),
             ...(content ? { content } : {}),

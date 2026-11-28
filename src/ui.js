@@ -105,6 +105,12 @@ import {
   mergeActivitiesState,
   collectMergeableActivities,
   findSavedActivityMatch,
+  getActivityChildren,
+  getActivityRoots,
+  wouldActivityCreateCycle,
+  formatActivityHierarchyPath,
+  computeActivityRollups,
+  deleteSavedActivityState,
 } from './state/activity-actions.js';
 import {
   splitTimeEntryState,
@@ -359,6 +365,7 @@ export function createUI({
   let entriesDateFilter = 'all'; // 'all' | 'today'
   let activitySearchQuery = '';
   let savedActivitiesFilterQuery = '';
+  const collapsedActivityIds = new Set();
   let lastCompletedEndPrompt = null;
   let appUsageConfigOpen = false;
   let lastAppUsageInteractionTs = 0;
@@ -1072,11 +1079,13 @@ export function createUI({
     };
   }
 
-  function openActivityCreateModal(categoryId = null) {
+  function openActivityCreateModal(categoryId = null, parentId = null) {
+    const parentAct = parentId ? state.activities.find(a => a.id === parentId) : null;
     state.modal = {
       type: 'activity',
       mode: 'create',
-      categoryId: categoryId || state.categories[0]?.id || null,
+      categoryId: categoryId ?? parentAct?.categoryId ?? state.categories[0]?.id ?? null,
+      parentId: parentAct?.id || null,
       content: '',
       startContent: '',
       endContent: '',
@@ -1097,6 +1106,7 @@ export function createUI({
       oldCategoryId: categoryId ?? saved?.categoryId ?? null,
       label: label || saved?.label || '',
       categoryId: categoryId ?? saved?.categoryId ?? null,
+      parentId: saved?.parentId || null,
       content: saved?.content || '',
       startContent: saved?.startContent || '',
       endContent: saved?.endContent || '',
@@ -2023,6 +2033,7 @@ export function createUI({
       state.tab === 'templates' ? renderWidgetSubpage('templates', templatesCard()) :
       state.tab === 'activities' ? renderWidgetSubpage('activities', activitiesCard()) :
       state.tab === 'entries' ? entriesPage() :
+      state.tab === 'insights' ? renderWidgetSubpage('insights', insightsCard()) :
       state.tab === 'data' ? dataPage() :
       state.tab === 'sync' ? renderWidgetSubpage('sync', syncCard()) :
       state.tab === 'account' ? renderWidgetSubpage('account', accountCard()) :
@@ -2348,6 +2359,11 @@ export function createUI({
       <path d="M3 3v5h5"/>
       <path d="M12 7v5l4 2"/>
     </svg>`,
+    insights: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9 18h6"/>
+      <path d="M10 22h4"/>
+      <path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/>
+    </svg>`,
     data: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
       <ellipse cx="12" cy="5" rx="9" ry="3"/>
       <path d="M3 5v14a9 3 0 0 0 18 0V5"/>
@@ -2616,6 +2632,14 @@ export function createUI({
     if (pageId === 'entries') {
       const n = state.entries?.length || 0;
       return `${n} session${n > 1 ? 's' : ''}`;
+    }
+    if (pageId === 'insights') {
+      const candidates = isConsentGranted() && getBehaviorTracking()
+        ? getFeatureCandidates({ limit: 4 }).length
+        : 0;
+      return candidates > 0
+        ? `Habitudes · ${candidates} piste${candidates > 1 ? 's' : ''} locale${candidates > 1 ? 's' : ''}`
+        : 'Habitudes & suggestions locales';
     }
     if (pageId === 'data') {
       const trashCount = state.deletedItems?.length || 0;
@@ -3085,6 +3109,7 @@ export function createUI({
     const todayStr = today();
     const summary = buildTodaySummary({
       entries: state.entries,
+      activities: state.activities,
       categories: state.categories,
       activeTimer: state.activeTimer,
       activeAsyncTimers: state.activeAsyncTimers,
@@ -3244,6 +3269,7 @@ export function createUI({
 
           const metaParts = [
             group.categoryLabel,
+            group.parentName ? `Sous-activité de ${group.parentName}` : null,
             `${group.count} session${group.count > 1 ? 's' : ''}`,
             group.firstStart && group.latestEnd ? `${group.firstStart}–${group.latestEnd}` : null,
           ].filter(Boolean);
@@ -3289,6 +3315,31 @@ export function createUI({
             rerender();
           };
           listEl.appendChild(moreBtn);
+        }
+
+        if (summary.parentRollups?.length > 0) {
+          const rollupBlock = node('div', 'today-parent-rollups');
+          rollupBlock.dataset.todayParentRollups = 'true';
+          rollupBlock.appendChild(node('div', 'today-parent-rollups-title', 'Totaux par activité parente'));
+          for (const parent of summary.parentRollups) {
+            const pRow = node('div', 'today-parent-rollup-row');
+            pRow.dataset.todayParentRollup = parent.name;
+            const pLeft = node('div', 'today-parent-rollup-left');
+            const pTitle = node('div', 'today-activity-title-line');
+            const swatch = node('span', 'today-row-swatch');
+            swatch.style.backgroundColor = parent.categoryColor;
+            swatch.setAttribute('aria-hidden', 'true');
+            pTitle.append(swatch, node('strong', 'today-activity-name', parent.name));
+            const parts = [
+              parent.directMins > 0 ? `Direct ${formatDuration(parent.directMins)}` : null,
+              ...parent.children.map(ch => `${ch.name} ${ch.formattedDuration}`),
+            ].filter(Boolean);
+            pLeft.append(pTitle, node('div', 'today-activity-meta', parts.join(' · ')));
+            const pRight = node('strong', 'today-activity-duration', parent.formattedDuration);
+            pRow.append(pLeft, pRight);
+            rollupBlock.appendChild(pRow);
+          }
+          listEl.appendChild(rollupBlock);
         }
       } else {
         const limit = todaySummaryExpanded ? summary.timeline.length : 8;
@@ -4716,7 +4767,7 @@ export function createUI({
     filterInput.type = 'search';
     filterInput.className = 'activities-filter-input';
     filterInput.value = savedActivitiesFilterQuery;
-    filterInput.placeholder = 'Rechercher une activité ou un contenu…';
+    filterInput.placeholder = 'Rechercher une activité, sous-activité ou contenu…';
     filterInput.setAttribute('aria-label', 'Rechercher dans les activités enregistrées');
     filterInput.dataset.behaviorTarget = 'activities-search';
     c.appendChild(filterInput);
@@ -4727,35 +4778,80 @@ export function createUI({
     const renderActivitiesList = () => {
       listHost.replaceChildren();
       const q = normalizeSearchText(savedActivitiesFilterQuery);
-      const filtered = state.activities.filter((a) => {
-        if (!q) return true;
-        const lbl = normalizeSearchText(a.label || a.activity || '');
-        const ac = normalizeSearchText(a.content || '');
-        const sc = normalizeSearchText(a.startContent || '');
-        const ec = normalizeSearchText(a.endContent || '');
-        const catPath = normalizeSearchText(a.categoryId ? formatCategoryPath(state.categories, a.categoryId) : '');
-        return lbl.includes(q) || ac.includes(q) || sc.includes(q) || ec.includes(q) || catPath.includes(q);
+      const rollups = computeActivityRollups({
+        activities: state.activities,
+        entries: state.entries,
       });
 
-      if (!filtered.length) {
-        listHost.appendChild(node('p', 'empty', q ? 'Aucune activité ne correspond à votre recherche.' : 'Aucune activité enregistrée.'));
-        return;
-      }
+      const buildActivityRow = (a, depth = 0, { showHierarchyBreadcrumb = false } = {}) => {
+        const rollup = rollups.get(a.id) || {
+          directMins: 0,
+          directCount: 0,
+          subMins: 0,
+          subCount: 0,
+          totalMins: 0,
+          totalCount: 0,
+          childrenCount: 0,
+          hasChildren: false,
+        };
+        const isCollapsed = collapsedActivityIds.has(a.id);
 
-      for (const a of filtered) {
-        const r = node('div', 'entry-row');
-        const infoWrap = node('div');
+        const rowWrap = node('div', `activity-tree-node${depth > 0 ? ' is-child' : ''}`);
+        rowWrap.dataset.activityNodeId = a.id;
+        rowWrap.dataset.activityDepth = String(depth);
+
+        const r = node('div', 'entry-row activity-tree-row');
+        const infoWrap = node('div', 'activity-tree-info');
         const headerRow = node('div', 'entry-header');
+
+        if (rollup.hasChildren && !showHierarchyBreadcrumb) {
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'activity-tree-toggle';
+          toggleBtn.dataset.behaviorTarget = 'activity-toggle-children';
+          toggleBtn.setAttribute('aria-expanded', String(!isCollapsed));
+          toggleBtn.setAttribute('aria-label', isCollapsed ? `Déplier ${a.label || ''}` : `Replier ${a.label || ''}`);
+          toggleBtn.textContent = isCollapsed ? '▸' : '▾';
+          toggleBtn.onclick = () => {
+            if (collapsedActivityIds.has(a.id)) collapsedActivityIds.delete(a.id);
+            else collapsedActivityIds.add(a.id);
+            renderActivitiesList();
+          };
+          headerRow.appendChild(toggleBtn);
+        }
+
         headerRow.appendChild(node('strong', null, a.label || a.activity || ''));
         headerRow.appendChild(createCategoryBadge(a.categoryId, state.categories, { showPath: true, size: 'small' }));
+
+        const timeLabel = rollup.hasChildren
+          ? `Total : ${formatDuration(rollup.totalMins)}`
+          : formatDuration(rollup.totalMins);
+        const timeEl = node('span', 'activity-rollup-time', timeLabel);
+        timeEl.dataset.activityTotalMins = String(rollup.totalMins);
+        headerRow.appendChild(timeEl);
+
         infoWrap.appendChild(headerRow);
-        if (a.isAsync || a.defaultTargetMins) {
-          const asyncHints = [
-            a.isAsync ? 'Asynchrone par défaut' : null,
-            a.defaultTargetMins ? `Cible ${a.defaultTargetMins} min` : null,
-          ].filter(Boolean);
-          infoWrap.appendChild(node('div', 'entry-meta', asyncHints.join(' · ')));
+
+        const summaryMeta = [];
+        if (showHierarchyBreadcrumb && a.parentId) {
+          const fullPath = formatActivityHierarchyPath(state.activities, a.id);
+          if (fullPath) summaryMeta.push(fullPath);
         }
+        if (rollup.hasChildren) {
+          summaryMeta.push(`${rollup.childrenCount} sous-activité${rollup.childrenCount > 1 ? 's' : ''}`);
+          if (rollup.directMins > 0 && rollup.subMins > 0) {
+            summaryMeta.push(`dont ${formatDuration(rollup.directMins)} direct + ${formatDuration(rollup.subMins)} sous-activités`);
+          }
+        }
+        if (rollup.totalCount > 0) {
+          summaryMeta.push(`${rollup.totalCount} session${rollup.totalCount > 1 ? 's' : ''}`);
+        }
+        if (a.isAsync) summaryMeta.push('Asynchrone par défaut');
+        if (a.defaultTargetMins) summaryMeta.push(`Cible ${a.defaultTargetMins} min`);
+        if (summaryMeta.length > 0) {
+          infoWrap.appendChild(node('div', 'entry-meta activity-rollup-breakdown', summaryMeta.join(' · ')));
+        }
+
         if (a.content || a.startContent || a.endContent) {
           const contentSummaryParts = [
             a.content ? `Contenu : ${a.content}` : null,
@@ -4788,6 +4884,10 @@ export function createUI({
             endContent: a.endContent || '',
           });
         };
+        const addSubBtn = button('+ Sous-activité', 'small secondary', 'activity-add-sub');
+        addSubBtn.title = `Créer une sous-activité dans « ${a.label || a.activity || ''} »`;
+        addSubBtn.onclick = () => openActivityCreateModal(a.categoryId ?? null, a.id);
+
         const editBtn = button('Modifier', 'small secondary', 'activity-edit');
         editBtn.onclick = () => openActivityEditModal({
           activityId: a.id,
@@ -4798,7 +4898,7 @@ export function createUI({
         del.onclick = async () => {
           recordUndoCheckpoint(`Suppression « ${a.label || a.activity || ''} »`);
           const trashRec = recordDeletedItem({ kind: TRASH_ITEM_KINDS.ACTIVITY, item: a });
-          state.activities = state.activities.filter(x => x.id !== a.id);
+          state.activities = deleteSavedActivityState(state.activities, a.id);
           syncCollectionRefsToStateManager();
           await persist();
           syncQuickTilesToNative();
@@ -4818,9 +4918,52 @@ export function createUI({
           );
           rerender();
         };
-        rowActions.append(go, goAsync, editBtn, del);
+        rowActions.append(go, goAsync, addSubBtn, editBtn, del);
         r.appendChild(rowActions);
-        listHost.appendChild(r);
+        rowWrap.appendChild(r);
+
+        if (!showHierarchyBreadcrumb && rollup.hasChildren && !isCollapsed) {
+          const children = getActivityChildren(state.activities, a.id);
+          const childrenWrap = node('div', 'activity-tree-children');
+          for (const child of children) {
+            childrenWrap.appendChild(buildActivityRow(child, depth + 1, { showHierarchyBreadcrumb: false }));
+          }
+          rowWrap.appendChild(childrenWrap);
+        }
+
+        return rowWrap;
+      };
+
+      if (q) {
+        const filtered = state.activities.filter((a) => {
+          const lbl = normalizeSearchText(a.label || a.activity || '');
+          const ac = normalizeSearchText(a.content || '');
+          const sc = normalizeSearchText(a.startContent || '');
+          const ec = normalizeSearchText(a.endContent || '');
+          const catPath = normalizeSearchText(a.categoryId ? formatCategoryPath(state.categories, a.categoryId) : '');
+          const hierarchyPath = normalizeSearchText(formatActivityHierarchyPath(state.activities, a.id));
+          return lbl.includes(q) || ac.includes(q) || sc.includes(q) || ec.includes(q) || catPath.includes(q) || hierarchyPath.includes(q);
+        });
+
+        if (!filtered.length) {
+          listHost.appendChild(node('p', 'empty', 'Aucune activité ne correspond à votre recherche.'));
+          return;
+        }
+
+        for (const a of filtered) {
+          listHost.appendChild(buildActivityRow(a, 0, { showHierarchyBreadcrumb: true }));
+        }
+        return;
+      }
+
+      const roots = getActivityRoots(state.activities);
+      if (!roots.length) {
+        listHost.appendChild(node('p', 'empty', 'Aucune activité enregistrée.'));
+        return;
+      }
+
+      for (const rootAct of roots) {
+        listHost.appendChild(buildActivityRow(rootAct, 0, { showHierarchyBreadcrumb: false }));
       }
     };
 
@@ -5642,7 +5785,7 @@ export function createUI({
         insightsState.lastRunAt = Date.now();
         insightsState.lastSignature = updatedSignature;
         insightsState.running = false;
-        if (state.tab === 'dashboard' && (updatedSignature !== currentSignature || wasFirstRun)) {
+        if ((state.tab === 'insights' || state.tab === 'dashboard') && (updatedSignature !== currentSignature || wasFirstRun)) {
           rerender();
         }
       })
@@ -6294,7 +6437,9 @@ export function createUI({
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
     const head = node('div', 'modal-head');
-    const titleText = isEditActivity ? 'Modifier l’activité' : 'Nouvelle activité';
+    const titleText = isEditActivity
+      ? 'Modifier l’activité'
+      : (m.parentId ? 'Nouvelle sous-activité' : 'Nouvelle activité');
     box.setAttribute('aria-label', titleText);
     const title = node('h2', 'card-title', titleText);
     const close = button('×', 'modal-close', 'modal-close');
@@ -6309,6 +6454,34 @@ export function createUI({
       isEditActivity ? (m.categoryId ?? null) : (m.categoryId || state.categories[0]?.id),
       isEditActivity && m.categoryId === null
     );
+
+    const parentFieldWrap = node('div', 'field');
+    parentFieldWrap.appendChild(label('Activité parente (optionnel)'));
+    const parentSelect = document.createElement('select');
+    parentSelect.dataset.behaviorField = 'activity-parent';
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = '— Aucune (activité principale) —';
+    noneOpt.selected = !m.parentId;
+    parentSelect.appendChild(noneOpt);
+
+    const eligibleParents = state.activities.filter((cand) => {
+      if (!cand?.id) return false;
+      if (isEditActivity && m.activityId) {
+        if (cand.id === m.activityId) return false;
+        if (wouldActivityCreateCycle(state.activities, m.activityId, cand.id)) return false;
+      }
+      return true;
+    });
+    for (const cand of eligibleParents) {
+      const opt = document.createElement('option');
+      opt.value = cand.id;
+      opt.textContent = formatActivityHierarchyPath(state.activities, cand.id) || cand.label || cand.activity || '';
+      opt.selected = m.parentId === cand.id;
+      parentSelect.appendChild(opt);
+    }
+    parentFieldWrap.appendChild(parentSelect);
+
     const alwaysContentField = textareaInput(
       'Contenu permanent (affiché sur tous les chronos)',
       m.content || '',
@@ -6353,6 +6526,7 @@ export function createUI({
     form.append(
       a.wrap,
       c.wrap,
+      parentFieldWrap,
       alwaysContentField.wrap,
       startContentField.wrap,
       endContentField.wrap,
@@ -6369,6 +6543,7 @@ export function createUI({
         return;
       }
 
+      const selectedParentId = parentSelect.value ? parentSelect.value : null;
       const alwaysContentVal = alwaysContentField.textarea.value.trim();
       const startContentVal = startContentField.textarea.value.trim();
       const endContentVal = endContentField.textarea.value.trim();
@@ -6376,28 +6551,35 @@ export function createUI({
       const isAsyncVal = Boolean(isAsyncCheckbox.checked);
 
       if (isEditActivity) {
+        let nextSlice;
+        try {
+          nextSlice = updateActivityAndEntries(
+            {
+              activities: state.activities,
+              entries: state.entries,
+              activeTimer: state.activeTimer,
+            },
+            {
+              activityId: m.activityId || null,
+              oldLabel: m.oldLabel || '',
+              oldCategoryId: m.oldCategoryId ?? null,
+              newLabel: labelVal,
+              newCategoryId: c.select.value || null,
+              newParentId: selectedParentId,
+              content: alwaysContentVal,
+              startContent: startContentVal,
+              endContent: endContentVal,
+            }
+          );
+        } catch (err) {
+          errorManager.handleError(err, 'activity');
+          return;
+        }
         recordUndoCheckpoint(`Modification « ${labelVal} »`);
-        const nextSlice = updateActivityAndEntries(
-          {
-            activities: state.activities,
-            entries: state.entries,
-            activeTimer: state.activeTimer,
-          },
-          {
-            activityId: m.activityId || null,
-            oldLabel: m.oldLabel || '',
-            oldCategoryId: m.oldCategoryId ?? null,
-            newLabel: labelVal,
-            newCategoryId: c.select.value || null,
-            content: alwaysContentVal,
-            startContent: startContentVal,
-            endContent: endContentVal,
-          }
-        );
         let updatedActivities = nextSlice.activities;
         let updatedActiveTimer = nextSlice.activeTimer;
-        // If edited activity was entry-only (not yet in saved activities) and has permanent/start/end/async metadata, save it
-        if (!m.activityId && (alwaysContentVal || startContentVal || endContentVal || isAsyncVal || targetMinsVal)) {
+        // If edited activity was entry-only (not yet in saved activities) and has metadata or parentId, save it
+        if (!m.activityId && (selectedParentId || alwaysContentVal || startContentVal || endContentVal || isAsyncVal || targetMinsVal)) {
           const upserted = upsertActivityContent(
             {
               activities: updatedActivities,
@@ -6421,6 +6603,8 @@ export function createUI({
               && (item.categoryId ?? null) === (c.select.value || null));
           if (!isMatch) return item;
           const next = { ...item };
+          if (selectedParentId && selectedParentId !== item.id) next.parentId = selectedParentId;
+          else delete next.parentId;
           if (isAsyncVal) next.isAsync = true;
           else delete next.isAsync;
           if (targetMinsVal) next.defaultTargetMins = targetMinsVal;
@@ -6440,6 +6624,9 @@ export function createUI({
       }
 
       recordUndoCheckpoint(`Ajout « ${labelVal} »`);
+      if (selectedParentId) {
+        collapsedActivityIds.delete(selectedParentId);
+      }
       state.activities = [
         ...state.activities,
         {
@@ -6448,6 +6635,7 @@ export function createUI({
           categoryId: c.select.value || null,
           useCount: 1,
           lastUsedAt: new Date().toISOString(),
+          ...(selectedParentId ? { parentId: selectedParentId } : {}),
           ...(isAsyncVal ? { isAsync: true } : {}),
           ...(targetMinsVal ? { defaultTargetMins: targetMinsVal } : {}),
           ...(alwaysContentVal ? { content: alwaysContentVal } : {}),
@@ -6460,7 +6648,9 @@ export function createUI({
       syncQuickTilesToNative();
       trackEvent('saved_activity_created', savedActivityCreatedPayload({ hasCategory: Boolean(c.select.value) }));
       getBehaviorTracking()?.tracker.trackFormResult('activity-form', 'success', { object: 'saved_activity' });
-      errorManager.notifySuccess(`Activité « ${labelVal} » ajoutée !`);
+      errorManager.notifySuccess(
+        selectedParentId ? `Sous-activité « ${labelVal} » ajoutée !` : `Activité « ${labelVal} » ajoutée !`
+      );
       rerender();
     };
 

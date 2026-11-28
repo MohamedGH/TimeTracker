@@ -49,6 +49,12 @@ export const WIDGET_PAGES = Object.freeze([
     description: 'Historique récent, positions GPS et modifications',
   },
   {
+    id: 'insights',
+    label: 'Observations & Suggestions personnalisées',
+    shortLabel: 'Observations',
+    description: 'Habitudes personnelles, pistes d’organisation et utilisation locale',
+  },
+  {
     id: 'data',
     label: 'Gestion des données',
     shortLabel: 'Données',

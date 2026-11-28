@@ -2,6 +2,12 @@ import { filterEntriesByPeriod, formatDuration } from '../core/statistics.js';
 import { today } from '../core/time.js';
 import { elapsedSeconds } from '../core/timer.js';
 import { normalizeAsyncTimersList, computeAsyncTimerProgress } from './async-timer-actions.js';
+import {
+  computeActivityRollups,
+  getActivityRoots,
+  getActivityDescendants,
+  findSavedActivityMatch,
+} from './activity-actions.js';
 
 function resolveCategoryInfo(categoryId, categoryMap) {
   if (!categoryId) {
@@ -20,6 +26,7 @@ function resolveCategoryInfo(categoryId, categoryMap) {
 
 export function buildTodaySummary({
   entries = [],
+  activities = [],
   categories = [],
   activeTimer = null,
   activeAsyncTimers = [],
@@ -29,7 +36,9 @@ export function buildTodaySummary({
   nowTs = Date.now(),
 } = {}) {
   const categoryList = Array.isArray(categories) ? categories : [];
+  const activityList = Array.isArray(activities) ? activities : [];
   const categoryMap = new Map(categoryList.map(c => [c.id, c]));
+  const activityById = new Map(activityList.filter(a => a?.id).map(a => [a.id, a]));
   const todaySegments = filterEntriesByPeriod(
     Array.isArray(entries) ? entries : [],
     'today',
@@ -62,11 +71,18 @@ export function buildTodaySummary({
     const rawName = String(seg.activity || '').trim() || 'Activité';
     const actKey = rawName.toLowerCase();
     if (!byActivity.has(actKey)) {
+      const savedMatch = findSavedActivityMatch(activityList, {
+        label: rawName,
+        categoryId: catInfo.id,
+      });
+      const parentAct = savedMatch?.parentId ? activityById.get(savedMatch.parentId) : null;
       byActivity.set(actKey, {
         name: rawName,
         categoryId: catInfo.id,
         categoryLabel: catInfo.label,
         categoryColor: catInfo.color,
+        parentId: parentAct?.id || null,
+        parentName: parentAct ? String(parentAct.label || parentAct.activity || '').trim() : null,
         mins: 0,
         count: 0,
         firstStart: seg.start || '',
@@ -157,6 +173,45 @@ export function buildTodaySummary({
       isLive: liveActivityKeys.has(item.name.toLowerCase()),
     }));
 
+  const todayRollups = activityList.length > 0
+    ? computeActivityRollups({ activities: activityList, entries: todaySegments })
+    : new Map();
+  const parentRollups = getActivityRoots(activityList)
+    .map((parentAct) => {
+      const rollup = todayRollups.get(parentAct.id);
+      if (!rollup || !rollup.hasChildren || rollup.totalMins <= 0) return null;
+      const catInfo = resolveCategoryInfo(parentAct.categoryId ?? parentAct.cat ?? null, categoryMap);
+      const children = getActivityDescendants(activityList, parentAct.id)
+        .map((desc) => {
+          const descRollup = todayRollups.get(desc.id);
+          if (!descRollup || descRollup.directMins <= 0) return null;
+          return {
+            id: desc.id,
+            name: String(desc.label || desc.activity || '').trim(),
+            mins: descRollup.directMins,
+            count: descRollup.directCount,
+            formattedDuration: formatDuration(descRollup.directMins),
+          };
+        })
+        .filter(Boolean);
+      return {
+        id: parentAct.id,
+        name: String(parentAct.label || parentAct.activity || '').trim(),
+        categoryId: catInfo.id,
+        categoryLabel: catInfo.label,
+        categoryColor: catInfo.color,
+        directMins: rollup.directMins,
+        subMins: rollup.subMins,
+        totalMins: rollup.totalMins,
+        totalCount: rollup.totalCount,
+        formattedDuration: formatDuration(rollup.totalMins),
+        sharePct: recordedMins > 0 ? Math.round((rollup.totalMins / recordedMins) * 1000) / 10 : 0,
+        children,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.totalMins - a.totalMins);
+
   const timeline = [...todaySegments]
     .sort((a, b) => {
       const diffStart = (Number(b.startMinutes) || 0) - (Number(a.startMinutes) || 0);
@@ -190,6 +245,7 @@ export function buildTodaySummary({
     liveItems,
     categorySlices,
     activityGroups,
+    parentRollups,
     timeline,
   };
 }

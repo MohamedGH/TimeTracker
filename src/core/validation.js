@@ -37,6 +37,7 @@ export function isSavedActivity(value) {
     && isString(value.id)
     && isString(value.label)
     && (value.categoryId === null || isString(value.categoryId))
+    && (value.parentId === undefined || value.parentId === null || isString(value.parentId))
     && (value.isAsync === undefined || typeof value.isAsync === 'boolean')
     && (value.defaultTargetMins === undefined || value.defaultTargetMins === null || (isFiniteNumber(value.defaultTargetMins) && value.defaultTargetMins > 0))
   );

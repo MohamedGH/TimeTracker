@@ -209,7 +209,13 @@ export function restoreTrashRecord(stateSlice = {}, trashId, { nowMs = Date.now(
     const validCatId = rawActivity.categoryId && categoryIdSet.has(rawActivity.categoryId)
       ? rawActivity.categoryId
       : null;
-    const restoredActivity = touchItem({ ...rawActivity, categoryId: validCatId }, nowMs);
+    const validParentId = rawActivity.parentId && activities.some(a => a.id === rawActivity.parentId)
+      ? rawActivity.parentId
+      : null;
+    const baseRestored = { ...rawActivity, categoryId: validCatId };
+    if (validParentId) baseRestored.parentId = validParentId;
+    else delete baseRestored.parentId;
+    const restoredActivity = touchItem(baseRestored, nowMs);
     const nextActivities = activities.some(a => a.id === restoredActivity.id)
       ? activities.map(a => (a.id === restoredActivity.id ? restoredActivity : a))
       : [...activities, restoredActivity];

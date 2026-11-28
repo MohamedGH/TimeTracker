@@ -7156,6 +7156,132 @@ canvas {
   }
 }
 
+/* =========================================================================
+   HIERARCHICAL SUB-ACTIVITIES & TODAY PARENT ROLLUPS
+   ========================================================================= */
+
+.activity-tree-node {
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.activity-tree-node:last-child {
+  border-bottom: 0;
+}
+
+.activity-tree-node .activity-tree-row {
+  border-bottom: 0;
+  gap: 10px;
+}
+
+.activity-tree-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.activity-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper-raised);
+  color: var(--ink-soft);
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.activity-tree-toggle:hover {
+  border-color: var(--brass);
+  color: var(--ink);
+}
+
+.activity-rollup-time {
+  font-family: JetBrains Mono, monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.activity-rollup-breakdown {
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.activity-tree-children {
+  margin: 0 0 8px 14px;
+  padding-left: 14px;
+  border-left: 1.5px solid var(--line);
+}
+
+.activity-tree-children .activity-tree-row {
+  padding: 9px 0;
+}
+
+.activity-tree-row .entry-row-actions .btn {
+  width: auto;
+  margin: 0;
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+.today-parent-rollups {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.today-parent-rollups-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.today-parent-rollup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.today-parent-rollup-row:last-child {
+  border-bottom: 0;
+}
+
+.today-parent-rollup-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+@media (max-width: 560px) {
+  .activity-tree-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .activity-tree-row .entry-row-actions {
+    justify-content: flex-start;
+  }
+}
+
+
 
 
 
