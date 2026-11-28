@@ -1,5 +1,5 @@
 import { createTimeEntry } from '../core/time-entry.js';
-import { addDays, parseTime } from '../core/time.js';
+import { addDays, formatTime, parseTime } from '../core/time.js';
 import { isDate, isTime } from '../core/validation.js';
 import { resolveEntryGeoLocations } from '../core/geo/geo-location.js';
 import { ensureSavedActivity, findSavedActivityMatch } from './activity-actions.js';
@@ -357,3 +357,95 @@ export function splitTimeEntryState(
     createdActivity,
   };
 }
+
+/**
+ * Sorts valid recorded entries chronologically by resolved end timestamp (then start timestamp).
+ * Pure function: (entries, options?) -> Array<{ entry, bounds }>
+ */
+export function sortEntriesChronologically(entries = [], { descending = false, excludeId = null } = {}) {
+  const safeEntries = Array.isArray(entries) ? entries : [];
+  const items = [];
+  for (const entry of safeEntries) {
+    if (!entry || (excludeId && entry.id === excludeId)) continue;
+    const bounds = resolveEntryTimeBounds(entry);
+    if (!bounds.valid) continue;
+    items.push({ entry, bounds });
+  }
+  items.sort((a, b) => {
+    const endDiff = a.bounds.endMs - b.bounds.endMs;
+    if (endDiff !== 0) return descending ? -endDiff : endDiff;
+    const startDiff = a.bounds.startMs - b.bounds.startMs;
+    return descending ? -startDiff : startDiff;
+  });
+  return items;
+}
+
+/**
+ * Returns the chronologically latest recorded entry and its resolved time bounds, or null if none.
+ * Pure function: (entries, options?) -> { entry, bounds } | null
+ */
+export function getChronologicalLastEntry(entries = [], { excludeId = null } = {}) {
+  const sorted = sortEntriesChronologically(entries, { descending: true, excludeId });
+  return sorted[0] || null;
+}
+
+/**
+ * Computes anchored { date, start, end } for manual entry creation/editing using a reference entry's
+ * start time as the new end ('start-as-end') or end time as the new start ('end-as-start').
+ * Pure function.
+ */
+export function applyEntryTimeAnchor({
+  entry,
+  anchorMode = 'end-as-start',
+  currentDate = '',
+  currentStart = '',
+  currentEnd = '',
+} = {}) {
+  const bounds = resolveEntryTimeBounds(entry);
+  if (!bounds.valid) return null;
+
+  if (anchorMode === 'start-as-end') {
+    const nextDate = bounds.startDate;
+    const nextEnd = bounds.startTime;
+    const endClock = parseTime(nextEnd);
+    const startClock = isTime(currentStart) ? parseTime(currentStart) : null;
+    const keepStart = currentDate === nextDate && startClock !== null && startClock < endClock;
+    let nextStart;
+    if (keepStart) {
+      nextStart = currentStart;
+    } else if (endClock > 0) {
+      nextStart = formatTime(Math.max(0, endClock - 60));
+    } else {
+      nextStart = isTime(currentStart) ? currentStart : '00:00';
+    }
+    return {
+      date: nextDate,
+      start: nextStart,
+      end: nextEnd,
+      anchorMode: 'start-as-end',
+      bounds,
+    };
+  }
+
+  const nextDate = bounds.endDate;
+  const nextStart = bounds.endTime;
+  const startClock = parseTime(nextStart);
+  const endClock = isTime(currentEnd) ? parseTime(currentEnd) : null;
+  const keepEnd = currentDate === nextDate && endClock !== null && endClock > startClock;
+  let nextEnd;
+  if (keepEnd) {
+    nextEnd = currentEnd;
+  } else if (startClock < 23 * 60 + 59) {
+    nextEnd = formatTime(Math.min(23 * 60 + 59, startClock + 60));
+  } else {
+    nextEnd = isTime(currentEnd) ? currentEnd : '23:59';
+  }
+  return {
+    date: nextDate,
+    start: nextStart,
+    end: nextEnd,
+    anchorMode: 'end-as-start',
+    bounds,
+  };
+}
+

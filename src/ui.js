@@ -115,6 +115,9 @@ import {
 import {
   splitTimeEntryState,
   resolveEntryTimeBounds,
+  sortEntriesChronologically,
+  getChronologicalLastEntry,
+  applyEntryTimeAnchor,
 } from './state/entry-actions.js';
 import {
   createHistoryManager,
@@ -4292,13 +4295,189 @@ export function createUI({
 
     // Manual fields (date, start, end)
     const manualFieldsWrap = node('div', `manual-entry-fields ${!isEditing && entryFormMode === 'timer' ? 'is-collapsed' : ''}`);
-    const date = input('Date', 'date', old?.date || today(), true, 'date');
-    const start = input('Début', 'time', old?.start || defaultStartTime(), true, 'start');
-    const end = input('Fin', 'time', old?.end || nowTime(), true, 'end');
+    const chronologicalRefs = sortEntriesChronologically(state.entries, {
+      descending: true,
+      excludeId: old?.id || null,
+    });
+    const lastChrono = getChronologicalLastEntry(state.entries, { excludeId: old?.id || null });
+    const autoChainEnabled = !isEditing && Boolean(state.uiState?.manualAutoChainLastEnd);
+
+    let initialDate = old?.date || today();
+    let initialStart = old?.start || defaultStartTime();
+    let initialEnd = old?.end || nowTime();
+    let initialAnchorHint = '';
+
+    if (autoChainEnabled) {
+      if (lastChrono) {
+        const anchored = applyEntryTimeAnchor({
+          entry: lastChrono.entry,
+          anchorMode: 'end-as-start',
+          currentDate: initialDate,
+          currentStart: initialStart,
+          currentEnd: initialEnd,
+        });
+        if (anchored) {
+          initialDate = anchored.date;
+          initialStart = anchored.start;
+          initialEnd = anchored.end;
+          initialAnchorHint = `Départ par défaut sur la fin de « ${lastChrono.entry.activity || 'Session'} » (${lastChrono.bounds.endTime}).`;
+        }
+      } else {
+        initialAnchorHint = 'Aucune session enregistrée : départ par défaut conservé.';
+      }
+    }
+
+    const date = input('Date', 'date', initialDate, true, 'date');
+    const start = input('Début', 'time', initialStart, true, 'start');
+    const end = input('Fin', 'time', initialEnd, true, 'end');
 
     const row = node('div', 'row');
     row.append(date.wrap, start.wrap, end.wrap);
     manualFieldsWrap.appendChild(row);
+
+    const anchorHintEl = node('div', 'entry-meta manual-anchor-hint', initialAnchorHint);
+    anchorHintEl.dataset.manualAnchorHint = 'true';
+    anchorHintEl.hidden = !initialAnchorHint;
+
+    let syncAnchorSelectToLast = null;
+
+    if (!isEditing) {
+      const chainRow = document.createElement('label');
+      chainRow.className = 'entry-remember-content-label manual-chain-checkbox-row';
+      const chainCheckbox = document.createElement('input');
+      chainCheckbox.type = 'checkbox';
+      chainCheckbox.checked = autoChainEnabled;
+      chainCheckbox.dataset.behaviorField = 'manual-chain-last-end';
+      chainRow.append(
+        chainCheckbox,
+        document.createTextNode('Par défaut, partir de la fin de la dernière session chronologique')
+      );
+      chainCheckbox.onchange = () => {
+        const enabled = Boolean(chainCheckbox.checked);
+        updateUiState({ manualAutoChainLastEnd: enabled });
+        if (enabled) {
+          if (lastChrono) {
+            const anchored = applyEntryTimeAnchor({
+              entry: lastChrono.entry,
+              anchorMode: 'end-as-start',
+              currentDate: date.input.value,
+              currentStart: start.input.value,
+              currentEnd: end.input.value,
+            });
+            if (anchored) {
+              date.input.value = anchored.date;
+              start.input.value = anchored.start;
+              end.input.value = anchored.end;
+            }
+            syncAnchorSelectToLast?.();
+            anchorHintEl.textContent = `Départ par défaut sur la fin de « ${lastChrono.entry.activity || 'Session'} » (${lastChrono.bounds.endTime}).`;
+            anchorHintEl.hidden = false;
+          } else {
+            anchorHintEl.textContent = 'Aucune session enregistrée : départ par défaut conservé.';
+            anchorHintEl.hidden = false;
+          }
+        } else {
+          anchorHintEl.textContent = '';
+          anchorHintEl.hidden = true;
+        }
+      };
+      manualFieldsWrap.appendChild(chainRow);
+    }
+
+    if (chronologicalRefs.length > 0) {
+      const anchorBlock = node('div', 'manual-anchor-block');
+      const anchorLabel = document.createElement('label');
+      anchorLabel.className = 'manual-anchor-label';
+      anchorLabel.textContent = 'Reprendre l’horaire d’une session enregistrée';
+
+      const anchorSelect = document.createElement('select');
+      anchorSelect.className = 'manual-anchor-select';
+      anchorSelect.dataset.behaviorField = 'manual-anchor-entry';
+      const todayIso = today();
+      for (const ref of chronologicalRefs) {
+        const opt = document.createElement('option');
+        opt.value = ref.entry.id;
+        const dateTag = ref.bounds.startDate === todayIso
+          ? 'Aujourd’hui'
+          : ref.bounds.startDate.split('-').reverse().slice(0, 2).join('/');
+        opt.textContent = `${dateTag} · ${ref.bounds.startTime}–${ref.bounds.endTime} · ${ref.entry.activity || 'Session'}`;
+        anchorSelect.appendChild(opt);
+      }
+
+      const anchorActions = node('div', 'manual-anchor-actions');
+      const endAsStartBtn = button('', 'small secondary manual-anchor-btn', 'manual-anchor-end-as-start');
+      endAsStartBtn.type = 'button';
+      endAsStartBtn.title = 'Utiliser l’heure de fin de la session choisie comme heure de départ';
+
+      const startAsEndBtn = button('', 'small secondary manual-anchor-btn', 'manual-anchor-start-as-end');
+      startAsEndBtn.type = 'button';
+      startAsEndBtn.title = 'Utiliser l’heure de départ de la session choisie comme heure de fin';
+
+      const getSelectedRef = () => (
+        chronologicalRefs.find(ref => ref.entry.id === anchorSelect.value) || chronologicalRefs[0]
+      );
+
+      const syncAnchorButtons = () => {
+        const selected = getSelectedRef();
+        if (!selected) return;
+        endAsStartBtn.textContent = `Fin (${selected.bounds.endTime}) → Début`;
+        startAsEndBtn.textContent = `Début (${selected.bounds.startTime}) → Fin`;
+      };
+
+      syncAnchorSelectToLast = () => {
+        if (lastChrono) {
+          anchorSelect.value = lastChrono.entry.id;
+          syncAnchorButtons();
+        }
+      };
+
+      anchorSelect.onchange = () => {
+        syncAnchorButtons();
+      };
+
+      endAsStartBtn.onclick = () => {
+        const selected = getSelectedRef();
+        if (!selected) return;
+        const anchored = applyEntryTimeAnchor({
+          entry: selected.entry,
+          anchorMode: 'end-as-start',
+          currentDate: date.input.value,
+          currentStart: start.input.value,
+          currentEnd: end.input.value,
+        });
+        if (!anchored) return;
+        date.input.value = anchored.date;
+        start.input.value = anchored.start;
+        end.input.value = anchored.end;
+        anchorHintEl.textContent = `Début aligné sur la fin de « ${selected.entry.activity || 'Session'} » (${selected.bounds.endTime}).`;
+        anchorHintEl.hidden = false;
+      };
+
+      startAsEndBtn.onclick = () => {
+        const selected = getSelectedRef();
+        if (!selected) return;
+        const anchored = applyEntryTimeAnchor({
+          entry: selected.entry,
+          anchorMode: 'start-as-end',
+          currentDate: date.input.value,
+          currentStart: start.input.value,
+          currentEnd: end.input.value,
+        });
+        if (!anchored) return;
+        date.input.value = anchored.date;
+        start.input.value = anchored.start;
+        end.input.value = anchored.end;
+        anchorHintEl.textContent = `Fin alignée sur le début de « ${selected.entry.activity || 'Session'} » (${selected.bounds.startTime}).`;
+        anchorHintEl.hidden = false;
+      };
+
+      syncAnchorButtons();
+      anchorActions.append(endAsStartBtn, startAsEndBtn);
+      anchorBlock.append(anchorLabel, anchorSelect, anchorActions, anchorHintEl);
+      manualFieldsWrap.appendChild(anchorBlock);
+    } else if (!isEditing) {
+      manualFieldsWrap.appendChild(anchorHintEl);
+    }
 
     const targetEditingId = old?.id || null;
     if (manualLocationEditingId !== targetEditingId) {

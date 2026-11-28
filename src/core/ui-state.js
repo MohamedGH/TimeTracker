@@ -22,6 +22,7 @@ export const DEFAULT_UI_STATE = Object.freeze({
   customEnd: null,
   shortcutCategoryFilter: 'all',
   entryFormMode: 'timer',
+  manualAutoChainLastEnd: false,
   mapCategoryFilter: 'all',
   mapPointTypeFilter: 'all',
   mapShowRoutePath: true,
@@ -83,6 +84,9 @@ export function normalizeUiState(raw = null) {
   const entryFormMode = VALID_ENTRY_MODES.includes(src.entryFormMode)
     ? src.entryFormMode
     : DEFAULT_UI_STATE.entryFormMode;
+  const manualAutoChainLastEnd = typeof src.manualAutoChainLastEnd === 'boolean'
+    ? src.manualAutoChainLastEnd
+    : DEFAULT_UI_STATE.manualAutoChainLastEnd;
   const mapCategoryFilter = typeof src.mapCategoryFilter === 'string' && src.mapCategoryFilter
     ? src.mapCategoryFilter
     : DEFAULT_UI_STATE.mapCategoryFilter;
@@ -118,6 +122,7 @@ export function normalizeUiState(raw = null) {
     customEnd,
     shortcutCategoryFilter,
     entryFormMode,
+    manualAutoChainLastEnd,
     mapCategoryFilter,
     mapPointTypeFilter,
     mapShowRoutePath,
