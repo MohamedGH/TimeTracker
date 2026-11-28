@@ -156,6 +156,7 @@ import {
   flushAppUsageSessionToEntry,
   computeTodayAppUsageSeconds,
 } from './state/app-usage-actions.js';
+import { buildTodaySummary } from './state/today-summary.js';
 import { createGoogleOidcAuth, DRIVE_APPDATA_SCOPE, DRIVE_SYNC_SCOPES } from './core/auth/index.js';
 import { syncWithGoogleDrive, createP2PSyncManager } from './core/sync/index.js';
 import {
@@ -353,6 +354,9 @@ export function createUI({
   let manualStartLocationOverride = undefined;
   let manualEndLocationOverride = undefined;
   let manualLocationEditingId = null;
+  let todaySummaryView = 'grouped'; // 'grouped' | 'timeline'
+  let todaySummaryExpanded = false;
+  let entriesDateFilter = 'all'; // 'all' | 'today'
   let activitySearchQuery = '';
   let savedActivitiesFilterQuery = '';
   let lastCompletedEndPrompt = null;
@@ -2566,6 +2570,7 @@ export function createUI({
     const f = document.createDocumentFragment();
     f.append(
       timerCard(),
+      todaySummaryCard(),
       asyncTimersCard(),
       appUsageCard(),
       activitySearchCard(),
@@ -3073,6 +3078,286 @@ export function createUI({
 
     c.appendChild(box);
     c.appendChild(renderGeoOptInControl());
+    return c;
+  }
+
+  function todaySummaryCard() {
+    const todayStr = today();
+    const summary = buildTodaySummary({
+      entries: state.entries,
+      categories: state.categories,
+      activeTimer: state.activeTimer,
+      activeAsyncTimers: state.activeAsyncTimers,
+      appUsageConfig: state.appUsageConfig,
+      appUsageSession: state.appUsageSession,
+      refDate: todayStr,
+      nowTs: Date.now(),
+    });
+
+    const c = node('section', 'card today-summary-card');
+    c.dataset.todaySummaryCard = 'true';
+
+    const header = node('div', 'today-summary-header');
+    const titleWrap = node('div', 'today-summary-title-wrap');
+    titleWrap.appendChild(node('h2', 'card-title', 'Activités du jour'));
+
+    const subParts = [getFormattedCurrentDate()];
+    if (summary.sessionCount > 0) {
+      subParts.push(`${summary.activityCount} activité${summary.activityCount > 1 ? 's' : ''}`);
+      subParts.push(`${summary.sessionCount} session${summary.sessionCount > 1 ? 's' : ''}`);
+    } else {
+      subParts.push('Aucune session enregistrée');
+    }
+    if (summary.liveCount > 0) {
+      subParts.push(`${summary.liveCount} en cours`);
+    }
+    titleWrap.appendChild(node('p', 'muted today-summary-subtitle', subParts.join(' · ')));
+
+    const totalWrap = node('div', 'today-summary-total-wrap');
+    const totalEl = node('div', 'today-summary-total', summary.formattedRecorded);
+    totalEl.dataset.todayTotalDuration = 'true';
+    totalWrap.appendChild(totalEl);
+    if (summary.liveCount > 0) {
+      totalWrap.appendChild(node('span', 'today-summary-live-hint', `+ ${summary.liveCount} active${summary.liveCount > 1 ? 's' : ''}`));
+    }
+
+    header.append(titleWrap, totalWrap);
+    c.appendChild(header);
+
+    if (summary.liveItems.length > 0) {
+      const liveStrip = node('div', 'today-live-strip');
+      liveStrip.dataset.todayLiveStrip = 'true';
+      const liveSummaryText = summary.liveItems
+        .map(item => `${item.activity} (${clock(item.elapsedSecs)})`)
+        .join(' · ');
+      liveStrip.append(
+        node('span', 'today-live-label', 'En cours : '),
+        node('span', 'today-live-items', liveSummaryText)
+      );
+      c.appendChild(liveStrip);
+    }
+
+    if (summary.recordedMins > 0 && summary.categorySlices.length > 0) {
+      const barWrap = node('div', 'today-category-breakdown');
+      const bar = node('div', 'today-category-bar');
+      bar.setAttribute('role', 'img');
+      bar.setAttribute(
+        'aria-label',
+        `Répartition du jour : ${summary.categorySlices.map(s => `${s.label} ${s.formattedDuration}`).join(', ')}`
+      );
+      for (const slice of summary.categorySlices) {
+        const seg = document.createElement('div');
+        seg.className = 'today-category-bar-segment';
+        seg.style.width = `${Math.max(2, slice.sharePct)}%`;
+        seg.style.backgroundColor = slice.color;
+        seg.title = `${slice.label} · ${slice.formattedDuration} (${slice.sharePct}%)`;
+        bar.appendChild(seg);
+      }
+
+      const legend = node('div', 'today-category-legend');
+      summary.categorySlices.slice(0, 5).forEach((slice, idx) => {
+        if (idx > 0) {
+          const sep = node('span', 'today-legend-sep', '·');
+          sep.setAttribute('aria-hidden', 'true');
+          legend.appendChild(sep);
+        }
+        const item = node('span', 'today-legend-item');
+        const dot = node('span', 'today-legend-swatch');
+        dot.style.backgroundColor = slice.color;
+        dot.setAttribute('aria-hidden', 'true');
+        item.append(
+          dot,
+          document.createTextNode(`${slice.label} ${slice.formattedDuration} (${Math.round(slice.sharePct)}%)`)
+        );
+        legend.appendChild(item);
+      });
+
+      barWrap.append(bar, legend);
+      c.appendChild(barWrap);
+    }
+
+    if (summary.sessionCount > 0) {
+      const toolbar = node('div', 'today-summary-toolbar');
+      const viewToggle = node('div', 'entry-mode-toggle today-view-tabs');
+      const groupedBtn = document.createElement('button');
+      groupedBtn.type = 'button';
+      groupedBtn.className = `mode-toggle-btn ${todaySummaryView === 'grouped' ? 'active' : ''}`.trim();
+      groupedBtn.dataset.behaviorTarget = 'today-view-grouped';
+      groupedBtn.textContent = 'Par activité';
+      groupedBtn.onclick = () => {
+        todaySummaryView = 'grouped';
+        rerender();
+      };
+
+      const timelineBtn = document.createElement('button');
+      timelineBtn.type = 'button';
+      timelineBtn.className = `mode-toggle-btn ${todaySummaryView === 'timeline' ? 'active' : ''}`.trim();
+      timelineBtn.dataset.behaviorTarget = 'today-view-timeline';
+      timelineBtn.textContent = 'Chronologie';
+      timelineBtn.onclick = () => {
+        todaySummaryView = 'timeline';
+        rerender();
+      };
+      viewToggle.append(groupedBtn, timelineBtn);
+
+      const quickLinks = node('div', 'today-summary-links');
+      const openEntriesBtn = button('Entrées du jour →', 'small secondary', 'today-open-entries');
+      openEntriesBtn.onclick = () => {
+        entriesDateFilter = 'today';
+        routeManager.navigate('entries');
+        rerender();
+      };
+      const openDashBtn = button('Tableau du jour →', 'small secondary', 'today-open-dashboard');
+      openDashBtn.onclick = () => {
+        state.period = 'today';
+        updateUiState({ period: 'today' });
+        routeManager.navigate('dashboard');
+        rerender();
+      };
+      quickLinks.append(openEntriesBtn, openDashBtn);
+
+      toolbar.append(viewToggle, quickLinks);
+      c.appendChild(toolbar);
+
+      const listEl = node('div', 'today-summary-list');
+      listEl.dataset.todaySummaryList = todaySummaryView;
+
+      if (todaySummaryView === 'grouped') {
+        const limit = todaySummaryExpanded ? summary.activityGroups.length : 5;
+        const visibleGroups = summary.activityGroups.slice(0, limit);
+        for (const group of visibleGroups) {
+          const row = node('div', 'today-activity-row');
+          row.dataset.todayActivityRow = group.name;
+
+          const left = node('div', 'today-activity-left');
+          const titleLine = node('div', 'today-activity-title-line');
+          const colorMark = node('span', 'today-row-swatch');
+          colorMark.style.backgroundColor = group.categoryColor;
+          colorMark.setAttribute('aria-hidden', 'true');
+          titleLine.append(
+            colorMark,
+            node('strong', 'today-activity-name', group.name)
+          );
+          if (group.isLive) {
+            titleLine.appendChild(node('span', 'today-row-live-note', '· En cours'));
+          }
+
+          const metaParts = [
+            group.categoryLabel,
+            `${group.count} session${group.count > 1 ? 's' : ''}`,
+            group.firstStart && group.latestEnd ? `${group.firstStart}–${group.latestEnd}` : null,
+          ].filter(Boolean);
+          const metaLine = node('div', 'today-activity-meta', metaParts.join(' · '));
+
+          const shareTrack = node('div', 'today-activity-share-track');
+          const shareFill = node('div', 'today-activity-share-fill');
+          shareFill.style.width = `${Math.max(4, Math.min(100, group.sharePct))}%`;
+          shareFill.style.backgroundColor = group.categoryColor;
+          shareTrack.appendChild(shareFill);
+
+          left.append(titleLine, metaLine, shareTrack);
+
+          const right = node('div', 'today-activity-right');
+          const metricsCol = node('div', 'today-activity-metrics');
+          metricsCol.append(
+            node('strong', 'today-activity-duration', group.formattedDuration),
+            node('span', 'today-activity-share', `${Math.round(group.sharePct)}%`)
+          );
+
+          const restartBtn = button('▶', 'small secondary today-restart-btn', 'today-restart-activity');
+          restartBtn.title = `Relancer « ${group.name} »`;
+          restartBtn.setAttribute('aria-label', `Relancer ${group.name}`);
+          restartBtn.onclick = () => {
+            startTimer(group.name, group.categoryId || state.categories[0]?.id, today(), nowTime());
+          };
+
+          right.append(metricsCol, restartBtn);
+          row.append(left, right);
+          listEl.appendChild(row);
+        }
+
+        if (summary.activityGroups.length > 5) {
+          const moreBtn = button(
+            todaySummaryExpanded
+              ? 'Réduire la liste'
+              : `Voir toutes les activités (${summary.activityGroups.length})`,
+            'small secondary today-expand-btn',
+            'today-toggle-expand'
+          );
+          moreBtn.onclick = () => {
+            todaySummaryExpanded = !todaySummaryExpanded;
+            rerender();
+          };
+          listEl.appendChild(moreBtn);
+        }
+      } else {
+        const limit = todaySummaryExpanded ? summary.timeline.length : 8;
+        const visibleTimeline = summary.timeline.slice(0, limit);
+        for (const item of visibleTimeline) {
+          const row = node('div', 'today-timeline-row');
+          row.dataset.todayTimelineId = item.id;
+
+          const timeCol = node('span', 'today-timeline-time', `${item.start}–${item.end}`);
+          const infoCol = node('div', 'today-timeline-info');
+          const nameLine = node('div', 'today-timeline-title-line');
+          const colorMark = node('span', 'today-row-swatch');
+          colorMark.style.backgroundColor = item.categoryColor;
+          colorMark.setAttribute('aria-hidden', 'true');
+          nameLine.append(
+            colorMark,
+            node('strong', 'today-activity-name', item.activity)
+          );
+          const detailParts = [
+            item.categoryLabel,
+            item.isAsync ? 'En parallèle' : null,
+            item.appUsage ? 'Temps actif app' : null,
+          ].filter(Boolean);
+          infoCol.append(nameLine, node('div', 'today-activity-meta', detailParts.join(' · ')));
+
+          const rightCol = node('div', 'today-timeline-right');
+          rightCol.appendChild(node('strong', 'today-activity-duration', item.formattedDuration));
+          const editBtn = button('✎', 'small secondary today-timeline-edit-btn', 'today-timeline-edit');
+          editBtn.title = `Modifier « ${item.activity} »`;
+          editBtn.setAttribute('aria-label', `Modifier ${item.activity}`);
+          editBtn.onclick = () => {
+            state.editingEntryId = item.id;
+            entryFormMode = 'manual';
+            rerender();
+            root.querySelector('.entry-form')?.scrollIntoView?.({ behavior: 'smooth' });
+          };
+          rightCol.appendChild(editBtn);
+
+          row.append(timeCol, infoCol, rightCol);
+          listEl.appendChild(row);
+        }
+
+        if (summary.timeline.length > 8) {
+          const moreBtn = button(
+            todaySummaryExpanded
+              ? 'Réduire la chronologie'
+              : `Voir les ${summary.timeline.length} sessions du jour`,
+            'small secondary today-expand-btn',
+            'today-toggle-expand'
+          );
+          moreBtn.onclick = () => {
+            todaySummaryExpanded = !todaySummaryExpanded;
+            rerender();
+          };
+          listEl.appendChild(moreBtn);
+        }
+      }
+
+      c.appendChild(listEl);
+    } else if (summary.liveItems.length === 0) {
+      c.appendChild(
+        node(
+          'p',
+          'muted today-summary-empty',
+          'Aucune activité enregistrée aujourd’hui. Démarrez un chronomètre ou utilisez un raccourci ci-dessous.'
+        )
+      );
+    }
+
     return c;
   }
 
@@ -4549,13 +4834,60 @@ export function createUI({
   }
 
   function entriesCard() {
+    const todayStr = today();
+    const todayEntriesCount = state.entries.filter(e => e.date === todayStr || (e.endDate && e.endDate === todayStr)).length;
     const c = card('Dernières entrées');
     if (!state.entries.length) {
       c.appendChild(node('p', 'empty', 'Aucune session enregistrée.'));
       return c;
     }
 
-    for (const e of state.entries.slice(0, 20)) {
+    const filterRow = node('div', 'entries-filter-bar');
+    const toggleWrap = node('div', 'entry-mode-toggle entries-filter-toggle');
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = `mode-toggle-btn ${entriesDateFilter === 'all' ? 'active' : ''}`.trim();
+    allBtn.dataset.behaviorTarget = 'entries-filter-all';
+    allBtn.textContent = `Toutes (${state.entries.length})`;
+    allBtn.onclick = () => {
+      entriesDateFilter = 'all';
+      rerender();
+    };
+
+    const todayBtn = document.createElement('button');
+    todayBtn.type = 'button';
+    todayBtn.className = `mode-toggle-btn ${entriesDateFilter === 'today' ? 'active' : ''}`.trim();
+    todayBtn.dataset.behaviorTarget = 'entries-filter-today';
+    todayBtn.textContent = `Aujourd’hui (${todayEntriesCount})`;
+    todayBtn.onclick = () => {
+      entriesDateFilter = 'today';
+      rerender();
+    };
+    toggleWrap.append(allBtn, todayBtn);
+    filterRow.appendChild(toggleWrap);
+
+    if (entriesDateFilter === 'today') {
+      const todaySummary = buildTodaySummary({
+        entries: state.entries,
+        categories: state.categories,
+        refDate: todayStr,
+      });
+      filterRow.appendChild(
+        node('span', 'entries-today-total muted', `Total du jour : ${todaySummary.formattedRecorded}`)
+      );
+    }
+    c.appendChild(filterRow);
+
+    const visibleEntries = entriesDateFilter === 'today'
+      ? state.entries.filter(e => e.date === todayStr || (e.endDate && e.endDate === todayStr))
+      : state.entries.slice(0, 20);
+
+    if (!visibleEntries.length) {
+      c.appendChild(node('p', 'empty', 'Aucune session enregistrée aujourd’hui.'));
+      return c;
+    }
+
+    for (const e of visibleEntries) {
       const r = node('div', 'entry-row');
       const info = node('div');
 
@@ -7266,6 +7598,9 @@ export function createUI({
       mapFocusClusterId = null;
       entryFormMode = 'timer';
       syncPanelTab = 'drive';
+      todaySummaryView = 'grouped';
+      todaySummaryExpanded = false;
+      entriesDateFilter = 'all';
       mapCategoryFilter = 'all';
       mapPointTypeFilter = 'all';
       mapShowRoutePath = true;
