@@ -145,6 +145,17 @@ import {
   markAsyncTimerAlertedInList,
   computeAsyncTimerProgress,
 } from './state/async-timer-actions.js';
+import {
+  DEFAULT_APP_USAGE_CONFIG,
+  normalizeAppUsageConfig,
+  normalizeAppUsageSession,
+  startAppUsageSession,
+  recordAppUsageInteraction,
+  tickAppUsageSession,
+  toggleAppUsageSessionPause,
+  flushAppUsageSessionToEntry,
+  computeTodayAppUsageSeconds,
+} from './state/app-usage-actions.js';
 import { createGoogleOidcAuth, DRIVE_APPDATA_SCOPE, DRIVE_SYNC_SCOPES } from './core/auth/index.js';
 import { syncWithGoogleDrive, createP2PSyncManager } from './core/sync/index.js';
 import {
@@ -233,6 +244,8 @@ export function createUI({
       smState.timerUpdatedAt = state.timerUpdatedAt;
       smState.quickTilesConfig = state.quickTilesConfig;
       smState.geoTrackingEnabled = state.geoTrackingEnabled;
+      smState.appUsageConfig = state.appUsageConfig;
+      smState.appUsageSession = state.appUsageSession;
       smState.authUser = state.authUser;
       smState.tab = state.tab;
       smState.period = state.period;
@@ -254,6 +267,8 @@ export function createUI({
       state.activityTemplates = smState.activityTemplates;
       state.deletedItems = smState.deletedItems;
       state.activeAsyncTimers = smState.activeAsyncTimers;
+      state.appUsageConfig = smState.appUsageConfig;
+      state.appUsageSession = smState.appUsageSession;
       state.tab = smState.tab;
       state.period = smState.period;
       state.customStart = smState.customStart;
@@ -341,6 +356,9 @@ export function createUI({
   let activitySearchQuery = '';
   let savedActivitiesFilterQuery = '';
   let lastCompletedEndPrompt = null;
+  let appUsageConfigOpen = false;
+  let lastAppUsageInteractionTs = 0;
+  let lastAppUsagePersistTs = Date.now();
   const fallbackHistoryManager = createHistoryManager({ maxHistory: 50 });
   let geoCaptureState = { startTs: null, status: 'idle' };
   let geoPermissionInfo = { state: 'unknown', inIframe: false, isSecureContext: true };
@@ -371,6 +389,33 @@ export function createUI({
   state.activityTemplates = normalizeTemplatesList(state.activityTemplates, state.categories);
   state.activeTemplateRun = normalizeActiveTemplateRun(state.activeTemplateRun);
   state.deletedItems = normalizeTrashList(state.deletedItems);
+  state.appUsageConfig = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
+  {
+    const nowStartupTs = Date.now();
+    const todayStartup = today();
+    const existingAppSession = normalizeAppUsageSession(state.appUsageSession);
+    if (existingAppSession && existingAppSession.date !== todayStartup) {
+      if (state.appUsageConfig.enabled && state.appUsageConfig.autoRecordOnLeave) {
+        const leftover = flushAppUsageSessionToEntry(existingAppSession, state.appUsageConfig, {
+          nowTs: existingAppSession.lastTickTs || existingAppSession.startTs || nowStartupTs,
+          endDate: existingAppSession.date,
+          force: false,
+        });
+        if (leftover.entry) {
+          state.entries = [leftover.entry, ...(state.entries || [])];
+        }
+      }
+      state.appUsageSession = state.appUsageConfig.enabled
+        ? startAppUsageSession({ nowTs: nowStartupTs, date: todayStartup, startTime: nowTime() })
+        : null;
+    } else if (state.appUsageConfig.enabled) {
+      state.appUsageSession = existingAppSession
+        ? { ...existingAppSession, lastTickTs: nowStartupTs, lastActiveTs: nowStartupTs, idlePaused: false }
+        : startAppUsageSession({ nowTs: nowStartupTs, date: todayStartup, startTime: nowTime() });
+    } else {
+      state.appUsageSession = existingAppSession;
+    }
+  }
 
   const quickTilesBridge = quickTilesBridgeFactory();
 
@@ -694,6 +739,7 @@ export function createUI({
     state.activeTemplateRun = nextState.activeTemplateRun;
     if (nextState.quickTilesConfig) state.quickTilesConfig = nextState.quickTilesConfig;
     state.geoTrackingEnabled = Boolean(nextState.geoTrackingEnabled);
+    if (nextState.appUsageConfig) state.appUsageConfig = normalizeAppUsageConfig(nextState.appUsageConfig, state.categories);
     if (nextState.uiState) state.uiState = nextState.uiState;
     state.editingEntryId = null;
     state.modal = null;
@@ -789,6 +835,195 @@ export function createUI({
     await persist();
     errorManager.notifyInfo('Toutes les coordonnées GPS ont été supprimées.');
     rerender();
+  }
+
+  function getAppUsageStatusText(config, session) {
+    if (!config?.enabled) return 'Désactivé';
+    if (session?.isPaused) return 'En pause';
+    if (session?.idlePaused) return 'Inactif (veille)';
+    return 'Actif';
+  }
+
+  function syncAppUsageClockDom() {
+    const cfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
+    const session = normalizeAppUsageSession(state.appUsageSession);
+    const activeSecs = Math.floor(Math.max(0, Number(session?.activeMs) || 0) / 1000);
+    const todaySecs = computeTodayAppUsageSeconds(state.entries, cfg, session, today());
+
+    const clockEl = root.querySelector('[data-app-usage-clock]');
+    if (clockEl) clockEl.textContent = clock(activeSecs);
+
+    const todayEl = root.querySelector('[data-app-usage-today]');
+    if (todayEl) todayEl.textContent = clock(todaySecs);
+
+    const statusEl = root.querySelector('[data-app-usage-status]');
+    if (statusEl) {
+      statusEl.textContent = getAppUsageStatusText(cfg, session);
+      statusEl.classList.toggle('is-paused', Boolean(session?.isPaused || session?.idlePaused));
+    }
+
+    const commitBtn = root.querySelector('[data-behavior-target="app-usage-commit"]');
+    if (commitBtn) {
+      commitBtn.disabled = !session || (Number(session.activeMs) || 0) < 1000;
+    }
+  }
+
+  async function handleCommitAppUsageNow({ force = true, silent = false, nowTs = Date.now(), skipRerender = false } = {}) {
+    const cfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
+    const res = flushAppUsageSessionToEntry(state.appUsageSession, cfg, {
+      nowTs,
+      endTime: nowTime(),
+      endDate: today(),
+      force,
+    });
+
+    if (!res.entry) {
+      if (!silent) {
+        errorManager.notifyInfo(
+          res.reason === 'too-short'
+            ? 'Temps actif trop court pour être enregistré (au moins 1 seconde).'
+            : `Temps actif inférieur au seuil minimal (${cfg.minRecordMins} min).`
+        );
+      }
+      return res;
+    }
+
+    recordUndoCheckpoint(`Enregistrement « ${res.entry.activity} »`);
+    state.entries = [res.entry, ...(state.entries || [])];
+    state.appUsageSession = res.nextSession;
+
+    const ensured = ensureSavedActivity(
+      { activities: state.activities, entries: state.entries, activeTimer: state.activeTimer },
+      {
+        label: res.entry.activity,
+        categoryId: res.entry.categoryId,
+        isAsync: true,
+      }
+    );
+    if (ensured.created) {
+      state.activities = ensured.activities;
+      syncQuickTilesToNative();
+    } else {
+      const actIdx = state.activities.findIndex(
+        a => String(a.label || a.activity || '').trim().toLowerCase() === res.entry.activity.toLowerCase()
+      );
+      if (actIdx >= 0) {
+        const usedAtIso = new Date(nowTs).toISOString();
+        state.activities = state.activities.map((a, idx) =>
+          idx === actIdx
+            ? { ...a, useCount: (a.useCount || 0) + 1, lastUsedAt: usedAtIso }
+            : a
+        );
+      }
+    }
+
+    syncStateToStateManager();
+    await persist();
+    trackEvent('time_entry_created', timeEntryCreatedPayload({
+      durationMinutes: res.durationMinutes,
+      hasCategory: Boolean(res.entry.categoryId),
+      viaTimer: true,
+      hasLocation: false,
+    }));
+    if (!silent) {
+      errorManager.notifySuccess(
+        `Temps actif « ${res.entry.activity} » enregistré (${formatDuration(res.durationMinutes)}).`
+      );
+    }
+    if (!skipRerender) {
+      rerender();
+    }
+    return res;
+  }
+
+  async function handleToggleAppUsageTracking(nextEnabled) {
+    const enabled = Boolean(nextEnabled);
+    const prevCfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
+    recordUndoCheckpoint('Réglage temps actif application');
+
+    if (!enabled && prevCfg.autoRecordOnLeave && state.appUsageSession) {
+      const minMs = Math.max(1, prevCfg.minRecordMins) * 60_000;
+      if ((state.appUsageSession.activeMs || 0) >= minMs) {
+        await handleCommitAppUsageNow({ force: false, silent: true, skipRerender: true });
+      }
+    }
+
+    const nextConfig = normalizeAppUsageConfig({ ...prevCfg, enabled }, state.categories);
+    state.appUsageConfig = nextConfig;
+    const nowTs = Date.now();
+    if (enabled) {
+      const existing = normalizeAppUsageSession(state.appUsageSession);
+      state.appUsageSession = existing && existing.date === today()
+        ? { ...existing, lastTickTs: nowTs, lastActiveTs: nowTs, isPaused: false, idlePaused: false }
+        : startAppUsageSession({ nowTs, date: today(), startTime: nowTime() });
+    } else if (state.appUsageSession) {
+      state.appUsageSession = { ...state.appUsageSession, isPaused: true, idlePaused: false };
+    }
+
+    dispatchStateAction(() => _stateManager?.actions?.setAppUsageConfig?.(nextConfig));
+    await persist();
+    if (enabled) {
+      errorManager.notifySuccess('Suivi automatique du temps actif sur l’application activé.');
+    } else {
+      errorManager.notifyInfo('Suivi automatique du temps actif sur l’application désactivé.');
+    }
+    rerender();
+  }
+
+  async function handleToggleAppUsagePause() {
+    const cfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
+    if (!cfg.enabled) return;
+    const nowTs = Date.now();
+    state.appUsageSession = toggleAppUsageSessionPause(state.appUsageSession, undefined, nowTs);
+    dispatchStateAction(() => _stateManager?.actions?.setAppUsageSession?.(state.appUsageSession));
+    await persist();
+    errorManager.notifyInfo(
+      state.appUsageSession.isPaused
+        ? 'Suivi du temps actif mis en pause.'
+        : 'Suivi du temps actif repris.'
+    );
+    rerender();
+  }
+
+  async function handleSaveAppUsageConfig(patch = {}) {
+    recordUndoCheckpoint('Paramètres temps actif application');
+    const nextConfig = normalizeAppUsageConfig(
+      { ...state.appUsageConfig, ...patch },
+      state.categories
+    );
+    state.appUsageConfig = nextConfig;
+    dispatchStateAction(() => _stateManager?.actions?.setAppUsageConfig?.(nextConfig));
+    await persist();
+    errorManager.notifySuccess(`Paramètres enregistrés (« ${nextConfig.activity} »).`);
+    rerender();
+  }
+
+  function runAppUsageTick(nowMs = Date.now()) {
+    const cfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
+    if (!cfg.enabled) return;
+    const isVisible = typeof document === 'undefined' ? true : document.visibilityState !== 'hidden';
+    const prevIdlePaused = Boolean(state.appUsageSession?.idlePaused);
+    const tick = tickAppUsageSession(state.appUsageSession, {
+      nowTs: nowMs,
+      isVisible,
+      idleTimeoutSecs: cfg.idleTimeoutSecs,
+    });
+    state.appUsageSession = tick.session;
+
+    if (tick.becameIdle && cfg.autoRecordOnLeave) {
+      const minMs = Math.max(1, cfg.minRecordMins) * 60_000;
+      if (tick.activeMs >= minMs) {
+        handleCommitAppUsageNow({ force: false, silent: true, nowTs: nowMs }).catch(() => {});
+        return;
+      }
+    }
+
+    const becameIdleNow = tick.session.idlePaused && !prevIdlePaused;
+    if (becameIdleNow || (!tick.session.isPaused && !tick.session.idlePaused && isVisible && nowMs - lastAppUsagePersistTs >= 15000)) {
+      lastAppUsagePersistTs = nowMs;
+      persist().catch(() => {});
+    }
+    syncAppUsageClockDom(nowMs);
   }
 
   function openCategoryCreateModal(parentId = null) {
@@ -1816,7 +2051,12 @@ export function createUI({
     if (hasModal) root.appendChild(modal());
     renderNoticeBanner();
 
-    const hasRunningTimers = Boolean(state.activeTimer || (state.activeAsyncTimers && state.activeAsyncTimers.length > 0));
+    const appUsageEnabled = Boolean(state.appUsageConfig?.enabled);
+    const hasRunningTimers = Boolean(
+      state.activeTimer
+      || (state.activeAsyncTimers && state.activeAsyncTimers.length > 0)
+      || appUsageEnabled
+    );
     if (hasRunningTimers) {
       clearInterval(ticker);
       ticker = setInterval(() => {
@@ -1855,6 +2095,9 @@ export function createUI({
         }
         if (alertedChanged) {
           persist().catch(() => {});
+        }
+        if (state.appUsageConfig?.enabled) {
+          runAppUsageTick(nowMs);
         }
       }, 1000);
     } else {
@@ -2324,6 +2567,7 @@ export function createUI({
     f.append(
       timerCard(),
       asyncTimersCard(),
+      appUsageCard(),
       activitySearchCard(),
       quickStartCard(),
       entryCard()
@@ -3029,6 +3273,183 @@ export function createUI({
 
     launchForm.append(formRow, presetsRow);
     c.appendChild(launchForm);
+    return c;
+  }
+
+  function appUsageCard() {
+    const cfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
+    const session = normalizeAppUsageSession(state.appUsageSession);
+    const activeSecs = Math.floor(Math.max(0, Number(session?.activeMs) || 0) / 1000);
+    const todaySecs = computeTodayAppUsageSeconds(state.entries, cfg, session, today());
+
+    const c = node('section', `card app-usage-card ${cfg.enabled ? 'is-enabled' : 'is-disabled'}`);
+    c.dataset.appUsageCard = 'true';
+
+    const header = node('div', 'app-usage-header');
+    const titleWrap = node('div', 'app-usage-title-wrap');
+    titleWrap.appendChild(node('h2', 'card-title', 'Temps actif sur l’application'));
+    titleWrap.appendChild(
+      node(
+        'p',
+        'muted app-usage-subtitle',
+        cfg.enabled
+          ? 'Comptabilise automatiquement le temps actif passé dans l’app (pause si inactif ou onglet masqué).'
+          : 'Suivi automatique désactivé · activez pour enregistrer votre temps actif dans l’application.'
+      )
+    );
+
+    const toggleLabel = document.createElement('label');
+    toggleLabel.className = 'app-usage-toggle-label';
+    const toggleCb = document.createElement('input');
+    toggleCb.type = 'checkbox';
+    toggleCb.checked = cfg.enabled;
+    toggleCb.dataset.behaviorTarget = 'app-usage-toggle';
+    toggleCb.onchange = () => handleToggleAppUsageTracking(toggleCb.checked);
+    toggleLabel.append(toggleCb, node('span', 'app-usage-toggle-text', cfg.enabled ? 'Actif' : 'Désactivé'));
+
+    header.append(titleWrap, toggleLabel);
+    c.appendChild(header);
+
+    if (!cfg.enabled) {
+      const offMeta = node('div', 'app-usage-disabled-summary');
+      offMeta.append(
+        node('span', 'muted', 'Aujourd’hui enregistré : '),
+        node('strong', 'app-usage-today-value', clock(todaySecs))
+      );
+      c.appendChild(offMeta);
+      return c;
+    }
+
+    const body = node('div', 'app-usage-body');
+    const infoCol = node('div', 'app-usage-info');
+    const activityLine = node('div', 'app-usage-activity-line');
+    activityLine.appendChild(node('strong', 'app-usage-activity-name', cfg.activity));
+    activityLine.appendChild(
+      createCategoryBadge(cfg.categoryId, state.categories, { showPath: false, size: 'small' })
+    );
+
+    const statusLine = node('div', 'app-usage-status-line');
+    const statusText = node(
+      'span',
+      `app-usage-status-text ${(session?.isPaused || session?.idlePaused) ? 'is-paused' : ''}`.trim(),
+      getAppUsageStatusText(cfg, session)
+    );
+    statusText.dataset.appUsageStatus = 'true';
+
+    const todayVal = node('strong', 'app-usage-today-value', clock(todaySecs));
+    todayVal.dataset.appUsageToday = 'true';
+
+    statusLine.append(
+      statusText,
+      document.createTextNode(' · Aujourd’hui : '),
+      todayVal
+    );
+    infoCol.append(activityLine, statusLine);
+
+    const clockEl = node('div', 'app-usage-clock', clock(activeSecs));
+    clockEl.dataset.appUsageClock = 'true';
+    body.append(infoCol, clockEl);
+    c.appendChild(body);
+
+    const actions = node('div', 'app-usage-actions');
+    const commitBtn = button('✓ Enregistrer maintenant', 'small primary', 'app-usage-commit');
+    commitBtn.disabled = !session || (Number(session.activeMs) || 0) < 1000;
+    commitBtn.onclick = () => handleCommitAppUsageNow({ force: true });
+
+    const pauseBtn = button(
+      session?.isPaused ? '▶ Reprendre' : '⏸ Pause',
+      'small secondary',
+      'app-usage-pause'
+    );
+    pauseBtn.onclick = () => handleToggleAppUsagePause();
+
+    actions.append(commitBtn, pauseBtn);
+    c.appendChild(actions);
+
+    const details = document.createElement('details');
+    details.className = 'app-usage-config-details';
+    details.open = appUsageConfigOpen;
+    details.ontoggle = () => {
+      appUsageConfigOpen = details.open;
+    };
+
+    const summary = document.createElement('summary');
+    summary.className = 'app-usage-config-summary';
+    summary.dataset.behaviorTarget = 'app-usage-config-toggle';
+    summary.textContent = '⚙ Paramètres d’enregistrement';
+
+    const configForm = node('form', 'app-usage-config-form');
+    configForm.dataset.behaviorForm = 'app-usage-config-form';
+
+    const actField = input('Nom de l’activité enregistrée', 'text', cfg.activity, true, 'app-usage-activity');
+    actField.input.dataset.behaviorTarget = 'app-usage-activity-input';
+
+    const catField = selectCategory(cfg.categoryId, false);
+    catField.select.dataset.behaviorTarget = 'app-usage-category-select';
+
+    const idleWrap = node('div', 'field');
+    idleWrap.appendChild(label('Mise en veille après inactivité'));
+    const idleSelect = document.createElement('select');
+    idleSelect.dataset.behaviorTarget = 'app-usage-idle-select';
+    [
+      { secs: 30, label: '30 secondes' },
+      { secs: 60, label: '1 minute' },
+      { secs: 120, label: '2 minutes' },
+      { secs: 300, label: '5 minutes' },
+      { secs: 600, label: '10 minutes' },
+    ].forEach((optItem) => {
+      const o = document.createElement('option');
+      o.value = String(optItem.secs);
+      o.textContent = optItem.label;
+      o.selected = cfg.idleTimeoutSecs === optItem.secs;
+      idleSelect.appendChild(o);
+    });
+    if (![30, 60, 120, 300, 600].includes(cfg.idleTimeoutSecs)) {
+      const customOpt = document.createElement('option');
+      customOpt.value = String(cfg.idleTimeoutSecs);
+      customOpt.textContent = `${cfg.idleTimeoutSecs} secondes`;
+      customOpt.selected = true;
+      idleSelect.appendChild(customOpt);
+    }
+    idleWrap.appendChild(idleSelect);
+
+    const gridRow = node('div', 'app-usage-config-grid');
+    gridRow.append(actField.wrap, catField.wrap, idleWrap);
+
+    const autoLeaveLabel = document.createElement('label');
+    autoLeaveLabel.className = 'app-usage-checkbox-row';
+    const autoLeaveCb = document.createElement('input');
+    autoLeaveCb.type = 'checkbox';
+    autoLeaveCb.checked = cfg.autoRecordOnLeave;
+    autoLeaveCb.dataset.behaviorTarget = 'app-usage-auto-leave';
+    autoLeaveLabel.append(
+      autoLeaveCb,
+      node('span', null, 'Enregistrer automatiquement en quittant ou lors d’une mise en veille (≥ 1 min)')
+    );
+
+    const saveRow = node('div', 'app-usage-config-save-row');
+    const saveCfgBtn = button('Enregistrer les paramètres', 'small primary', 'app-usage-save-config');
+    saveCfgBtn.type = 'submit';
+    saveRow.appendChild(saveCfgBtn);
+
+    configForm.onsubmit = (e) => {
+      e.preventDefault();
+      const nextActivity = actField.input.value.trim();
+      if (!nextActivity) {
+        errorManager.handleError(new Error('Veuillez saisir un nom d’activité.'), 'app-usage');
+        return;
+      }
+      handleSaveAppUsageConfig({
+        activity: nextActivity,
+        categoryId: catField.select.value || state.categories[0]?.id || 'autre',
+        idleTimeoutSecs: Number(idleSelect.value) || DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs,
+        autoRecordOnLeave: autoLeaveCb.checked,
+      });
+    };
+
+    configForm.append(gridRow, autoLeaveLabel, saveRow);
+    details.append(summary, configForm);
+    c.appendChild(details);
     return c;
   }
 
@@ -4145,7 +4566,8 @@ export function createUI({
 
       const meta = node('div', 'entry-meta');
       const asyncSuffix = e.isAsync ? ' · En parallèle' : '';
-      meta.appendChild(document.createTextNode(`${e.date} · ${e.start}–${e.end} · ${formatDuration(e.mins)}${asyncSuffix}`));
+      const appUsageSuffix = e.appUsage ? ' · Temps actif app' : '';
+      meta.appendChild(document.createTextNode(`${e.date} · ${e.start}–${e.end} · ${formatDuration(e.mins)}${asyncSuffix}${appUsageSuffix}`));
       if (hasEntryGeoLocations(e)) {
         const { startLocation, endLocation } = resolveEntryGeoLocations(e);
         const displayLoc = startLocation || endLocation;
@@ -5744,6 +6166,24 @@ export function createUI({
 
     c.appendChild(row);
     c.appendChild(renderGeoOptInControl());
+
+    const appUsageDataRow = node('div', 'geo-consent-row app-usage-data-row');
+    appUsageDataRow.dataset.appUsageDataControl = 'true';
+    const appUsageDataLabel = document.createElement('label');
+    appUsageDataLabel.className = 'geo-consent-label';
+    const appUsageDataCb = document.createElement('input');
+    appUsageDataCb.type = 'checkbox';
+    appUsageDataCb.checked = Boolean(normalizeAppUsageConfig(state.appUsageConfig, state.categories).enabled);
+    appUsageDataCb.dataset.behaviorTarget = 'data-app-usage-toggle';
+    appUsageDataCb.onchange = () => handleToggleAppUsageTracking(appUsageDataCb.checked);
+    const appUsageDataText = node('span', 'geo-consent-text');
+    appUsageDataText.append(
+      node('strong', 'geo-consent-title', '⏱ Enregistrer le temps actif passé sur l’application'),
+      node('span', 'geo-consent-sub muted', 'Suivi local automatique quand l’onglet est ouvert et actif (configurable depuis l’onglet Chrono)')
+    );
+    appUsageDataLabel.append(appUsageDataCb, appUsageDataText);
+    appUsageDataRow.appendChild(appUsageDataLabel);
+    c.appendChild(appUsageDataRow);
     return c;
   }
 
@@ -6818,6 +7258,8 @@ export function createUI({
       state.timerUpdatedAt = Date.now();
       state.quickTilesConfig = createDefaultQuickTilesConfig();
       state.geoTrackingEnabled = false;
+      state.appUsageConfig = { ...DEFAULT_APP_USAGE_CONFIG };
+      state.appUsageSession = startAppUsageSession({ nowTs: Date.now(), date: today(), startTime: nowTime() });
       manualStartLocationOverride = undefined;
       manualEndLocationOverride = undefined;
       manualLocationEditingId = null;
@@ -7426,14 +7868,63 @@ export function createUI({
       }
     }).catch(() => {});
   };
+  const handleAppUsageInteraction = () => {
+    if (destroyed) return;
+    const cfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
+    if (!cfg.enabled) return;
+    const nowTs = Date.now();
+    const wasIdlePaused = Boolean(state.appUsageSession?.idlePaused);
+    if (!wasIdlePaused && nowTs - lastAppUsageInteractionTs < 1000) return;
+    lastAppUsageInteractionTs = nowTs;
+    state.appUsageSession = recordAppUsageInteraction(state.appUsageSession, nowTs);
+    if (wasIdlePaused) {
+      syncAppUsageClockDom(nowTs);
+    }
+  };
+
+  const handleAppUsageLeave = () => {
+    if (destroyed) return;
+    const cfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
+    if (!cfg.enabled || !state.appUsageSession) return;
+    const nowTs = Date.now();
+    const tick = tickAppUsageSession(state.appUsageSession, {
+      nowTs,
+      isVisible: true,
+      idleTimeoutSecs: cfg.idleTimeoutSecs,
+    });
+    state.appUsageSession = tick.session;
+
+    if (cfg.autoRecordOnLeave) {
+      const minMs = Math.max(1, cfg.minRecordMins) * 60_000;
+      if ((state.appUsageSession.activeMs || 0) >= minMs) {
+        handleCommitAppUsageNow({ force: false, silent: true, nowTs, skipRerender: true }).catch(() => {});
+        return;
+      }
+    }
+    persist().catch(() => {});
+  };
+
   const handleVisibilityReconcile = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (state.appUsageConfig?.enabled && state.appUsageSession) {
+        const nowTs = Date.now();
+        state.appUsageSession = {
+          ...state.appUsageSession,
+          lastTickTs: nowTs,
+          lastActiveTs: nowTs,
+          idlePaused: false,
+        };
+        syncAppUsageClockDom(nowTs);
+      }
       reconcileFromNative().catch(() => {});
       refreshNativeCapabilitiesOnResume();
       if (state.geoTrackingEnabled) refreshGeoPermissionStateAsync();
+    } else if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      handleAppUsageLeave();
     }
   };
   const handleFocusReconcile = () => {
+    handleAppUsageInteraction();
     reconcileFromNative().catch(() => {});
     refreshNativeCapabilitiesOnResume();
     if (state.geoTrackingEnabled) refreshGeoPermissionStateAsync();
@@ -7448,7 +7939,13 @@ export function createUI({
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnlineSync);
     window.addEventListener('keydown', handleDesktopShortcut);
+    window.addEventListener('keydown', handleAppUsageInteraction);
+    window.addEventListener('pointerdown', handleAppUsageInteraction);
+    window.addEventListener('input', handleAppUsageInteraction);
+    window.addEventListener('scroll', handleAppUsageInteraction, { passive: true });
     window.addEventListener('focus', handleFocusReconcile);
+    window.addEventListener('pagehide', handleAppUsageLeave);
+    window.addEventListener('beforeunload', handleAppUsageLeave);
     window.addEventListener('gmp-quota-exceeded', handleMapsQuotaExceeded);
   }
   if (typeof document !== 'undefined') {
@@ -7490,7 +7987,13 @@ export function createUI({
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleOnlineSync);
         window.removeEventListener('keydown', handleDesktopShortcut);
+        window.removeEventListener('keydown', handleAppUsageInteraction);
+        window.removeEventListener('pointerdown', handleAppUsageInteraction);
+        window.removeEventListener('input', handleAppUsageInteraction);
+        window.removeEventListener('scroll', handleAppUsageInteraction);
         window.removeEventListener('focus', handleFocusReconcile);
+        window.removeEventListener('pagehide', handleAppUsageLeave);
+        window.removeEventListener('beforeunload', handleAppUsageLeave);
         window.removeEventListener('gmp-quota-exceeded', handleMapsQuotaExceeded);
       }
       if (typeof document !== 'undefined') {

@@ -20,6 +20,10 @@ import {
   normalizeAsyncTimersList,
   normalizeTargetMins,
 } from './state/async-timer-actions.js';
+import {
+  normalizeAppUsageConfig,
+  normalizeAppUsageSession,
+} from './state/app-usage-actions.js';
 import { normalizeTrashList } from './core/trash-manager.js';
 import { normalizeUiState } from './core/ui-state.js';
 
@@ -37,6 +41,8 @@ export async function createAppState() {
     storedTimerUpdatedAt,
     storedQuickTilesConfig,
     storedGeoTrackingEnabled,
+    storedAppUsageConfig,
+    storedAppUsageSession,
     storedAuthSession,
     storedTombstones,
     storedSyncMeta,
@@ -53,6 +59,8 @@ export async function createAppState() {
     getValue(STORAGE_KEYS.timerUpdatedAt, 0),
     getValue(STORAGE_KEYS.quickTilesConfig, null),
     getValue(STORAGE_KEYS.geoTrackingEnabled, false),
+    getValue(STORAGE_KEYS.appUsageConfig, null),
+    getValue(STORAGE_KEYS.appUsageSession, null),
     getValue(STORAGE_KEYS.authSession, null),
     getValue(STORAGE_KEYS.syncTombstones, null),
     getValue(STORAGE_KEYS.syncMeta, null),
@@ -106,6 +114,8 @@ export async function createAppState() {
   const normalizedTemplates = normalizeTemplatesList(storedTemplates, categories).map(t => stampItem(t, 1));
   const normalizedActiveTemplateRun = normalizeActiveTemplateRun(storedActiveTemplateRun);
   const normalizedActiveAsyncTimers = normalizeAsyncTimersList(storedActiveAsyncTimers);
+  const normalizedAppUsageConfig = normalizeAppUsageConfig(storedAppUsageConfig, categories);
+  const normalizedAppUsageSession = normalizeAppUsageSession(storedAppUsageSession);
   const normalizedQuickTilesConfig = normalizeQuickTilesConfig(storedQuickTilesConfig, {
     categories,
     activities: normalizedActivities,
@@ -148,6 +158,8 @@ export async function createAppState() {
     timerUpdatedAt: initialTimerUpdatedAt,
     quickTilesConfig: normalizedQuickTilesConfig,
     geoTrackingEnabled: Boolean(storedGeoTrackingEnabled),
+    appUsageConfig: normalizedAppUsageConfig,
+    appUsageSession: normalizedAppUsageSession,
     authUser: restoredAuthUser,
     tab: restoredUiState.tab,
     period: restoredUiState.period,
@@ -206,6 +218,8 @@ export async function createAppState() {
         smState.timerUpdatedAt = s.timerUpdatedAt;
         smState.quickTilesConfig = s.quickTilesConfig;
         smState.geoTrackingEnabled = s.geoTrackingEnabled;
+        smState.appUsageConfig = s.appUsageConfig;
+        smState.appUsageSession = s.appUsageSession;
         smState.tab = s.tab;
         smState.period = s.period;
         smState.customStart = s.customStart;
@@ -239,6 +253,8 @@ export async function createAppState() {
         setValue(STORAGE_KEYS.timerUpdatedAt, Number(s.timerUpdatedAt) || 0),
         setValue(STORAGE_KEYS.quickTilesConfig, s.quickTilesConfig || normalizedQuickTilesConfig),
         setValue(STORAGE_KEYS.geoTrackingEnabled, Boolean(s.geoTrackingEnabled)),
+        setValue(STORAGE_KEYS.appUsageConfig, normalizeAppUsageConfig(s.appUsageConfig, s.categories)),
+        setValue(STORAGE_KEYS.appUsageSession, normalizeAppUsageSession(s.appUsageSession)),
         setValue(STORAGE_KEYS.syncTombstones, currentTombstones),
         setValue(STORAGE_KEYS.trash, normalizeTrashList(s.deletedItems)),
         setValue(STORAGE_KEYS.uiState, nextUiState),

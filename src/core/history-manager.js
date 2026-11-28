@@ -36,6 +36,7 @@ export function pickUndoableSnapshot(state = {}) {
     activeTemplateRun: state.activeTemplateRun ? cloneValue(state.activeTemplateRun) : null,
     quickTilesConfig: state.quickTilesConfig ? cloneValue(state.quickTilesConfig) : null,
     geoTrackingEnabled: Boolean(state.geoTrackingEnabled),
+    appUsageConfig: state.appUsageConfig ? cloneValue(state.appUsageConfig) : undefined,
     dashboardConfig: state.uiState?.dashboardConfig
       ? cloneValue(state.uiState.dashboardConfig)
       : undefined,
@@ -66,6 +67,7 @@ export function applyUndoableSnapshot(state = {}, snapshot = {}) {
     activeTemplateRun: snapshot.activeTemplateRun ? cloneValue(snapshot.activeTemplateRun) : null,
     ...(snapshot.quickTilesConfig ? { quickTilesConfig: cloneValue(snapshot.quickTilesConfig) } : {}),
     geoTrackingEnabled: Boolean(snapshot.geoTrackingEnabled),
+    ...(snapshot.appUsageConfig ? { appUsageConfig: cloneValue(snapshot.appUsageConfig) } : {}),
     ...(nextUiState ? { uiState: nextUiState } : {}),
     editingEntryId: null,
     modal: null,
@@ -86,6 +88,7 @@ function snapshotSignature(snapshot) {
       activeTemplateRun: snapshot.activeTemplateRun,
       quickTilesConfig: snapshot.quickTilesConfig,
       geoTrackingEnabled: snapshot.geoTrackingEnabled,
+      appUsageConfig: snapshot.appUsageConfig,
       dashboardConfig: snapshot.dashboardConfig,
     });
   } catch {

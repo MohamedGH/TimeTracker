@@ -23,6 +23,8 @@ export function isValidEntry(entry) {
     (entry.categoryId === null || typeof entry.categoryId === 'string') && typeof entry.date === 'string' &&
     typeof entry.start === 'string' && typeof entry.end === 'string' && Number.isFinite(entry.mins) &&
     (entry.viaTimer === undefined || typeof entry.viaTimer === 'boolean') &&
+    (entry.isAsync === undefined || typeof entry.isAsync === 'boolean') &&
+    (entry.appUsage === undefined || typeof entry.appUsage === 'boolean') &&
     (entry.startLocation === undefined || entry.startLocation === null || isValidCoordinates(entry.startLocation)) &&
     (entry.endLocation === undefined || entry.endLocation === null || isValidCoordinates(entry.endLocation)) &&
     (entry.location === undefined || entry.location === null || isValidCoordinates(entry.location)) &&
@@ -56,6 +58,8 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
         categoryId: entry.categoryId ?? null,
         mins: Math.max(0, Number(entry.mins)),
         ...(typeof entry.viaTimer === 'boolean' ? { viaTimer: entry.viaTimer } : {}),
+        ...(entry.isAsync === true ? { isAsync: true } : {}),
+        ...(entry.appUsage === true ? { appUsage: true } : {}),
         ...(normalizedStart ? { startLocation: normalizedStart } : {}),
         ...(normalizedEnd ? { endLocation: normalizedEnd } : {}),
         ...(content ? { content } : {}),

@@ -21,6 +21,13 @@ import {
   updateAsyncTimerTargetInList,
 } from '../state/async-timer-actions.js';
 import {
+  DEFAULT_APP_USAGE_CONFIG,
+  normalizeAppUsageConfig,
+  normalizeAppUsageSession,
+  flushAppUsageSessionToEntry,
+  startAppUsageSession,
+} from '../state/app-usage-actions.js';
+import {
   createHistoryManager,
   applyUndoableSnapshot,
 } from './history-manager.js';
@@ -71,6 +78,9 @@ export const ACTION_TYPES = Object.freeze({
   PROMOTE_ASYNC_TIMER_TO_ACTIVE: 'PROMOTE_ASYNC_TIMER_TO_ACTIVE',
   UPDATE_ASYNC_TIMER_TARGET: 'UPDATE_ASYNC_TIMER_TARGET',
   SET_GEO_TRACKING: 'SET_GEO_TRACKING',
+  SET_APP_USAGE_CONFIG: 'SET_APP_USAGE_CONFIG',
+  SET_APP_USAGE_SESSION: 'SET_APP_USAGE_SESSION',
+  COMMIT_APP_USAGE_ENTRY: 'COMMIT_APP_USAGE_ENTRY',
   SET_ACTIVE_TIMER_LOCATION: 'SET_ACTIVE_TIMER_LOCATION',
   PATCH_ENTRY_LOCATION: 'PATCH_ENTRY_LOCATION',
   CLEAR_ALL_GEO_LOCATIONS: 'CLEAR_ALL_GEO_LOCATIONS',
@@ -398,6 +408,58 @@ export function appReducer(state, action) {
       return {
         ...state,
         activeAsyncTimers: res.timers,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.SET_APP_USAGE_CONFIG: {
+      const nextConfig = normalizeAppUsageConfig(
+        { ...(state.appUsageConfig || DEFAULT_APP_USAGE_CONFIG), ...(action.payload || {}) },
+        state.categories
+      );
+      const nextSession = nextConfig.enabled
+        ? (state.appUsageSession || startAppUsageSession())
+        : null;
+      return {
+        ...state,
+        appUsageConfig: nextConfig,
+        appUsageSession: nextSession,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.SET_APP_USAGE_SESSION: {
+      return {
+        ...state,
+        appUsageSession: normalizeAppUsageSession(action.payload),
+      };
+    }
+
+    case ACTION_TYPES.COMMIT_APP_USAGE_ENTRY: {
+      const payload = action.payload || {};
+      const config = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
+      const session = normalizeAppUsageSession(payload.session ?? state.appUsageSession);
+      const res = flushAppUsageSessionToEntry(session, config, {
+        nowTs: payload.nowTs,
+        endTime: payload.endTime,
+        endDate: payload.endDate,
+        entryId: payload.entryId,
+        force: Boolean(payload.force),
+      });
+      if (!res.entry) return state;
+
+      const nextActivities = updateActivityUsage(
+        state.activities,
+        res.entry.activity,
+        res.entry.categoryId,
+        res.durationMinutes
+      );
+
+      return {
+        ...state,
+        entries: [res.entry, ...state.entries],
+        activities: nextActivities,
+        appUsageSession: res.nextSession,
         error: null,
       };
     }
@@ -979,6 +1041,8 @@ export function appReducer(state, action) {
         activeTimer: null,
         activeAsyncTimers: [],
         geoTrackingEnabled: false,
+        appUsageConfig: { ...DEFAULT_APP_USAGE_CONFIG },
+        appUsageSession: null,
         editingEntryId: null,
         modal: null,
         error: null,
@@ -1060,6 +1124,8 @@ const UNDOABLE_ACTION_LABELS = Object.freeze({
   [ACTION_TYPES.DEMOTE_ACTIVE_TIMER_TO_ASYNC]: 'Passage en parallèle',
   [ACTION_TYPES.PROMOTE_ASYNC_TIMER_TO_ACTIVE]: 'Passage au chrono principal',
   [ACTION_TYPES.UPDATE_ASYNC_TIMER_TARGET]: 'Durée cible parallèle',
+  [ACTION_TYPES.SET_APP_USAGE_CONFIG]: 'Réglage temps actif application',
+  [ACTION_TYPES.COMMIT_APP_USAGE_ENTRY]: 'Temps actif sur l’application',
   [ACTION_TYPES.UPSERT_ENTRY]: 'Enregistrement de session',
   [ACTION_TYPES.SPLIT_ENTRY]: 'Découpage de session',
   [ACTION_TYPES.DELETE_ENTRY]: 'Suppression de session',
@@ -1115,6 +1181,8 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
     activeAsyncTimers: [],
     timerUpdatedAt: 0,
     geoTrackingEnabled: false,
+    appUsageConfig: { ...DEFAULT_APP_USAGE_CONFIG },
+    appUsageSession: null,
     quickTilesConfig: createDefaultQuickTilesConfig(),
     tab: 'entry',
     period: '7',
@@ -1158,6 +1226,8 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
       prevState.activeAsyncTimers !== nextState.activeAsyncTimers ||
       prevState.quickTilesConfig !== nextState.quickTilesConfig ||
       prevState.geoTrackingEnabled !== nextState.geoTrackingEnabled ||
+      prevState.appUsageConfig !== nextState.appUsageConfig ||
+      prevState.appUsageSession !== nextState.appUsageSession ||
       prevState.timerUpdatedAt !== nextState.timerUpdatedAt ||
       prevState.tab !== nextState.tab ||
       prevState.period !== nextState.period ||
@@ -1292,6 +1362,15 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
       },
       setGeoTracking(enabled) {
         return dispatch({ type: ACTION_TYPES.SET_GEO_TRACKING, payload: enabled });
+      },
+      setAppUsageConfig(patch) {
+        return dispatch({ type: ACTION_TYPES.SET_APP_USAGE_CONFIG, payload: patch });
+      },
+      setAppUsageSession(session) {
+        return dispatch({ type: ACTION_TYPES.SET_APP_USAGE_SESSION, payload: session });
+      },
+      commitAppUsageEntry(payload) {
+        return dispatch({ type: ACTION_TYPES.COMMIT_APP_USAGE_ENTRY, payload });
       },
       setActiveTimerLocation(payload) {
         return dispatch({ type: ACTION_TYPES.SET_ACTIVE_TIMER_LOCATION, payload });

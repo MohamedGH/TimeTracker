@@ -87,6 +87,8 @@ export const STORAGE_KEYS = Object.freeze({
   activeAsyncTimers: 'time-active-async-timers',
   timerUpdatedAt: 'time-active-timer-updated-at',
   geoTrackingEnabled: 'time-geo-tracking-enabled',
+  appUsageConfig: 'time-app-usage-config',
+  appUsageSession: 'time-app-usage-session',
   quickTilesConfig: 'time-quick-tiles-config',
   authSession: 'time-auth-session',
   syncMeta: 'time-sync-meta',

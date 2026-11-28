@@ -25,6 +25,7 @@ export function isTimeEntry(value) {
     && value.mins >= 0
     && (value.viaTimer === undefined || typeof value.viaTimer === 'boolean')
     && (value.isAsync === undefined || typeof value.isAsync === 'boolean')
+    && (value.appUsage === undefined || typeof value.appUsage === 'boolean')
     && (value.startLocation === undefined || value.startLocation === null || isValidCoordinates(value.startLocation))
     && (value.endLocation === undefined || value.endLocation === null || isValidCoordinates(value.endLocation))
     && (value.location === undefined || value.location === null || isValidCoordinates(value.location))

@@ -18,6 +18,7 @@ export function createTimeEntry({
   mins,
   viaTimer,
   isAsync,
+  appUsage,
   startLocation,
   endLocation,
   location,
@@ -43,6 +44,7 @@ export function createTimeEntry({
     mins: duration,
     ...(typeof viaTimer === 'boolean' ? { viaTimer } : {}),
     ...(isAsync === true ? { isAsync: true } : {}),
+    ...(appUsage === true ? { appUsage: true } : {}),
     ...(resolvedStartLoc ? { startLocation: resolvedStartLoc } : {}),
     ...(resolvedEndLoc ? { endLocation: resolvedEndLoc } : {}),
     ...(resolvedContent ? { content: resolvedContent } : {}),
@@ -71,6 +73,7 @@ export function isTimeEntry(value) {
     (value.categoryId === null || typeof value.categoryId === 'string') &&
     (value.viaTimer === undefined || typeof value.viaTimer === 'boolean') &&
     (value.isAsync === undefined || typeof value.isAsync === 'boolean') &&
+    (value.appUsage === undefined || typeof value.appUsage === 'boolean') &&
     (value.startLocation === undefined || value.startLocation === null || isValidCoordinates(value.startLocation)) &&
     (value.endLocation === undefined || value.endLocation === null || isValidCoordinates(value.endLocation)) &&
     (value.location === undefined || value.location === null || isValidCoordinates(value.location)) &&
