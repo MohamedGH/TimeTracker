@@ -556,4 +556,176 @@ export function updateEntriesGroupCategoryState({ entries = [], entryIds = [], c
   return { nextEntries, updatedCount };
 }
 
+/**
+ * Estimates typical duration (in minutes) for an activity using previous recorded entries.
+ * Prioritizes exact activity name matches; optionally falls back to same category history.
+ * Pure function.
+ */
+export function estimateActivityDuration({
+  entries = [],
+  activities = [],
+  activityName = '',
+  categoryId = null,
+  excludeId = null,
+} = {}) {
+  const safeEntries = Array.isArray(entries) ? entries : [];
+  const safeActivities = Array.isArray(activities) ? activities : [];
+  const normName = normalizeSearchText(activityName);
+
+  const collectDurations = (predicate) => {
+    const matched = [];
+    for (const entry of safeEntries) {
+      if (!entry || (excludeId && entry.id === excludeId)) continue;
+      if (!predicate(entry)) continue;
+      const bounds = resolveEntryTimeBounds(entry);
+      const mins = bounds.valid && bounds.totalMins > 0
+        ? bounds.totalMins
+        : (Number.isFinite(Number(entry.mins)) && Number(entry.mins) > 0 ? Math.round(Number(entry.mins)) : 0);
+      if (mins <= 0) continue;
+      const sortMs = bounds.valid ? bounds.endMs : (parseUtcDateTimeMs(entry.date, entry.start || '00:00') || 0);
+      matched.push({ mins, sortMs, activity: entry.activity || '' });
+    }
+    matched.sort((a, b) => b.sortMs - a.sortMs);
+    return matched;
+  };
+
+  const summarizeMatches = (matched, source) => {
+    if (!matched.length) return null;
+    const durations = matched.map(m => m.mins);
+    const sum = durations.reduce((acc, m) => acc + m, 0);
+    const averageMins = Math.max(1, Math.round(sum / durations.length));
+
+    const sortedVals = [...durations].sort((a, b) => a - b);
+    const mid = Math.floor(sortedVals.length / 2);
+    const medianMins = sortedVals.length % 2 === 1
+      ? sortedVals[mid]
+      : Math.max(1, Math.round((sortedVals[mid - 1] + sortedVals[mid]) / 2));
+
+    // Recency-weighted mean (most recent sessions weigh more while smoothing outliers)
+    let weightedSum = 0;
+    let totalWeight = 0;
+    matched.forEach((m, idx) => {
+      const w = Math.pow(0.82, idx);
+      weightedSum += m.mins * w;
+      totalWeight += w;
+    });
+    const estimatedMins = Math.max(1, Math.round(weightedSum / Math.max(1e-6, totalWeight)));
+
+    return {
+      estimatedMins,
+      averageMins,
+      medianMins,
+      lastMins: matched[0].mins,
+      minMins: sortedVals[0],
+      maxMins: sortedVals[sortedVals.length - 1],
+      sampleCount: matched.length,
+      source,
+    };
+  };
+
+  if (normName) {
+    const exactMatches = collectDurations(
+      e => normalizeSearchText(e.activity) === normName
+    );
+    const exactSummary = summarizeMatches(exactMatches, 'activity');
+    if (exactSummary) return exactSummary;
+
+    const savedAct = safeActivities.find(
+      a => normalizeSearchText(a?.label || a?.name || a?.activity) === normName
+    );
+    const savedTarget = Number(savedAct?.targetMins || savedAct?.estimatedMins || 0);
+    if (Number.isFinite(savedTarget) && savedTarget > 0) {
+      const mins = Math.round(savedTarget);
+      return {
+        estimatedMins: mins,
+        averageMins: mins,
+        medianMins: mins,
+        lastMins: mins,
+        minMins: mins,
+        maxMins: mins,
+        sampleCount: 1,
+        source: 'activity-default',
+      };
+    }
+  }
+
+  if (categoryId) {
+    const catMatches = collectDurations(e => e.categoryId === categoryId);
+    const catSummary = summarizeMatches(catMatches, 'category');
+    if (catSummary) return catSummary;
+  }
+
+  return {
+    estimatedMins: null,
+    averageMins: null,
+    medianMins: null,
+    lastMins: null,
+    minMins: null,
+    maxMins: null,
+    sampleCount: 0,
+    source: 'none',
+  };
+}
+
+/**
+ * Computes bidirectional manual entry schedule given a duration in minutes.
+ * - anchorSide === 'start' (or auto when start date/time is present and end missing): calculates endDate & end.
+ * - anchorSide === 'end' (or auto when end date/time is present and start missing): calculates date & start.
+ * Pure function.
+ */
+export function computeEntryScheduleFromDuration({
+  date = '',
+  start = '',
+  endDate = '',
+  end = '',
+  durationMins = 0,
+  anchorSide = 'auto',
+} = {}) {
+  const mins = Math.round(Number(durationMins));
+  if (!Number.isFinite(mins) || mins <= 0) return null;
+
+  const hasStart = isDate(date) && isTime(start);
+  const effectiveEndDate = isDate(endDate) ? endDate : (isDate(date) ? date : '');
+  const hasEnd = isDate(effectiveEndDate) && isTime(end);
+
+  let resolvedSide = anchorSide;
+  if (resolvedSide !== 'start' && resolvedSide !== 'end') {
+    if (hasEnd && !hasStart) resolvedSide = 'end';
+    else if (hasStart) resolvedSide = 'start';
+    else if (hasEnd) resolvedSide = 'end';
+    else return null;
+  }
+
+  if (resolvedSide === 'end') {
+    if (!hasEnd) return null;
+    const endMs = parseUtcDateTimeMs(effectiveEndDate, end);
+    if (endMs === null) return null;
+    const startMs = endMs - mins * 60000;
+    const startParts = formatUtcDateTime(startMs);
+    return {
+      date: startParts.date,
+      start: startParts.time,
+      endDate: effectiveEndDate,
+      end,
+      mins,
+      calculatedSide: 'start',
+    };
+  }
+
+  if (!hasStart) return null;
+  const startMs = parseUtcDateTimeMs(date, start);
+  if (startMs === null) return null;
+  const endMs = startMs + mins * 60000;
+  const endParts = formatUtcDateTime(endMs);
+  return {
+    date,
+    start,
+    endDate: endParts.date,
+    end: endParts.time,
+    mins,
+    calculatedSide: 'end',
+  };
+}
+
+
 

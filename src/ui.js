@@ -127,6 +127,8 @@ import {
   filterEntriesForList,
   deleteEntriesGroupState,
   updateEntriesGroupCategoryState,
+  estimateActivityDuration,
+  computeEntryScheduleFromDuration,
 } from './state/entry-actions.js';
 import {
   createHistoryManager,
@@ -376,6 +378,10 @@ export function createUI({
   let manualStartLocationOverride = undefined;
   let manualEndLocationOverride = undefined;
   let manualLocationEditingId = null;
+  let manualDurationMode = 'range'; // 'range' | 'manual' | 'estimated'
+  let manualDurationMins = 30;
+  let manualDurationAnchorSide = 'start'; // 'start' | 'end'
+  let manualDurationEditingId = null;
   let todaySummaryView = 'grouped'; // 'grouped' | 'timeline'
   let todaySummaryExpanded = false;
   let entriesDateFilter = 'all'; // 'all' | 'today' | '7d'
@@ -4436,6 +4442,10 @@ export function createUI({
     const refreshActivityHelpers = () => {
       refreshAssociatedHint();
       refreshNewActivityNotice();
+      if (typeof applyCalculatedSchedule === 'function') {
+        if (manualDurationMode === 'estimated') applyCalculatedSchedule();
+        else syncDurationControlsUi();
+      }
     };
 
     // Auto-memorization: when typing an activity, automatically discover and select the usual category!
@@ -4462,6 +4472,13 @@ export function createUI({
     });
     const lastChrono = getChronologicalLastEntry(state.entries, { excludeId: old?.id || null });
     const autoChainEnabled = !isEditing && Boolean(state.uiState?.manualAutoChainLastEnd);
+    const targetEditingId = old?.id || null;
+    if (manualDurationEditingId !== targetEditingId) {
+      manualDurationEditingId = targetEditingId;
+      manualDurationMode = 'range';
+      manualDurationMins = old?.mins && old.mins > 0 ? old.mins : 30;
+      manualDurationAnchorSide = 'start';
+    }
 
     let initialDate = old?.date || today();
     let initialStart = old?.start || defaultStartTime();
@@ -4488,13 +4505,331 @@ export function createUI({
       }
     }
 
-    const date = input('Date', 'date', initialDate, true, 'date');
+    const initialBounds = resolveEntryTimeBounds({
+      date: initialDate,
+      start: initialStart,
+      endDate: old?.endDate,
+      end: initialEnd,
+    });
+    const initialEndDate = old?.endDate || (initialBounds.valid ? initialBounds.endDate : initialDate);
+    let endDateEditedExplicitly = Boolean(old?.endDate && old.endDate !== old.date);
+
+    const date = input('Date début', 'date', initialDate, true, 'date');
     const start = input('Début', 'time', initialStart, true, 'start');
+    const endDate = input('Date fin', 'date', initialEndDate, false, 'end-date');
     const end = input('Fin', 'time', initialEnd, true, 'end');
 
-    const row = node('div', 'row');
-    row.append(date.wrap, start.wrap, end.wrap);
+    const row = node('div', 'row manual-schedule-grid');
+    row.append(date.wrap, start.wrap, endDate.wrap, end.wrap);
     manualFieldsWrap.appendChild(row);
+
+    // Duration & bidirectional calculation panel
+    const durationPanel = node('div', 'manual-duration-panel');
+    durationPanel.dataset.manualDurationPanel = 'true';
+
+    const durationTabs = node('div', 'entry-mode-toggle manual-duration-tabs');
+    const rangeModeBtn = document.createElement('button');
+    rangeModeBtn.type = 'button';
+    rangeModeBtn.className = 'mode-toggle-btn';
+    rangeModeBtn.dataset.behaviorTarget = 'manual-duration-mode-range';
+    rangeModeBtn.textContent = 'Horaires libres';
+
+    const manualDurModeBtn = document.createElement('button');
+    manualDurModeBtn.type = 'button';
+    manualDurModeBtn.className = 'mode-toggle-btn';
+    manualDurModeBtn.dataset.behaviorTarget = 'manual-duration-mode-manual';
+    manualDurModeBtn.textContent = 'Durée manuelle';
+
+    const estimatedDurModeBtn = document.createElement('button');
+    estimatedDurModeBtn.type = 'button';
+    estimatedDurModeBtn.className = 'mode-toggle-btn';
+    estimatedDurModeBtn.dataset.behaviorTarget = 'manual-duration-mode-estimated';
+    estimatedDurModeBtn.textContent = 'Durée estimée';
+
+    durationTabs.append(rangeModeBtn, manualDurModeBtn, estimatedDurModeBtn);
+
+    const manualInputRow = node('div', 'manual-duration-input-row');
+    const durationMinsField = document.createElement('input');
+    durationMinsField.type = 'number';
+    durationMinsField.min = '1';
+    durationMinsField.max = '10080';
+    durationMinsField.step = '1';
+    durationMinsField.className = 'manual-duration-mins-input';
+    durationMinsField.value = String(manualDurationMins);
+    durationMinsField.dataset.behaviorField = 'manual-duration-mins';
+    durationMinsField.setAttribute('aria-label', 'Durée manuelle en minutes');
+
+    const durationUnitLabel = node('span', 'muted manual-duration-unit', 'min');
+    const durationFormattedPreview = node('span', 'manual-duration-preview', '');
+
+    const presetsWrap = node('div', 'manual-duration-presets');
+    for (const presetMins of [15, 30, 45, 60, 90, 120]) {
+      const pBtn = button(
+        presetMins >= 60 ? (presetMins % 60 === 0 ? `${presetMins / 60}h` : `${Math.floor(presetMins / 60)}h${presetMins % 60}`) : `${presetMins}m`,
+        'small secondary manual-duration-preset-btn',
+        'manual-duration-preset'
+      );
+      pBtn.type = 'button';
+      pBtn.dataset.presetMins = String(presetMins);
+      pBtn.onclick = () => {
+        manualDurationMins = presetMins;
+        durationMinsField.value = String(presetMins);
+        applyCalculatedSchedule();
+      };
+      presetsWrap.appendChild(pBtn);
+    }
+    manualInputRow.append(durationMinsField, durationUnitLabel, durationFormattedPreview, presetsWrap);
+
+    const directionRow = node('div', 'manual-duration-direction-row');
+    directionRow.appendChild(node('span', 'muted manual-duration-direction-label', 'Calcul :'));
+    const directionTabs = node('div', 'entry-mode-toggle manual-duration-direction-tabs');
+
+    const calcEndBtn = document.createElement('button');
+    calcEndBtn.type = 'button';
+    calcEndBtn.className = 'mode-toggle-btn';
+    calcEndBtn.dataset.behaviorTarget = 'manual-calc-end';
+    calcEndBtn.textContent = 'Début renseigné → Fin';
+
+    const calcStartBtn = document.createElement('button');
+    calcStartBtn.type = 'button';
+    calcStartBtn.className = 'mode-toggle-btn';
+    calcStartBtn.dataset.behaviorTarget = 'manual-calc-start';
+    calcStartBtn.textContent = 'Fin renseignée → Début';
+
+    directionTabs.append(calcEndBtn, calcStartBtn);
+    directionRow.appendChild(directionTabs);
+
+    const durationSummaryRow = node('div', 'manual-duration-summary-row');
+    const durationSummaryText = node('span', 'entry-meta manual-duration-summary', '');
+    durationSummaryText.dataset.manualDurationSummary = 'true';
+    const quickUseEstimateBtn = button('', 'small secondary manual-use-estimate-btn', 'manual-use-estimate');
+    quickUseEstimateBtn.type = 'button';
+    durationSummaryRow.append(durationSummaryText, quickUseEstimateBtn);
+
+    durationPanel.append(durationTabs, manualInputRow, directionRow, durationSummaryRow);
+    manualFieldsWrap.appendChild(durationPanel);
+
+    const getCurrentEstimate = () => estimateActivityDuration({
+      entries: state.entries,
+      activities: state.activities,
+      activityName: activity.input.value,
+      categoryId: category.select.value || null,
+      excludeId: old?.id || null,
+    });
+
+    const getActiveDurationMins = (estimate) => {
+      if (manualDurationMode === 'manual') {
+        const parsed = Math.round(Number(durationMinsField.value));
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+      }
+      if (manualDurationMode === 'estimated') {
+        return estimate?.estimatedMins || null;
+      }
+      return null;
+    };
+
+    const syncDurationControlsUi = () => {
+      const estimate = getCurrentEstimate();
+      const activeMins = getActiveDurationMins(estimate);
+
+      rangeModeBtn.classList.toggle('active', manualDurationMode === 'range');
+      manualDurModeBtn.classList.toggle('active', manualDurationMode === 'manual');
+      estimatedDurModeBtn.classList.toggle('active', manualDurationMode === 'estimated');
+
+      manualInputRow.hidden = manualDurationMode !== 'manual';
+      directionRow.hidden = manualDurationMode === 'range';
+
+      calcEndBtn.classList.toggle('active', manualDurationAnchorSide === 'start');
+      calcStartBtn.classList.toggle('active', manualDurationAnchorSide === 'end');
+
+      const hasStartFields = Boolean(date.input.value && start.input.value);
+      const hasEndFields = Boolean((endDate.input.value || date.input.value) && end.input.value);
+
+      if (manualDurationMode === 'range') {
+        date.input.required = true;
+        start.input.required = true;
+        end.input.required = true;
+      } else {
+        date.input.required = manualDurationAnchorSide === 'start' || !hasEndFields;
+        start.input.required = manualDurationAnchorSide === 'start' || !hasEndFields;
+        end.input.required = manualDurationAnchorSide === 'end' || !hasStartFields;
+      }
+
+      date.input.classList.toggle('is-computed-field', manualDurationMode !== 'range' && manualDurationAnchorSide === 'end');
+      start.input.classList.toggle('is-computed-field', manualDurationMode !== 'range' && manualDurationAnchorSide === 'end');
+      endDate.input.classList.toggle('is-computed-field', manualDurationMode !== 'range' && manualDurationAnchorSide === 'start');
+      end.input.classList.toggle('is-computed-field', manualDurationMode !== 'range' && manualDurationAnchorSide === 'start');
+
+      if (manualDurationMode === 'manual') {
+        durationFormattedPreview.textContent = activeMins ? `= ${formatDuration(activeMins)}` : '';
+      }
+
+      const bounds = resolveEntryTimeBounds({
+        date: date.input.value,
+        start: start.input.value,
+        endDate: endDate.input.value || date.input.value,
+        end: end.input.value,
+      });
+
+      quickUseEstimateBtn.hidden = !(manualDurationMode === 'range' && estimate.estimatedMins > 0);
+      if (!quickUseEstimateBtn.hidden) {
+        quickUseEstimateBtn.textContent = `Utiliser l’estimation (~${formatDuration(estimate.estimatedMins)})`;
+      }
+
+      if (manualDurationMode === 'estimated') {
+        if (estimate.estimatedMins > 0) {
+          const sourceDesc = estimate.source === 'activity'
+            ? `basée sur ${estimate.sampleCount} session${estimate.sampleCount > 1 ? 's' : ''} précédente${estimate.sampleCount > 1 ? 's' : ''}`
+            : estimate.source === 'activity-default'
+              ? 'durée cible enregistrée'
+              : `moyenne de la catégorie (${estimate.sampleCount} session${estimate.sampleCount > 1 ? 's' : ''})`;
+          const dirNote = manualDurationAnchorSide === 'end'
+            ? `Début calculé : ${date.input.value} ${start.input.value}`
+            : `Fin calculée : ${endDate.input.value} ${end.input.value}`;
+          durationSummaryText.textContent = `Durée estimée : ${formatDuration(estimate.estimatedMins)} (${sourceDesc}) · ${dirNote}`;
+        } else {
+          durationSummaryText.textContent = 'Aucune session précédente pour estimer cette activité.';
+        }
+      } else if (manualDurationMode === 'manual') {
+        if (activeMins) {
+          const dirNote = manualDurationAnchorSide === 'end'
+            ? `Début calculé : ${date.input.value} ${start.input.value}`
+            : `Fin calculée : ${endDate.input.value} ${end.input.value}`;
+          durationSummaryText.textContent = `Durée manuelle : ${formatDuration(activeMins)} · ${dirNote}`;
+        } else {
+          durationSummaryText.textContent = 'Saisissez une durée en minutes supérieure à 0.';
+        }
+      } else {
+        durationSummaryText.textContent = bounds.valid
+          ? `Durée actuelle : ${formatDuration(bounds.totalMins)}${bounds.endDate !== bounds.startDate ? ` (jusqu’au ${bounds.endDate})` : ''}`
+          : 'Renseignez les horaires ou choisissez une durée manuelle / estimée.';
+      }
+    };
+
+    const applyCalculatedSchedule = (preferredSide = null) => {
+      const estimate = getCurrentEstimate();
+      const activeMins = getActiveDurationMins(estimate);
+      if (preferredSide === 'start' || preferredSide === 'end') {
+        manualDurationAnchorSide = preferredSide;
+      }
+
+      if (manualDurationMode !== 'range' && activeMins) {
+        const hasStart = Boolean(date.input.value && start.input.value);
+        const hasEnd = Boolean((endDate.input.value || date.input.value) && end.input.value);
+        let side = manualDurationAnchorSide;
+        if (side === 'start' && !hasStart && hasEnd) side = 'end';
+        else if (side === 'end' && !hasEnd && hasStart) side = 'start';
+        manualDurationAnchorSide = side;
+
+        const computed = computeEntryScheduleFromDuration({
+          date: date.input.value,
+          start: start.input.value,
+          endDate: endDate.input.value,
+          end: end.input.value,
+          durationMins: activeMins,
+          anchorSide: side,
+        });
+        if (computed) {
+          date.input.value = computed.date;
+          start.input.value = computed.start;
+          endDate.input.value = computed.endDate;
+          end.input.value = computed.end;
+          endDateEditedExplicitly = computed.endDate !== computed.date;
+        }
+      }
+
+      syncDurationControlsUi();
+    };
+
+    rangeModeBtn.onclick = () => {
+      manualDurationMode = 'range';
+      syncDurationControlsUi();
+    };
+    manualDurModeBtn.onclick = () => {
+      if (manualDurationMode === 'range') {
+        const currentBounds = resolveEntryTimeBounds({
+          date: date.input.value,
+          start: start.input.value,
+          endDate: endDate.input.value || date.input.value,
+          end: end.input.value,
+        });
+        if (currentBounds.valid && currentBounds.totalMins > 0) {
+          manualDurationMins = currentBounds.totalMins;
+          durationMinsField.value = String(manualDurationMins);
+        }
+      }
+      manualDurationMode = 'manual';
+      applyCalculatedSchedule();
+    };
+    estimatedDurModeBtn.onclick = () => {
+      manualDurationMode = 'estimated';
+      applyCalculatedSchedule();
+    };
+    quickUseEstimateBtn.onclick = () => {
+      manualDurationMode = 'estimated';
+      applyCalculatedSchedule();
+    };
+    calcEndBtn.onclick = () => {
+      applyCalculatedSchedule('start');
+    };
+    calcStartBtn.onclick = () => {
+      applyCalculatedSchedule('end');
+    };
+    durationMinsField.addEventListener('input', () => {
+      const val = Math.round(Number(durationMinsField.value));
+      if (Number.isFinite(val) && val > 0) {
+        manualDurationMins = val;
+        applyCalculatedSchedule();
+      } else {
+        syncDurationControlsUi();
+      }
+    });
+
+    const onStartSideEdited = () => {
+      if (manualDurationMode !== 'range') {
+        if (date.input.value && start.input.value) {
+          applyCalculatedSchedule('start');
+        } else if ((endDate.input.value || date.input.value) && end.input.value) {
+          applyCalculatedSchedule('end');
+        } else {
+          syncDurationControlsUi();
+        }
+        return;
+      }
+      if (!endDateEditedExplicitly && date.input.value) {
+        const inferred = resolveEntryTimeBounds({
+          date: date.input.value,
+          start: start.input.value,
+          end: end.input.value,
+        });
+        endDate.input.value = inferred.valid ? inferred.endDate : date.input.value;
+      }
+      syncDurationControlsUi();
+    };
+
+    const onEndSideEdited = (isExplicitDate = false) => {
+      if (isExplicitDate) {
+        endDateEditedExplicitly = Boolean(endDate.input.value && endDate.input.value !== date.input.value);
+      }
+      if (manualDurationMode !== 'range') {
+        if ((endDate.input.value || date.input.value) && end.input.value) {
+          applyCalculatedSchedule('end');
+        } else if (date.input.value && start.input.value) {
+          applyCalculatedSchedule('start');
+        } else {
+          syncDurationControlsUi();
+        }
+        return;
+      }
+      syncDurationControlsUi();
+    };
+
+    date.input.addEventListener('input', onStartSideEdited);
+    start.input.addEventListener('input', onStartSideEdited);
+    endDate.input.addEventListener('input', () => onEndSideEdited(true));
+    end.input.addEventListener('input', () => onEndSideEdited(false));
+
+    syncDurationControlsUi();
 
     const anchorHintEl = node('div', 'entry-meta manual-anchor-hint', initialAnchorHint);
     anchorHintEl.dataset.manualAnchorHint = 'true';
@@ -4528,7 +4863,14 @@ export function createUI({
             if (anchored) {
               date.input.value = anchored.date;
               start.input.value = anchored.start;
+              endDate.input.value = anchored.date;
               end.input.value = anchored.end;
+              endDateEditedExplicitly = false;
+              if (manualDurationMode !== 'range') {
+                applyCalculatedSchedule('start');
+              } else {
+                syncDurationControlsUi();
+              }
             }
             syncAnchorSelectToLast?.();
             anchorHintEl.textContent = `Départ par défaut sur la fin de « ${lastChrono.entry.activity || 'Session'} » (${lastChrono.bounds.endTime}).`;
@@ -4609,7 +4951,14 @@ export function createUI({
         if (!anchored) return;
         date.input.value = anchored.date;
         start.input.value = anchored.start;
+        endDate.input.value = anchored.date;
         end.input.value = anchored.end;
+        endDateEditedExplicitly = false;
+        if (manualDurationMode !== 'range') {
+          applyCalculatedSchedule('start');
+        } else {
+          syncDurationControlsUi();
+        }
         anchorHintEl.textContent = `Début aligné sur la fin de « ${selected.entry.activity || 'Session'} » (${selected.bounds.endTime}).`;
         anchorHintEl.hidden = false;
       };
@@ -4627,7 +4976,14 @@ export function createUI({
         if (!anchored) return;
         date.input.value = anchored.date;
         start.input.value = anchored.start;
+        endDate.input.value = anchored.date;
         end.input.value = anchored.end;
+        endDateEditedExplicitly = false;
+        if (manualDurationMode !== 'range') {
+          applyCalculatedSchedule('end');
+        } else {
+          syncDurationControlsUi();
+        }
         anchorHintEl.textContent = `Fin alignée sur le début de « ${selected.entry.activity || 'Session'} » (${selected.bounds.startTime}).`;
         anchorHintEl.hidden = false;
       };
@@ -4640,7 +4996,6 @@ export function createUI({
       manualFieldsWrap.appendChild(anchorHintEl);
     }
 
-    const targetEditingId = old?.id || null;
     if (manualLocationEditingId !== targetEditingId) {
       manualLocationEditingId = targetEditingId;
       manualStartLocationOverride = undefined;
@@ -4892,6 +5247,9 @@ export function createUI({
 
     form.onsubmit = async (e) => {
       e.preventDefault();
+      if (manualDurationMode !== 'range') {
+        applyCalculatedSchedule();
+      }
       const resolvedStartLoc = manualStartLocationOverride !== undefined
         ? manualStartLocationOverride
         : oldGeo.startLocation;
@@ -4901,6 +5259,17 @@ export function createUI({
       const typedAlways = alwaysContentField.textarea.value.trim();
       const typedStart = startContentField.textarea.value.trim();
       const typedEnd = endContentField.textarea.value.trim();
+      const submitBounds = resolveEntryTimeBounds({
+        date: date.input.value,
+        start: start.input.value,
+        endDate: (endDateEditedExplicitly || manualDurationMode !== 'range')
+          ? endDate.input.value
+          : undefined,
+        end: end.input.value,
+      });
+      const resolvedEndDate = submitBounds.valid && submitBounds.endDate !== submitBounds.startDate
+        ? submitBounds.endDate
+        : undefined;
       const value = createTimeEntry({
         id: old?.id || crypto.randomUUID(),
         activity: activity.input.value,
@@ -4908,6 +5277,8 @@ export function createUI({
         date: date.input.value,
         start: start.input.value,
         end: end.input.value,
+        ...(resolvedEndDate ? { endDate: resolvedEndDate } : {}),
+        ...(submitBounds.valid ? { mins: submitBounds.totalMins } : {}),
         viaTimer: old ? old.viaTimer : false,
         startLocation: resolvedStartLoc,
         endLocation: resolvedEndLoc,
@@ -4921,6 +5292,10 @@ export function createUI({
         getBehaviorTracking()?.tracker.trackFormResult('entry-form', 'error', { object: 'time_entry', code: 'invalid-entry' });
         return;
       }
+
+      manualDurationEditingId = null;
+      manualDurationMode = 'range';
+      manualDurationAnchorSide = 'start';
 
       recordUndoCheckpoint(old ? `Modification « ${value.activity} »` : `Ajout « ${value.activity} »`);
       let createdActivity = false;

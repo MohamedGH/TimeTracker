@@ -1,5 +1,32 @@
-import { durationBetween } from './time.js';
+import { durationBetween, parseTime } from './time.js';
 import { isValidCoordinates, normalizeLocation } from './geo/geo-location.js';
+
+function computeDurationWithEndDate(date, start, endDate, end) {
+  if (
+    typeof date === 'string'
+    && typeof endDate === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(date)
+    && /^\d{4}-\d{2}-\d{2}$/.test(endDate)
+    && endDate >= date
+  ) {
+    const startMins = parseTime(start);
+    const endMins = parseTime(end);
+    if (startMins !== null && endMins !== null) {
+      const [sy, sm, sd] = date.split('-').map(Number);
+      const [ey, em, ed] = endDate.split('-').map(Number);
+      const startMs = Date.UTC(sy, sm - 1, sd, Math.floor(startMins / 60), startMins % 60);
+      const endMs = Date.UTC(ey, em - 1, ed, Math.floor(endMins / 60), endMins % 60);
+      if (endMs > startMs) {
+        return Math.round((endMs - startMs) / 60000);
+      }
+      if (endDate === date) {
+        return durationBetween(start, end);
+      }
+      return 0;
+    }
+  }
+  return durationBetween(start, end);
+}
 
 /**
  * Canonical TimeEntry domain factory.
@@ -26,7 +53,9 @@ export function createTimeEntry({
   startContent,
   endContent,
 } = {}) {
-  const duration = Number.isFinite(mins) ? Math.max(0, mins) : durationBetween(start, end);
+  const duration = Number.isFinite(mins)
+    ? Math.max(0, mins)
+    : computeDurationWithEndDate(date, start, endDate, end);
   const resolvedStartLoc = normalizeLocation(startLocation ?? location);
   const resolvedEndLoc = normalizeLocation(endLocation);
   const resolvedContent = typeof content === 'string' ? content.trim() : '';

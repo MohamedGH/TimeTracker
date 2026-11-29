@@ -7685,3 +7685,137 @@ canvas {
   border-color: var(--brass-deep);
   background: var(--paper-raised);
 }
+
+/* =========================================================================
+   MANUAL ENTRY DURATION & BIDIRECTIONAL SCHEDULE CALCULATION
+   ========================================================================= */
+
+.manual-schedule-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.manual-schedule-grid .field {
+  min-width: 0;
+}
+
+.manual-schedule-grid input.is-computed-field {
+  border-style: dashed;
+  background: var(--paper-raised);
+}
+
+.manual-duration-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+}
+
+.manual-duration-tabs,
+.manual-duration-direction-tabs {
+  margin: 0;
+  width: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.manual-duration-tabs .mode-toggle-btn,
+.manual-duration-direction-tabs .mode-toggle-btn {
+  min-height: 36px;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+
+.manual-duration-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.manual-duration-mins-input {
+  width: 96px;
+  min-height: 38px;
+  margin: 0;
+  font-family: JetBrains Mono, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.manual-duration-unit {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.manual-duration-preview {
+  font-family: JetBrains Mono, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--brass-deep);
+}
+
+.manual-duration-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.manual-duration-preset-btn {
+  width: auto;
+  min-height: 36px;
+  padding: 4px 10px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.manual-duration-direction-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.manual-duration-direction-label {
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.manual-duration-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.manual-duration-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.manual-use-estimate-btn {
+  width: auto;
+  min-height: 36px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .manual-schedule-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .manual-duration-presets {
+    margin-left: 0;
+  }
+}
+
