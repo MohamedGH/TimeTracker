@@ -35,6 +35,7 @@ export const DEFAULT_UI_STATE = Object.freeze({
   mapPointTypeFilter: 'all',
   mapShowRoutePath: true,
   mapGroupPaths: true,
+  mapGroupByDayLocation: true,
   mapPathMaxGapMins: 90,
   syncPanelTab: 'drive',
   collapsedTreeIds: null,
@@ -119,6 +120,9 @@ export function normalizeUiState(raw = null) {
   const mapGroupPaths = typeof src.mapGroupPaths === 'boolean'
     ? src.mapGroupPaths
     : DEFAULT_UI_STATE.mapGroupPaths;
+  const mapGroupByDayLocation = typeof src.mapGroupByDayLocation === 'boolean'
+    ? src.mapGroupByDayLocation
+    : DEFAULT_UI_STATE.mapGroupByDayLocation;
   const rawGap = Number(src.mapPathMaxGapMins);
   const mapPathMaxGapMins = VALID_MAP_PATH_GAPS.includes(rawGap)
     ? rawGap
@@ -164,6 +168,7 @@ export function normalizeUiState(raw = null) {
     mapPointTypeFilter,
     mapShowRoutePath,
     mapGroupPaths,
+    mapGroupByDayLocation,
     mapPathMaxGapMins,
     syncPanelTab,
     collapsedTreeIds,

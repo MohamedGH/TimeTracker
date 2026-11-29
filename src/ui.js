@@ -378,8 +378,11 @@ export function createUI({
   let mapPointTypeFilter = state.uiState.mapPointTypeFilter || 'all';
   let mapShowRoutePath = state.uiState.mapShowRoutePath !== undefined ? Boolean(state.uiState.mapShowRoutePath) : true;
   let mapGroupPaths = state.uiState.mapGroupPaths !== undefined ? Boolean(state.uiState.mapGroupPaths) : true;
+  let mapGroupByDayLocation = state.uiState.mapGroupByDayLocation !== undefined ? Boolean(state.uiState.mapGroupByDayLocation) : true;
   let mapPathMaxGapMins = Number(state.uiState.mapPathMaxGapMins) || 90;
   let mapSelectedPathId = null;
+  let mapSelectedDayDate = null;
+  let mapSelectedDayPeriodId = null;
   let mapFocusClusterId = null;
   let mapStepMode = false;
   let mapStepIndex = 0;
@@ -5991,6 +5994,8 @@ export function createUI({
             mapCategoryFilter = 'all';
             mapPointTypeFilter = 'all';
             mapSelectedPathId = null;
+            mapSelectedDayDate = null;
+            mapSelectedDayPeriodId = null;
             mapStepMode = false;
             mapStepIndex = 0;
             mapStepOccurrenceId = null;
@@ -6669,8 +6674,11 @@ export function createUI({
           pointTypeFilter: mapPointTypeFilter,
           showRoutePath: mapShowRoutePath,
           groupPaths: mapGroupPaths,
+          groupByDayLocation: mapGroupByDayLocation,
           pathMaxGapMins: mapPathMaxGapMins,
           selectedPathId: mapSelectedPathId,
+          selectedDayDate: mapSelectedDayDate,
+          selectedDayPeriodId: mapSelectedDayPeriodId,
           stepMode: mapStepMode,
           stepIndex: mapStepIndex,
           stepCumulative: mapStepCumulative,
@@ -6689,6 +6697,8 @@ export function createUI({
             }
             mapFocusClusterId = null;
             mapSelectedPathId = null;
+            mapSelectedDayDate = null;
+            mapSelectedDayPeriodId = null;
             mapStepIndex = 0;
             mapStepOccurrenceId = null;
             stopMapStepPlayback();
@@ -6704,6 +6714,8 @@ export function createUI({
             mapCustomEnd = end || null;
             mapFocusClusterId = null;
             mapSelectedPathId = null;
+            mapSelectedDayDate = null;
+            mapSelectedDayPeriodId = null;
             mapStepIndex = 0;
             mapStepOccurrenceId = null;
             stopMapStepPlayback();
@@ -6714,6 +6726,8 @@ export function createUI({
             mapCategoryFilter = nextFilter || 'all';
             mapFocusClusterId = null;
             mapSelectedPathId = null;
+            mapSelectedDayDate = null;
+            mapSelectedDayPeriodId = null;
             mapStepIndex = 0;
             mapStepOccurrenceId = null;
             stopMapStepPlayback();
@@ -6724,6 +6738,8 @@ export function createUI({
             mapPointTypeFilter = nextPointType || 'all';
             mapFocusClusterId = null;
             mapSelectedPathId = null;
+            mapSelectedDayDate = null;
+            mapSelectedDayPeriodId = null;
             mapStepIndex = 0;
             mapStepOccurrenceId = null;
             stopMapStepPlayback();
@@ -6744,6 +6760,15 @@ export function createUI({
             updateUiState({ mapGroupPaths });
             rerender();
           },
+          onToggleGroupByDayLocation: (nextGroupDayLoc) => {
+            mapGroupByDayLocation = Boolean(nextGroupDayLoc);
+            mapSelectedDayPeriodId = null;
+            if (!mapGroupByDayLocation) {
+              mapSelectedDayDate = null;
+            }
+            updateUiState({ mapGroupByDayLocation });
+            rerender();
+          },
           onChangePathMaxGapMins: (nextGap) => {
             mapPathMaxGapMins = Number(nextGap) || 90;
             mapSelectedPathId = null;
@@ -6755,14 +6780,24 @@ export function createUI({
           },
           onSelectGroupedPath: (nextPathId) => {
             mapSelectedPathId = nextPathId || null;
+            mapSelectedDayDate = null;
+            mapSelectedDayPeriodId = null;
             mapFocusClusterId = null;
             mapStepIndex = 0;
             mapStepOccurrenceId = null;
             stopMapStepPlayback();
             rerender();
           },
+          onSelectDayPeriod: (nextPeriodId) => {
+            mapSelectedDayPeriodId = nextPeriodId || null;
+            mapFocusClusterId = null;
+            rerender();
+          },
           onToggleStepMode: (nextStepMode) => {
             mapStepMode = Boolean(nextStepMode);
+            if (!mapStepMode) {
+              mapSelectedDayDate = null;
+            }
             mapStepIndex = 0;
             mapFocusClusterId = null;
             stopMapStepPlayback();
@@ -6776,8 +6811,10 @@ export function createUI({
           onToggleStepPlay: (nextPlay) => {
             const seq = resolveActiveStepSequence({
               groupedPaths: mapCardModel.groupedPaths,
+              dailyLocationGroups: mapCardModel.dailyLocationGroups,
               timelineSteps: mapCardModel.timelineSteps,
               selectedPathId: mapSelectedPathId,
+              selectedDayDate: mapSelectedDayDate,
               selectedOccurrenceId: mapStepOccurrenceId,
             });
             if (nextPlay && seq.steps.length > 1) {
@@ -6803,6 +6840,19 @@ export function createUI({
           },
           onStartPathStepper: (pathId) => {
             mapSelectedPathId = pathId || null;
+            mapSelectedDayDate = null;
+            mapSelectedDayPeriodId = null;
+            mapStepMode = true;
+            mapStepIndex = 0;
+            mapStepOccurrenceId = null;
+            mapFocusClusterId = null;
+            stopMapStepPlayback();
+            rerender();
+          },
+          onStartDayStepper: (dayDate) => {
+            mapSelectedDayDate = dayDate || null;
+            mapSelectedPathId = null;
+            mapSelectedDayPeriodId = null;
             mapStepMode = true;
             mapStepIndex = 0;
             mapStepOccurrenceId = null;
@@ -6814,6 +6864,8 @@ export function createUI({
             mapPeriodFilter = 'all';
             mapFocusClusterId = null;
             mapSelectedPathId = null;
+            mapSelectedDayDate = null;
+            mapSelectedDayPeriodId = null;
             mapStepIndex = 0;
             mapStepOccurrenceId = null;
             stopMapStepPlayback();
@@ -9414,8 +9466,11 @@ export function createUI({
       mapPointTypeFilter = 'all';
       mapShowRoutePath = true;
       mapGroupPaths = true;
+      mapGroupByDayLocation = true;
       mapPathMaxGapMins = 90;
       mapSelectedPathId = null;
+      mapSelectedDayDate = null;
+      mapSelectedDayPeriodId = null;
       mapStepMode = false;
       mapStepIndex = 0;
       mapStepCumulative = true;
@@ -9884,10 +9939,22 @@ export function createUI({
       });
       const activeSequence = resolveActiveStepSequence({
         groupedPaths: mapModel.groupedPaths,
+        dailyLocationGroups: mapModel.dailyLocationGroups,
         timelineSteps: mapModel.timelineSteps,
         selectedPathId: mapSelectedPathId,
+        selectedDayDate: mapSelectedDayDate,
         selectedOccurrenceId: mapStepOccurrenceId,
       });
+      const selectedDayPeriod = mapSelectedDayPeriodId
+        ? mapModel.dailyLocationGroups.periods.find(p => p.id === mapSelectedDayPeriodId) || null
+        : null;
+      const focusCoordinates = selectedDayPeriod?.anchorLocation
+        ? {
+            latitude: selectedDayPeriod.anchorLocation.latitude,
+            longitude: selectedDayPeriod.anchorLocation.longitude,
+            endLocation: selectedDayPeriod.endLocation || null,
+          }
+        : null;
       mountMapFn({
         container: mapCanvas,
         clusters: mapModel.clusters,
@@ -9902,6 +9969,7 @@ export function createUI({
         stepCumulative: mapStepCumulative,
         stepColor: activeSequence.color,
         focusClusterId: mapFocusClusterId,
+        focusCoordinates,
       });
     }
   }

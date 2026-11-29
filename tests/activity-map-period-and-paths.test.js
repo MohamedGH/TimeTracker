@@ -5,6 +5,7 @@ import {
   filterGeolocatedEntries,
   buildGeoTimelineSteps,
   buildGroupedActivityPaths,
+  buildDailyLocationPeriodGroups,
 } from '../src/core/geo/geo-location.js';
 import {
   buildActivityMapModel,
@@ -759,4 +760,236 @@ describe('Step-by-step activity chaining on the Map', () => {
     delete window.__TIME_TRACKER_ENV__;
   });
 });
+
+describe('Activity Map — Regroupement par journée, localisation et période (avant changement de position)', () => {
+  afterEach(() => {
+    destroyActivityMap();
+  });
+
+  it('regroupe les activités consécutives au même lieu avant un changement de position et sépare le retour ultérieur', () => {
+    const entries = [
+      // Matin à la Maison (2 activités consécutives au même endroit)
+      {
+        id: 'm1',
+        activity: 'Café & Veille',
+        categoryId: 'autre',
+        date: '2026-11-28',
+        start: '07:30',
+        end: '08:00',
+        mins: 30,
+        startLocation: { latitude: 48.8566, longitude: 2.3522 },
+      },
+      {
+        id: 'm2',
+        activity: 'Code Matin',
+        categoryId: 'informatique',
+        date: '2026-11-28',
+        start: '08:05',
+        end: '09:00',
+        mins: 55,
+        startLocation: { latitude: 48.8567, longitude: 2.3523 },
+      },
+      // Trajet vers le Bureau (changement de position)
+      {
+        id: 'm3',
+        activity: 'Trajet Métro',
+        categoryId: 'transport',
+        date: '2026-11-28',
+        start: '09:05',
+        end: '09:35',
+        mins: 30,
+        startLocation: { latitude: 48.8566, longitude: 2.3522 },
+        endLocation: { latitude: 48.8738, longitude: 2.295 },
+      },
+      // Journée au Bureau (2 activités au même nouvel endroit)
+      {
+        id: 'm4',
+        activity: 'Réunion',
+        categoryId: 'autre',
+        date: '2026-11-28',
+        start: '09:45',
+        end: '11:00',
+        mins: 75,
+        startLocation: { latitude: 48.8738, longitude: 2.295 },
+      },
+      {
+        id: 'm5',
+        activity: 'Code Bureau',
+        categoryId: 'informatique',
+        date: '2026-11-28',
+        start: '11:05',
+        end: '17:00',
+        mins: 355,
+        startLocation: { latitude: 48.8739, longitude: 2.2951 },
+      },
+      // Retour à la Maison le soir (saut direct sans trajet enregistré, reste une nouvelle période distincte du matin)
+      {
+        id: 'm6',
+        activity: 'Lecture Soir',
+        categoryId: 'autre',
+        date: '2026-11-28',
+        start: '19:00',
+        end: '20:00',
+        mins: 60,
+        startLocation: { latitude: 48.8566, longitude: 2.3522 },
+      },
+      // Autre journée (plus ancienne) : une seule localisation toute la journée
+      {
+        id: 'prev1',
+        activity: 'Télétravail',
+        categoryId: 'informatique',
+        date: '2026-11-27',
+        start: '09:00',
+        end: '12:00',
+        mins: 180,
+        startLocation: { latitude: 48.8566, longitude: 2.3522 },
+      },
+    ];
+
+    const result = buildDailyLocationPeriodGroups(entries, CATEGORIES);
+    expect(result.days).toHaveLength(2);
+    // Journées triées de la plus récente à la plus ancienne
+    expect(result.days[0].date).toBe('2026-11-28');
+    expect(result.days[1].date).toBe('2026-11-27');
+
+    const day28 = result.days[0];
+    expect(day28.periodsCount).toBe(4);
+    expect(day28.positionChangesCount).toBe(2);
+    expect(day28.totalMins).toBe(605);
+
+    // Période 1 : Matin à la Maison (regroupe Café & Veille + Code Matin)
+    expect(day28.periods[0].kind).toBe('stay');
+    expect(day28.periods[0].entriesCount).toBe(2);
+    expect(day28.periods[0].timeRange).toBe('07:30–09:00');
+    expect(day28.periods[0].totalMins).toBe(85);
+    expect(day28.periods[0].activitiesTitle).toContain('Café & Veille');
+    expect(day28.periods[0].activitiesTitle).toContain('Code Matin');
+
+    // Période 2 : Déplacement (Trajet Métro)
+    expect(day28.periods[1].kind).toBe('move');
+    expect(day28.periods[1].kindLabel).toBe('Déplacement');
+    expect(day28.periods[1].entriesCount).toBe(1);
+
+    // Période 3 : Au Bureau (Réunion + Code Bureau)
+    expect(day28.periods[2].kind).toBe('stay');
+    expect(day28.periods[2].entriesCount).toBe(2);
+    expect(day28.periods[2].timeRange).toBe('09:45–17:00');
+    expect(day28.periods[2].totalMins).toBe(430);
+
+    // Période 4 : Retour Maison le soir (période distincte de celle du matin)
+    expect(day28.periods[3].kind).toBe('stay');
+    expect(day28.periods[3].entriesCount).toBe(1);
+    expect(day28.periods[3].timeRange).toBe('19:00–20:00');
+
+    // Jour 27 : 1 période, 0 changement de position
+    expect(result.days[1].periodsCount).toBe(1);
+    expect(result.days[1].positionChangesCount).toBe(0);
+
+    // resolveActiveStepSequence sur la journée sélectionnée
+    const seq = resolveActiveStepSequence({
+      dailyLocationGroups: result,
+      selectedDayDate: '2026-11-28',
+    });
+    expect(seq.source).toBe('dayLocations');
+    expect(seq.steps).toHaveLength(4);
+    expect(seq.steps[0].activity).toContain('Sur place');
+    expect(seq.steps[1].activity).toContain('Déplacement');
+  });
+
+  it('affiche la section "Par jour & lieu", permet de sélectionner une période, lancer "Suivre la journée" et persister le toggle', async () => {
+    const entries = [
+      {
+        id: 'd1',
+        activity: 'Veille',
+        categoryId: 'autre',
+        date: '2026-11-28',
+        start: '08:00',
+        end: '08:30',
+        mins: 30,
+        startLocation: { latitude: 48.8566, longitude: 2.3522 },
+      },
+      {
+        id: 'd2',
+        activity: 'Dev',
+        categoryId: 'informatique',
+        date: '2026-11-28',
+        start: '08:35',
+        end: '09:30',
+        mins: 55,
+        startLocation: { latitude: 48.8567, longitude: 2.3522 },
+      },
+      {
+        id: 'd3',
+        activity: 'Rendez-vous',
+        categoryId: 'autre',
+        date: '2026-11-28',
+        start: '10:15',
+        end: '11:45',
+        mins: 90,
+        startLocation: { latitude: 48.8738, longitude: 2.295 },
+      },
+    ];
+
+    window.__TIME_TRACKER_ENV__ = { GOOGLE_MAPS_API_KEY: 'AIzaMockKey' };
+    const focusCoordinates = vi.fn();
+    const mountMapFn = vi.fn().mockResolvedValue({
+      fitAllBounds: vi.fn(),
+      focusCluster: vi.fn(),
+      focusPath: vi.fn(),
+      focusStep: vi.fn(),
+      focusCoordinates,
+      destroy: vi.fn(),
+    });
+
+    const { root, stateManager, ui } = mountUI({
+      tab: 'dashboard',
+      period: 'all',
+      entries,
+    }, { mountMapFn });
+    await flushAsync();
+
+    // Section affichée par défaut
+    const section = root.querySelector('[data-map-day-location-groups="true"]');
+    expect(section).toBeTruthy();
+    const periodRows = root.querySelectorAll('.activity-map-day-period-row');
+    expect(periodRows).toHaveLength(2);
+    expect(root.querySelector('.activity-map-day-meta').textContent).toContain('1 changement de position');
+
+    // Cliquer sur une période de la journée -> sélection visuelle + recentrage carte
+    const periodBtns = root.querySelectorAll('[data-behavior-target="map-day-location-period"]');
+    periodBtns[0].click();
+    await flushAsync();
+    expect(root.querySelectorAll('.activity-map-day-period-row')[0].classList.contains('is-selected')).toBe(true);
+    expect(mountMapFn.mock.calls.at(-1)[0].focusCoordinates).toMatchObject({
+      latitude: expect.any(Number),
+      longitude: expect.any(Number),
+    });
+
+    // Cliquer sur "Suivre la journée ▶" -> ouvre le mode étape par étape sur cette journée
+    const dayPlayBtn = root.querySelector('[data-behavior-target="map-day-play"]');
+    expect(dayPlayBtn).toBeTruthy();
+    dayPlayBtn.click();
+    await flushAsync();
+
+    expect(root.querySelector('[data-map-stepper="true"]')).toBeTruthy();
+    expect(root.querySelector('.activity-map-stepper-title').textContent).toContain('Journée du 2026-11-28');
+    expect(root.querySelector('.activity-map-stepper-current').textContent).toContain('Étape 1 / 2');
+
+    // Toggler l'affichage "Par jour & lieu" et vérifier la persistance dans uiState
+    const toggleBtn = root.querySelector('[data-behavior-target="map-day-location-toggle"]');
+    expect(toggleBtn.getAttribute('aria-pressed')).toBe('true');
+    toggleBtn.click();
+    await flushAsync();
+
+    expect(root.querySelector('[data-map-day-location-groups="true"]')).toBeNull();
+    expect(stateManager.getState().uiState.mapGroupByDayLocation).toBe(false);
+
+    const normalized = normalizeUiState({ ...DEFAULT_UI_STATE, mapGroupByDayLocation: false });
+    expect(normalized.mapGroupByDayLocation).toBe(false);
+
+    ui.destroy();
+    delete window.__TIME_TRACKER_ENV__;
+  });
+});
+
 

@@ -11,6 +11,7 @@ import {
   buildGeoRoutePath,
   buildGeoTimelineSteps,
   buildGroupedActivityPaths,
+  buildDailyLocationPeriodGroups,
   computeGeoStats,
 } from '../../core/geo/geo-location.js';
 import {
@@ -223,10 +224,27 @@ export function destroyActivityMap() {
  */
 export function resolveActiveStepSequence({
   groupedPaths = [],
+  dailyLocationGroups = null,
   timelineSteps = [],
   selectedPathId = null,
+  selectedDayDate = null,
   selectedOccurrenceId = null,
 } = {}) {
+  if (selectedDayDate && Array.isArray(dailyLocationGroups?.days)) {
+    const dayObj = dailyLocationGroups.days.find(d => d.date === selectedDayDate);
+    if (dayObj && Array.isArray(dayObj.steps) && dayObj.steps.length > 0) {
+      return {
+        source: 'dayLocations',
+        title: `Journée du ${dayObj.date} (par lieu et période)`,
+        color: dayObj.periods[0]?.color || '#3F7068',
+        groupedPath: null,
+        occurrence: null,
+        occurrences: [],
+        steps: dayObj.steps,
+      };
+    }
+  }
+
   if (selectedPathId && Array.isArray(groupedPaths)) {
     const gp = groupedPaths.find(item => item.id === selectedPathId);
     if (gp && Array.isArray(gp.occurrences) && gp.occurrences.length > 0) {
@@ -292,6 +310,7 @@ export function buildActivityMapModel({
   const groupedPaths = buildGroupedActivityPaths(geolocatedEntries, categories, {
     maxGapMins: pathMaxGapMins,
   });
+  const dailyLocationGroups = buildDailyLocationPeriodGroups(geolocatedEntries, categories);
   const stats = computeGeoStats({
     allEntries: entries,
     periodEntries,
@@ -313,6 +332,7 @@ export function buildActivityMapModel({
     route,
     timelineSteps,
     groupedPaths,
+    dailyLocationGroups,
     stats,
   };
 }
@@ -331,8 +351,11 @@ export function renderActivityMapCard({
   pointTypeFilter = 'all',
   showRoutePath = true,
   groupPaths = true,
+  groupByDayLocation = true,
   pathMaxGapMins = 90,
   selectedPathId = null,
+  selectedDayDate = null,
+  selectedDayPeriodId = null,
   stepMode = false,
   stepIndex = 0,
   stepCumulative = true,
@@ -348,14 +371,17 @@ export function renderActivityMapCard({
   onChangePointTypeFilter = () => {},
   onToggleRoutePath = () => {},
   onToggleGroupPaths = () => {},
+  onToggleGroupByDayLocation = () => {},
   onChangePathMaxGapMins = () => {},
   onSelectGroupedPath = () => {},
+  onSelectDayPeriod = () => {},
   onToggleStepMode = () => {},
   onChangeStepIndex = () => {},
   onToggleStepPlay = () => {},
   onToggleStepCumulative = () => {},
   onChangeStepOccurrence = () => {},
   onStartPathStepper = () => {},
+  onStartDayStepper = () => {},
   onSelectPeriodAll = () => {},
 } = {}) {
   const model = buildActivityMapModel({
@@ -560,6 +586,18 @@ export function renderActivityMapCard({
     toggleGroup.appendChild(gapSelect);
   }
 
+  if (model.dailyLocationGroups.days.length > 0) {
+    const dayLocBtn = document.createElement('button');
+    dayLocBtn.type = 'button';
+    dayLocBtn.className = `btn small ${groupByDayLocation ? 'primary' : 'secondary'}`.trim();
+    dayLocBtn.dataset.behaviorTarget = 'map-day-location-toggle';
+    dayLocBtn.setAttribute('aria-pressed', String(Boolean(groupByDayLocation)));
+    dayLocBtn.textContent = `Par jour & lieu (${model.dailyLocationGroups.periods.length})`;
+    dayLocBtn.title = 'Regrouper les activités de la même journée par localisation et période avant chaque changement de position';
+    dayLocBtn.onclick = () => onToggleGroupByDayLocation(!groupByDayLocation);
+    toggleGroup.appendChild(dayLocBtn);
+  }
+
   if (model.timelineSteps.length > 0) {
     const stepToggleBtn = document.createElement('button');
     stepToggleBtn.type = 'button';
@@ -598,8 +636,10 @@ export function renderActivityMapCard({
 
   const activeSequence = resolveActiveStepSequence({
     groupedPaths: model.groupedPaths,
+    dailyLocationGroups: model.dailyLocationGroups,
     timelineSteps: model.timelineSteps,
     selectedPathId,
+    selectedDayDate,
     selectedOccurrenceId,
   });
   const safeStepIndex = activeSequence.steps.length > 0
@@ -615,7 +655,7 @@ export function renderActivityMapCard({
     const stepperHead = el('div', 'activity-map-stepper-head');
     const seqTitle = activeSequence.source === 'groupedPath'
       ? `Parcours : ${activeSequence.title}`
-      : 'Enchaînement chronologique';
+      : activeSequence.title;
     stepperHead.appendChild(el('strong', 'activity-map-stepper-title', seqTitle));
 
     const headTools = el('div', 'activity-map-stepper-head-tools');
@@ -929,6 +969,122 @@ export function renderActivityMapCard({
       card.appendChild(pathsSection);
     }
 
+    // Same-day grouping by contiguous location & period (before position changes)
+    if (groupByDayLocation && model.dailyLocationGroups.days.length > 0) {
+      const daySection = el('div', 'activity-map-day-locations-section');
+      daySection.dataset.mapDayLocationGroups = 'true';
+      daySection.appendChild(
+        el(
+          'h3',
+          'chart-title activity-map-places-title',
+          `Journées regroupées par localisation et période (${model.dailyLocationGroups.periods.length})`
+        )
+      );
+
+      const daysList = el('div', 'activity-map-days-list');
+      for (const day of model.dailyLocationGroups.days) {
+        const dayBlock = el('div', 'activity-map-day-block');
+        dayBlock.dataset.dayDate = day.date;
+
+        const dayHead = el('div', 'activity-map-day-head');
+        const dayMeta = [
+          `${day.periodsCount} période${day.periodsCount > 1 ? 's' : ''}`,
+          day.positionChangesCount > 0
+            ? `${day.positionChangesCount} changement${day.positionChangesCount > 1 ? 's' : ''} de position`
+            : 'Même lieu toute la journée',
+          day.formattedTotal,
+        ].join(' · ');
+
+        const dayTitleWrap = el('div', 'activity-map-day-title-wrap');
+        dayTitleWrap.append(
+          el('strong', 'activity-map-day-date', day.date),
+          el('span', 'activity-map-day-meta', dayMeta)
+        );
+        dayHead.appendChild(dayTitleWrap);
+
+        if (day.periods.length > 1) {
+          const dayPlayBtn = document.createElement('button');
+          dayPlayBtn.type = 'button';
+          dayPlayBtn.className = `btn small ${stepMode && selectedDayDate === day.date ? 'primary' : 'secondary'}`.trim();
+          dayPlayBtn.dataset.behaviorTarget = 'map-day-play';
+          dayPlayBtn.dataset.dayDate = day.date;
+          dayPlayBtn.textContent = 'Suivre la journée ▶';
+          dayPlayBtn.title = `Enchaîner les périodes de ${day.date} étape par étape sur la carte`;
+          dayPlayBtn.onclick = () => onStartDayStepper(day.date);
+          dayHead.appendChild(dayPlayBtn);
+        }
+        dayBlock.appendChild(dayHead);
+
+        const periodsList = el('div', 'activity-map-day-periods');
+        for (const periodObj of day.periods) {
+          const isSelected = selectedDayPeriodId === periodObj.id;
+          const periodRow = el(
+            'div',
+            `activity-map-day-period-row ${periodObj.kind === 'move' ? 'is-move' : 'is-stay'} ${isSelected ? 'is-selected' : ''}`.trim()
+          );
+          periodRow.dataset.dayPeriodId = periodObj.id;
+
+          const selectBtn = document.createElement('button');
+          selectBtn.type = 'button';
+          selectBtn.className = 'activity-map-day-period-btn';
+          selectBtn.dataset.behaviorTarget = 'map-day-location-period';
+          selectBtn.setAttribute('aria-pressed', String(isSelected));
+
+          const left = el('div', 'activity-map-place-left');
+          const swatch = el('span', 'activity-map-place-dot');
+          swatch.style.backgroundColor = periodObj.color;
+          const textWrap = el('div', 'activity-map-place-text');
+
+          const titleText = `${periodObj.periodIndexInDay}. ${periodObj.timeRange} · ${periodObj.kindLabel} · ${periodObj.activitiesTitle}`;
+          const distLabel = formatDistanceLabel(periodObj.distanceMeters);
+          const subParts = [
+            `${periodObj.entriesCount} activité${periodObj.entriesCount > 1 ? 's' : ''}`,
+            periodObj.primaryCategoryLabel,
+            distLabel ? `~${distLabel}` : periodObj.coordinatesLabel,
+          ].filter(Boolean);
+
+          textWrap.append(
+            el('strong', 'activity-map-place-name', titleText),
+            el('span', 'activity-map-place-meta', subParts.join(' · '))
+          );
+          left.append(swatch, textWrap);
+
+          const right = el('div', 'activity-map-place-right');
+          right.appendChild(el('strong', 'activity-map-place-duration', periodObj.formattedTotal));
+
+          selectBtn.append(left, right);
+          selectBtn.onclick = () => {
+            if (periodObj.anchorLocation) {
+              activeMapController?.focusCoordinates?.(
+                periodObj.anchorLocation.latitude,
+                periodObj.anchorLocation.longitude,
+                periodObj.endLocation
+              );
+            }
+            onSelectDayPeriod(isSelected ? null : periodObj.id);
+          };
+          periodRow.appendChild(selectBtn);
+
+          if (periodObj.googleMapsUrl) {
+            const extLink = document.createElement('a');
+            extLink.href = periodObj.googleMapsUrl;
+            extLink.target = '_blank';
+            extLink.rel = 'noopener noreferrer';
+            extLink.className = 'activity-map-external-link';
+            extLink.dataset.behaviorTarget = 'map-day-period-external-link';
+            extLink.textContent = 'Google Maps ↗';
+            periodRow.appendChild(extLink);
+          }
+
+          periodsList.appendChild(periodRow);
+        }
+        dayBlock.appendChild(periodsList);
+        daysList.appendChild(dayBlock);
+      }
+      daySection.appendChild(daysList);
+      card.appendChild(daySection);
+    }
+
     // Interactive places summary list (always available, includes standard Google Maps external link)
     const placesHeading = el(
       'h3',
@@ -1021,6 +1177,7 @@ export async function mountActivityMap({
   stepCumulative = true,
   stepColor = '#3F7068',
   focusClusterId = null,
+  focusCoordinates = null,
   apiKey = getGoogleMapsApiKey(),
   mapId = getGoogleMapsMapId(),
   loadLibrariesFn = loadGoogleMapsLibraries,
@@ -1177,6 +1334,20 @@ export async function mountActivityMap({
       if (!map || !stepMode || !stepList.length) return;
       const nextCum = options.cumulative !== undefined ? Boolean(options.cumulative) : currentStepCumulative;
       applyStepVisuals(idx, nextCum);
+    },
+    focusCoordinates(latitude, longitude, endLocation = null) {
+      if (!map || !Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+      if (endLocation && Number.isFinite(endLocation.latitude) && Number.isFinite(endLocation.longitude) && typeof LatLngBoundsCtorRef === 'function') {
+        const b = new LatLngBoundsCtorRef();
+        b.extend?.({ lat: latitude, lng: longitude });
+        b.extend?.({ lat: endLocation.latitude, lng: endLocation.longitude });
+        map.fitBounds(b, 56);
+        return;
+      }
+      map.panTo({ lat: latitude, lng: longitude });
+      if ((map.getZoom() ?? 0) < 15) {
+        map.setZoom(15);
+      }
     },
     fitAllBounds() {
       if (!map) return;
@@ -1351,6 +1522,16 @@ export async function mountActivityMap({
 
       if (focusClusterId && markerEntries.has(focusClusterId)) {
         controller.focusCluster(focusClusterId);
+      } else if (
+        focusCoordinates
+        && Number.isFinite(focusCoordinates.latitude)
+        && Number.isFinite(focusCoordinates.longitude)
+      ) {
+        controller.focusCoordinates(
+          focusCoordinates.latitude,
+          focusCoordinates.longitude,
+          focusCoordinates.endLocation || null
+        );
       } else if (selectedPathId) {
         controller.focusPath(selectedPathId);
       } else if (clusters.length > 1 && boundsInstance) {

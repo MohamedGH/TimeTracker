@@ -954,6 +954,244 @@ export function buildGroupedActivityPaths(
 }
 
 /**
+ * Groups geolocated activities within the same calendar day into contiguous
+ * location-period episodes (e.g. consecutive activities at the same place
+ * before a position change occurs, separated from moves or subsequent stays).
+ * Pure function.
+ */
+export function buildDailyLocationPeriodGroups(
+  entries = [],
+  categories = [],
+  { radiusMeters = 75, minStepMeters = 25 } = {}
+) {
+  const categoryMap = new Map((Array.isArray(categories) ? categories : []).map(c => [c.id, c]));
+  const ordered = sortEntriesChronologically(entries);
+  if (!ordered.length) return { days: [], periods: [] };
+
+  const rawDaysMap = new Map();
+
+  for (const item of ordered) {
+    const { entry, geo } = item;
+    const date = entry.date || '';
+    if (!rawDaysMap.has(date)) {
+      rawDaysMap.set(date, []);
+    }
+    const daySegments = rawDaysMap.get(date);
+
+    const startLoc = geo.startLocation || geo.endLocation;
+    const endLoc = geo.endLocation || geo.startLocation;
+    const moveDistance = geo.startLocation && geo.endLocation
+      ? Math.round(haversineMeters(geo.startLocation, geo.endLocation))
+      : 0;
+    const isMove = Boolean(geo.startLocation && geo.endLocation && moveDistance > radiusMeters);
+
+    const lastSeg = daySegments[daySegments.length - 1];
+    if (
+      !isMove &&
+      lastSeg &&
+      lastSeg.kind === 'stay' &&
+      startLoc &&
+      haversineMeters(lastSeg.anchor, startLoc) <= radiusMeters
+    ) {
+      lastSeg.items.push(item);
+      lastSeg.latSum += startLoc.latitude;
+      lastSeg.lngSum += startLoc.longitude;
+      lastSeg.anchor = {
+        latitude: Math.round((lastSeg.latSum / lastSeg.items.length) * 1e6) / 1e6,
+        longitude: Math.round((lastSeg.lngSum / lastSeg.items.length) * 1e6) / 1e6,
+      };
+    } else {
+      const anchor = startLoc || endLoc;
+      daySegments.push({
+        date,
+        kind: isMove ? 'move' : 'stay',
+        anchor,
+        latSum: anchor ? anchor.latitude : 0,
+        lngSum: anchor ? anchor.longitude : 0,
+        startLocation: geo.startLocation || anchor,
+        endLocation: isMove ? geo.endLocation : null,
+        moveDistance: isMove ? moveDistance : 0,
+        items: [item],
+      });
+    }
+  }
+
+  const sortedDates = [...rawDaysMap.keys()].sort((a, b) => b.localeCompare(a));
+  const days = [];
+  const allPeriods = [];
+
+  for (const date of sortedDates) {
+    const rawSegs = rawDaysMap.get(date);
+    const cumulativePath = [];
+    const pushUniquePoint = (literal) => {
+      if (!literal) return;
+      const prev = cumulativePath[cumulativePath.length - 1];
+      if (!prev || haversineMeters(prev, literal) >= minStepMeters) {
+        cumulativePath.push(literal);
+      }
+    };
+
+    const periods = rawSegs.map((seg, idx) => {
+      const totalMins = seg.items.reduce((sum, it) => sum + Math.max(0, Number(it.entry.mins) || 0), 0);
+      const firstEntry = seg.items[0].entry;
+      const lastEntry = seg.items[seg.items.length - 1].entry;
+      const start = firstEntry.start || '';
+      const end = lastEntry.end || '';
+
+      const catTotals = new Map();
+      const actSummaryMap = new Map();
+      const detailedEntries = seg.items.map((it) => {
+        const e = it.entry;
+        const mins = Math.max(0, Number(e.mins) || 0);
+        const catKey = e.categoryId || '__uncategorized__';
+        catTotals.set(catKey, (catTotals.get(catKey) || 0) + mins);
+        const actName = String(e.activity || 'Activité').trim() || 'Activité';
+        const actKey = `${normalizePathStepName(actName)}::${catKey}`;
+        const cat = e.categoryId ? categoryMap.get(e.categoryId) : null;
+
+        if (!actSummaryMap.has(actKey)) {
+          actSummaryMap.set(actKey, {
+            name: actName,
+            categoryId: e.categoryId ?? null,
+            categoryLabel: cat?.label || 'Sans catégorie',
+            color: cat?.color || '#948C7E',
+            count: 0,
+            totalMins: 0,
+          });
+        }
+        const actRec = actSummaryMap.get(actKey);
+        actRec.count += 1;
+        actRec.totalMins += mins;
+
+        return {
+          id: e.id,
+          activity: actName,
+          categoryId: e.categoryId ?? null,
+          categoryLabel: cat?.label || 'Sans catégorie',
+          color: cat?.color || '#948C7E',
+          date: e.date || date,
+          start: e.start || '',
+          end: e.end || '',
+          mins,
+          formattedDuration: formatDuration(mins),
+          startLocation: it.geo.startLocation,
+          endLocation: it.geo.endLocation,
+        };
+      });
+
+      const dominantCatEntry = [...catTotals.entries()].sort((a, b) => b[1] - a[1])[0];
+      const dominantCatId = dominantCatEntry && dominantCatEntry[0] !== '__uncategorized__'
+        ? dominantCatEntry[0]
+        : null;
+      const dominantCat = dominantCatId ? categoryMap.get(dominantCatId) : null;
+      const color = dominantCat?.color || (seg.kind === 'move' ? '#8B93A1' : '#3F7068');
+      const primaryCategoryLabel = dominantCat?.label || 'Sans catégorie';
+
+      const activitiesSummary = [...actSummaryMap.values()].map(item => ({
+        ...item,
+        formattedTotal: formatDuration(item.totalMins),
+      }));
+      const activitiesTitle = activitiesSummary
+        .map(a => (a.count > 1 ? `${a.name} (${a.count}×)` : a.name))
+        .join(' → ');
+
+      const anchorLiteral = toLatLngLiteral(seg.anchor);
+      const endLiteral = seg.kind === 'move' ? toLatLngLiteral(seg.endLocation) : null;
+      const stepPoints = [];
+      if (anchorLiteral) stepPoints.push(anchorLiteral);
+      if (endLiteral && (!anchorLiteral || haversineMeters(anchorLiteral, endLiteral) >= minStepMeters)) {
+        stepPoints.push(endLiteral);
+      }
+      for (const pt of stepPoints) {
+        pushUniquePoint(pt);
+      }
+
+      const kindLabel = seg.kind === 'move' ? 'Déplacement' : 'Sur place';
+      const periodId = `day_loc_period_${date}_${idx}_${start}`;
+      const coordinatesLabel = seg.anchor ? formatCoordinates(seg.anchor, 4) : '';
+      const googleMapsUrl = buildGoogleMapsUrl(seg.anchor, seg.kind === 'move' ? seg.endLocation : null);
+
+      const step = {
+        index: idx,
+        stepNumber: idx + 1,
+        entryId: periodId,
+        activity: `${kindLabel} · ${activitiesTitle}`,
+        categoryId: dominantCatId,
+        categoryLabel: primaryCategoryLabel,
+        color,
+        date,
+        start,
+        end,
+        mins: totalMins,
+        formattedDuration: formatDuration(totalMins),
+        startLocation: seg.anchor,
+        endLocation: seg.endLocation,
+        anchorLocation: seg.anchor,
+        points: stepPoints,
+        distanceMeters: seg.moveDistance,
+        transitionDistanceMeters: 0,
+        stepSegmentPath: [...stepPoints],
+        pathThroughStep: [...cumulativePath],
+        googleMapsUrl,
+      };
+
+      const periodObj = {
+        id: periodId,
+        date,
+        periodIndexInDay: idx + 1,
+        kind: seg.kind,
+        kindLabel,
+        start,
+        end,
+        timeRange: start && end ? `${start}–${end}` : (start || end || ''),
+        totalMins,
+        formattedTotal: formatDuration(totalMins),
+        entriesCount: detailedEntries.length,
+        entries: detailedEntries,
+        activitiesSummary,
+        activitiesTitle,
+        primaryCategoryId: dominantCatId,
+        primaryCategoryLabel,
+        color,
+        anchorLocation: seg.anchor,
+        endLocation: seg.endLocation,
+        coordinatesLabel,
+        distanceMeters: seg.moveDistance,
+        googleMapsUrl,
+        step,
+      };
+
+      allPeriods.push(periodObj);
+      return periodObj;
+    });
+
+    const dayTotalMins = periods.reduce((sum, p) => sum + p.totalMins, 0);
+    const stayCount = periods.filter(p => p.kind === 'stay').length;
+    const moveCount = periods.filter(p => p.kind === 'move').length;
+    let stayToStayJumpsCount = 0;
+    for (let i = 1; i < periods.length; i += 1) {
+      if (periods[i - 1].kind === 'stay' && periods[i].kind === 'stay') {
+        stayToStayJumpsCount += 1;
+      }
+    }
+    const positionChangesCount = moveCount + stayToStayJumpsCount;
+
+    days.push({
+      date,
+      totalMins: dayTotalMins,
+      formattedTotal: formatDuration(dayTotalMins),
+      periodsCount: periods.length,
+      stayCount,
+      positionChangesCount,
+      periods,
+      steps: periods.map(p => p.step),
+    });
+  }
+
+  return { days, periods: allPeriods };
+}
+
+/**
  * Computes summary coverage statistics for the dashboard map header.
  * Pure function.
  */
