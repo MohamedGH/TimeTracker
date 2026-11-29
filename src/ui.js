@@ -371,8 +371,14 @@ export function createUI({
   let destroyed = false;
   let mapsQuotaExceeded = false;
   let mapCategoryFilter = state.uiState.mapCategoryFilter || 'all';
+  let mapPeriodFilter = state.uiState.mapPeriodFilter || 'global';
+  let mapCustomStart = state.uiState.mapCustomStart || null;
+  let mapCustomEnd = state.uiState.mapCustomEnd || null;
   let mapPointTypeFilter = state.uiState.mapPointTypeFilter || 'all';
   let mapShowRoutePath = state.uiState.mapShowRoutePath !== undefined ? Boolean(state.uiState.mapShowRoutePath) : true;
+  let mapGroupPaths = state.uiState.mapGroupPaths !== undefined ? Boolean(state.uiState.mapGroupPaths) : true;
+  let mapPathMaxGapMins = Number(state.uiState.mapPathMaxGapMins) || 90;
+  let mapSelectedPathId = null;
   let mapFocusClusterId = null;
   let dashboardCustomizeOpen = false;
   let manualStartLocationOverride = undefined;
@@ -5965,16 +5971,19 @@ export function createUI({
             const mapModel = buildActivityMapModel({
               entries: state.entries,
               categories: state.categories,
-              period: state.period,
+              ...getMapPeriodProps(),
               categoryFilter: 'all',
               pointTypeFilter: 'all',
+              pathMaxGapMins: mapPathMaxGapMins,
             });
             const matchedCluster = mapModel.clusters.find(cl => cl.entries.some(item => item.id === e.id));
             if (!matchedCluster) {
-              state.period = 'all';
+              mapPeriodFilter = 'all';
+              updateUiState({ mapPeriodFilter: 'all' });
             }
             mapCategoryFilter = 'all';
             mapPointTypeFilter = 'all';
+            mapSelectedPathId = null;
             mapFocusClusterId = matchedCluster?.id || null;
             routeManager.navigate('dashboard');
             rerender();
@@ -6119,6 +6128,18 @@ export function createUI({
     return {
       start: state.customStart || state.uiState?.customStart || null,
       end: state.customEnd || state.uiState?.customEnd || null,
+    };
+  }
+
+  function getMapPeriodProps() {
+    return {
+      period: state.period,
+      periodFilter: mapPeriodFilter,
+      customRange: getDashboardCustomRange(),
+      mapCustomRange: {
+        start: mapCustomStart,
+        end: mapCustomEnd,
+      },
     };
   }
 
@@ -6605,23 +6626,52 @@ export function createUI({
         const { card: mapCard } = renderActivityMapCard({
           entries: state.entries,
           categories: state.categories,
-          period: state.period,
+          ...getMapPeriodProps(),
           categoryFilter: effectiveMapCat,
           pointTypeFilter: mapPointTypeFilter,
           showRoutePath: mapShowRoutePath,
+          groupPaths: mapGroupPaths,
+          pathMaxGapMins: mapPathMaxGapMins,
+          selectedPathId: mapSelectedPathId,
           geoTrackingEnabled: state.geoTrackingEnabled,
           mapsQuotaExceeded,
           focusClusterId: mapFocusClusterId,
           onToggleGeoTracking: handleToggleGeoTracking,
+          onChangePeriodFilter: (nextPeriodFilter) => {
+            mapPeriodFilter = nextPeriodFilter || 'global';
+            if (mapPeriodFilter === 'custom' && !mapCustomStart && !mapCustomEnd) {
+              const todayStr = today();
+              mapCustomStart = todayStr;
+              mapCustomEnd = todayStr;
+            }
+            mapFocusClusterId = null;
+            mapSelectedPathId = null;
+            updateUiState({
+              mapPeriodFilter,
+              mapCustomStart,
+              mapCustomEnd,
+            });
+            rerender();
+          },
+          onChangeMapCustomRange: ({ start, end }) => {
+            mapCustomStart = start || null;
+            mapCustomEnd = end || null;
+            mapFocusClusterId = null;
+            mapSelectedPathId = null;
+            updateUiState({ mapCustomStart, mapCustomEnd });
+            rerender();
+          },
           onChangeCategoryFilter: (nextFilter) => {
             mapCategoryFilter = nextFilter || 'all';
             mapFocusClusterId = null;
+            mapSelectedPathId = null;
             updateUiState({ mapCategoryFilter });
             rerender();
           },
           onChangePointTypeFilter: (nextPointType) => {
             mapPointTypeFilter = nextPointType || 'all';
             mapFocusClusterId = null;
+            mapSelectedPathId = null;
             updateUiState({ mapPointTypeFilter });
             rerender();
           },
@@ -6630,10 +6680,28 @@ export function createUI({
             updateUiState({ mapShowRoutePath });
             rerender();
           },
-          onSelectPeriodAll: () => {
-            state.period = 'all';
+          onToggleGroupPaths: (nextGroup) => {
+            mapGroupPaths = Boolean(nextGroup);
+            mapSelectedPathId = null;
+            updateUiState({ mapGroupPaths });
+            rerender();
+          },
+          onChangePathMaxGapMins: (nextGap) => {
+            mapPathMaxGapMins = Number(nextGap) || 90;
+            mapSelectedPathId = null;
+            updateUiState({ mapPathMaxGapMins });
+            rerender();
+          },
+          onSelectGroupedPath: (nextPathId) => {
+            mapSelectedPathId = nextPathId || null;
             mapFocusClusterId = null;
-            updateUiState({ period: 'all' });
+            rerender();
+          },
+          onSelectPeriodAll: () => {
+            mapPeriodFilter = 'all';
+            mapFocusClusterId = null;
+            mapSelectedPathId = null;
+            updateUiState({ mapPeriodFilter: 'all' });
             rerender();
           },
         });
@@ -9224,8 +9292,14 @@ export function createUI({
       todaySummaryExpanded = false;
       entriesDateFilter = 'all';
       mapCategoryFilter = 'all';
+      mapPeriodFilter = 'global';
+      mapCustomStart = null;
+      mapCustomEnd = null;
       mapPointTypeFilter = 'all';
       mapShowRoutePath = true;
+      mapGroupPaths = true;
+      mapPathMaxGapMins = 90;
+      mapSelectedPathId = null;
       state.authUser = null;
       state.modal = null;
       state.editingEntryId = null;
@@ -9682,14 +9756,18 @@ export function createUI({
       const mapModel = buildActivityMapModel({
         entries: state.entries,
         categories: state.categories,
-        period: state.period,
+        ...getMapPeriodProps(),
         categoryFilter: effectiveMapCat,
         pointTypeFilter: mapPointTypeFilter,
+        pathMaxGapMins: mapPathMaxGapMins,
       });
       mountMapFn({
         container: mapCanvas,
         clusters: mapModel.clusters,
         routePath: mapModel.route.path,
+        groupedPaths: mapModel.groupedPaths,
+        groupPaths: mapGroupPaths,
+        selectedPathId: mapSelectedPathId,
         showRoutePath: mapShowRoutePath,
         focusClusterId: mapFocusClusterId,
       });

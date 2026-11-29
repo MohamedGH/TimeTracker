@@ -7,7 +7,7 @@
 
 import { filterEntriesByPeriod, formatDuration } from '../statistics.js';
 import { getDescendants } from '../category-tree.js';
-import { today } from '../time.js';
+import { addDays, parseTime, today } from '../time.js';
 
 const EARTH_RADIUS_METERS = 6371000;
 const DEFAULT_CLUSTER_RADIUS_METERS = 45;
@@ -389,9 +389,9 @@ export function filterGeolocatedEntries(
   entries = [],
   period = '7',
   refDate = today(),
-  { categoryId = 'all', categories = [], pointType = 'all' } = {}
+  { categoryId = 'all', categories = [], pointType = 'all', customRange = null } = {}
 ) {
-  const periodEntries = filterEntriesByPeriod(entries, period, refDate);
+  const periodEntries = filterEntriesByPeriod(entries, period, refDate, customRange);
 
   let allowedCategoryIds = null;
   if (categoryId && categoryId !== 'all' && categoryId !== '__uncategorized__') {
@@ -670,6 +670,215 @@ export function buildGeoRoutePath(entries = [], { minStepMeters = 25 } = {}) {
     stopsCount: path.length,
     totalDistanceMeters: Math.round(totalDistanceMeters),
   };
+}
+
+const PATH_PALETTE = Object.freeze([
+  '#3F7068',
+  '#B3833C',
+  '#4D6F8C',
+  '#8C4D46',
+  '#6A5A8C',
+  '#3E7A56',
+]);
+
+function normalizePathStepName(value) {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function parseEntryTimeRangeMs(entry) {
+  if (!entry || typeof entry.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) {
+    return null;
+  }
+  const startClock = parseTime(entry.start);
+  const endClock = parseTime(entry.end);
+  if (startClock === null || endClock === null) return null;
+  let endDate = entry.date;
+  if (typeof entry.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.endDate) && entry.endDate >= entry.date) {
+    endDate = entry.endDate;
+    if (endDate === entry.date && endClock < startClock) {
+      endDate = addDays(entry.date, 1);
+    }
+  } else if (endClock < startClock) {
+    endDate = addDays(entry.date, 1);
+  }
+  const [sy, sm, sd] = entry.date.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  const startMs = Date.UTC(sy, sm - 1, sd, Math.floor(startClock / 60), startClock % 60);
+  const endMs = Date.UTC(ey, em - 1, ed, Math.floor(endClock / 60), endClock % 60);
+  return {
+    startMs,
+    endMs: Math.max(startMs, endMs),
+    startDate: entry.date,
+    endDate,
+  };
+}
+
+function buildMultiStopGoogleMapsUrl(path = []) {
+  if (!Array.isArray(path) || path.length === 0) return null;
+  if (path.length === 1) {
+    return buildGoogleMapsUrl({ latitude: path[0].lat, longitude: path[0].lng });
+  }
+  const origin = path[0];
+  const destination = path[path.length - 1];
+  const waypoints = path.slice(1, -1).slice(0, 8);
+  const wpParam = waypoints.length > 0
+    ? `&waypoints=${waypoints.map(p => `${p.lat},${p.lng}`).join('|')}`
+    : '';
+  return `https://www.google.com/maps/dir/?api=1&origin=${origin.lat},${origin.lng}&destination=${destination.lat},${destination.lng}${wpParam}`;
+}
+
+/**
+ * Chains chronologically successive geolocated activities into paths and groups
+ * identical activity-sequence paths together (e.g., repeated "Trajet -> Bureau -> Retour").
+ * Pure function.
+ */
+export function buildGroupedActivityPaths(
+  entries = [],
+  categories = [],
+  { maxGapMins = 90, minStepMeters = 25 } = {}
+) {
+  const categoryMap = new Map((Array.isArray(categories) ? categories : []).map(c => [c.id, c]));
+  const ordered = (Array.isArray(entries) ? entries : [])
+    .filter(hasEntryGeoLocations)
+    .map((entry) => ({
+      entry,
+      times: parseEntryTimeRangeMs(entry),
+      geo: resolveEntryGeoLocations(entry),
+    }))
+    .sort((a, b) => {
+      if (a.times && b.times && a.times.startMs !== b.times.startMs) {
+        return a.times.startMs - b.times.startMs;
+      }
+      const ka = `${a.entry.date || ''}T${a.entry.start || ''}`;
+      const kb = `${b.entry.date || ''}T${b.entry.start || ''}`;
+      return ka.localeCompare(kb);
+    });
+
+  if (!ordered.length) return [];
+
+  const chains = [];
+  const gapLimitMs = Math.max(0, Number(maxGapMins) || 90) * 60_000;
+
+  for (const item of ordered) {
+    const prevChain = chains[chains.length - 1];
+    let canAppend = false;
+
+    if (prevChain) {
+      const prevLast = prevChain[prevChain.length - 1];
+      if (maxGapMins >= 1440) {
+        canAppend = Boolean(item.entry.date && item.entry.date === prevLast.entry.date);
+      } else if (prevLast.times && item.times) {
+        const gapMs = item.times.startMs - prevLast.times.endMs;
+        // Allow small overlap (-5 min) up to maxGapMins
+        canAppend = gapMs >= -5 * 60_000 && gapMs <= gapLimitMs;
+      } else if (item.entry.date && item.entry.date === prevLast.entry.date) {
+        canAppend = true;
+      }
+    }
+
+    if (canAppend) {
+      prevChain.push(item);
+    } else {
+      chains.push([item]);
+    }
+  }
+
+  const builtChains = chains.map((chainItems, idx) => {
+    const pathInfo = buildGeoRoutePath(chainItems.map(c => c.entry), { minStepMeters });
+    const steps = chainItems.map((c) => {
+      const cat = c.entry.categoryId ? categoryMap.get(c.entry.categoryId) : null;
+      return {
+        entryId: c.entry.id,
+        activity: String(c.entry.activity || 'Activité').trim() || 'Activité',
+        categoryId: c.entry.categoryId ?? null,
+        categoryLabel: cat?.label || 'Sans catégorie',
+        color: cat?.color || '#948C7E',
+        date: c.entry.date || '',
+        start: c.entry.start || '',
+        end: c.entry.end || '',
+        mins: Math.max(0, Number(c.entry.mins) || 0),
+        startLocation: c.geo.startLocation,
+        endLocation: c.geo.endLocation,
+      };
+    });
+
+    const totalMins = steps.reduce((sum, s) => sum + s.mins, 0);
+    const sequenceKey = steps.map(s => normalizePathStepName(s.activity)).join(' -> ');
+    const sequenceLabel = steps.map(s => s.activity).join(' → ');
+    const firstStep = steps[0];
+    const lastStep = steps[steps.length - 1];
+
+    return {
+      chainId: `chain_${idx}_${firstStep.date}_${firstStep.start}`,
+      sequenceKey,
+      sequenceLabel,
+      steps,
+      stepsCount: steps.length,
+      totalMins,
+      formattedTotal: formatDuration(totalMins),
+      date: firstStep.date,
+      start: firstStep.start,
+      end: lastStep.end,
+      path: pathInfo.path,
+      stopsCount: pathInfo.stopsCount,
+      distanceMeters: pathInfo.totalDistanceMeters,
+      googleMapsUrl: buildMultiStopGoogleMapsUrl(pathInfo.path),
+    };
+  });
+
+  // Group chains sharing the same successive activity sequence
+  const groupsByKey = new Map();
+  for (const chain of builtChains) {
+    if (!groupsByKey.has(chain.sequenceKey)) {
+      groupsByKey.set(chain.sequenceKey, []);
+    }
+    groupsByKey.get(chain.sequenceKey).push(chain);
+  }
+
+  return [...groupsByKey.entries()]
+    .map(([sequenceKey, occurrences], groupIdx) => {
+      const latestFirst = [...occurrences].sort((a, b) =>
+        `${b.date}T${b.start}`.localeCompare(`${a.date}T${a.start}`)
+      );
+      const representative = latestFirst[0];
+      const totalMins = occurrences.reduce((sum, o) => sum + o.totalMins, 0);
+      const totalDistanceMeters = occurrences.reduce((sum, o) => sum + o.distanceMeters, 0);
+      const avgMins = Math.round(totalMins / occurrences.length);
+      const avgDistanceMeters = Math.round(totalDistanceMeters / occurrences.length);
+      const paths = occurrences.map(o => o.path).filter(p => p.length >= 2);
+      const stepLabels = representative.steps.map(s => s.activity);
+
+      return {
+        id: `grouped_path_${groupIdx}_${sequenceKey.slice(0, 40)}`,
+        sequenceKey,
+        title: representative.sequenceLabel,
+        stepLabels,
+        stepsCount: representative.stepsCount,
+        occurrencesCount: occurrences.length,
+        occurrences: latestFirst,
+        totalMins,
+        formattedTotal: formatDuration(totalMins),
+        avgMins,
+        formattedAvg: formatDuration(avgMins),
+        totalDistanceMeters,
+        avgDistanceMeters,
+        color: PATH_PALETTE[groupIdx % PATH_PALETTE.length],
+        paths,
+        hasDrawablePath: paths.length > 0,
+        latestDate: representative.date,
+        latestRange: `${representative.start}–${representative.end}`,
+        googleMapsUrl: representative.googleMapsUrl,
+      };
+    })
+    .sort((a, b) => {
+      if (b.stepsCount !== a.stepsCount) return b.stepsCount - a.stepsCount;
+      if (b.occurrencesCount !== a.occurrencesCount) return b.occurrencesCount - a.occurrencesCount;
+      return b.totalMins - a.totalMins;
+    });
 }
 
 /**

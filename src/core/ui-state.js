@@ -10,6 +10,8 @@ import {
 } from './dashboard-config.js';
 
 export const VALID_PERIODS = Object.freeze(['today', '7', '30', 'month', 'all', 'custom']);
+export const VALID_MAP_PERIOD_FILTERS = Object.freeze(['global', 'today', '7', '30', 'month', 'all', 'custom']);
+export const VALID_MAP_PATH_GAPS = Object.freeze([30, 90, 180, 1440]);
 export const VALID_ENTRY_MODES = Object.freeze(['timer', 'manual']);
 export const VALID_MAP_POINT_TYPES = Object.freeze(['all', 'start', 'end']);
 export const VALID_SYNC_TABS = Object.freeze(['drive', 'p2p']);
@@ -27,8 +29,13 @@ export const DEFAULT_UI_STATE = Object.freeze({
   manualAutoChainLastEnd: false,
   todaySummaryCollapsed: false,
   mapCategoryFilter: 'all',
+  mapPeriodFilter: 'global',
+  mapCustomStart: null,
+  mapCustomEnd: null,
   mapPointTypeFilter: 'all',
   mapShowRoutePath: true,
+  mapGroupPaths: true,
+  mapPathMaxGapMins: 90,
   syncPanelTab: 'drive',
   collapsedTreeIds: null,
   treeSearchQuery: '',
@@ -98,12 +105,24 @@ export function normalizeUiState(raw = null) {
   const mapCategoryFilter = typeof src.mapCategoryFilter === 'string' && src.mapCategoryFilter
     ? src.mapCategoryFilter
     : DEFAULT_UI_STATE.mapCategoryFilter;
+  const mapPeriodFilter = VALID_MAP_PERIOD_FILTERS.includes(src.mapPeriodFilter)
+    ? src.mapPeriodFilter
+    : DEFAULT_UI_STATE.mapPeriodFilter;
+  const mapCustomStart = typeof src.mapCustomStart === 'string' && src.mapCustomStart ? src.mapCustomStart : null;
+  const mapCustomEnd = typeof src.mapCustomEnd === 'string' && src.mapCustomEnd ? src.mapCustomEnd : null;
   const mapPointTypeFilter = VALID_MAP_POINT_TYPES.includes(src.mapPointTypeFilter)
     ? src.mapPointTypeFilter
     : DEFAULT_UI_STATE.mapPointTypeFilter;
   const mapShowRoutePath = typeof src.mapShowRoutePath === 'boolean'
     ? src.mapShowRoutePath
     : DEFAULT_UI_STATE.mapShowRoutePath;
+  const mapGroupPaths = typeof src.mapGroupPaths === 'boolean'
+    ? src.mapGroupPaths
+    : DEFAULT_UI_STATE.mapGroupPaths;
+  const rawGap = Number(src.mapPathMaxGapMins);
+  const mapPathMaxGapMins = VALID_MAP_PATH_GAPS.includes(rawGap)
+    ? rawGap
+    : DEFAULT_UI_STATE.mapPathMaxGapMins;
   const syncPanelTab = VALID_SYNC_TABS.includes(src.syncPanelTab)
     ? src.syncPanelTab
     : DEFAULT_UI_STATE.syncPanelTab;
@@ -139,8 +158,13 @@ export function normalizeUiState(raw = null) {
     manualAutoChainLastEnd,
     todaySummaryCollapsed,
     mapCategoryFilter,
+    mapPeriodFilter,
+    mapCustomStart,
+    mapCustomEnd,
     mapPointTypeFilter,
     mapShowRoutePath,
+    mapGroupPaths,
+    mapPathMaxGapMins,
     syncPanelTab,
     collapsedTreeIds,
     treeSearchQuery,

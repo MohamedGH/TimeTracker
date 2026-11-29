@@ -9,6 +9,7 @@ import {
   filterGeolocatedEntries,
   clusterOrGroupLocations,
   buildGeoRoutePath,
+  buildGroupedActivityPaths,
   computeGeoStats,
 } from '../../core/geo/geo-location.js';
 import {
@@ -28,7 +29,25 @@ const PERIOD_LABELS = {
   '30': '30 jours',
   month: 'Ce mois',
   all: 'Tout',
+  custom: 'Personnalisée',
 };
+
+const MAP_PERIOD_OPTIONS = [
+  { id: 'global', label: 'Période globale' },
+  { id: 'today', label: 'Aujourd’hui' },
+  { id: '7', label: '7 derniers jours' },
+  { id: '30', label: '30 derniers jours' },
+  { id: 'month', label: 'Ce mois' },
+  { id: 'all', label: 'Tout l’historique' },
+  { id: 'custom', label: 'Personnalisée…' },
+];
+
+const PATH_GAP_OPTIONS = [
+  { value: 30, label: '30 min max' },
+  { value: 90, label: '1 h 30 max' },
+  { value: 180, label: '3 h max' },
+  { value: 1440, label: 'Même journée' },
+];
 
 const POINT_TYPE_LABELS = {
   all: 'Toutes positions',
@@ -103,6 +122,18 @@ function formatDistanceLabel(meters) {
   return `${(meters / 1000).toFixed(1)} km`;
 }
 
+function formatPeriodDisplayLabel(effectivePeriod, effectiveCustomRange) {
+  if (effectivePeriod === 'custom') {
+    const start = effectiveCustomRange?.start || '';
+    const end = effectiveCustomRange?.end || '';
+    if (start && end) return `${start} → ${end}`;
+    if (start) return `Depuis ${start}`;
+    if (end) return `Jusqu’au ${end}`;
+    return PERIOD_LABELS.custom;
+  }
+  return PERIOD_LABELS[effectivePeriod] || String(effectivePeriod);
+}
+
 function resolvePinStyle(cluster) {
   if (cluster.markerRole === 'end') {
     return {
@@ -132,7 +163,7 @@ function resolvePinStyle(cluster) {
 }
 
 /**
- * Destroys any currently mounted Google Map instance, markers, polyline, and InfoWindow.
+ * Destroys any currently mounted Google Map instance, markers, polylines, and InfoWindow.
  */
 export function destroyActivityMap() {
   if (!activeMapController) return;
@@ -152,20 +183,33 @@ export function buildActivityMapModel({
   entries = [],
   categories = [],
   period = '7',
+  periodFilter = 'global',
+  customRange = null,
+  mapCustomRange = null,
   categoryFilter = 'all',
   pointTypeFilter = 'all',
+  pathMaxGapMins = 90,
   refDate,
 } = {}) {
-  const periodEntries = filterEntriesByPeriod(entries, period, refDate);
-  const geolocatedEntries = filterGeolocatedEntries(entries, period, refDate, {
+  const effectivePeriod = periodFilter && periodFilter !== 'global' ? periodFilter : period;
+  const effectiveCustomRange = effectivePeriod === 'custom'
+    ? (periodFilter === 'custom' ? mapCustomRange : customRange)
+    : null;
+
+  const periodEntries = filterEntriesByPeriod(entries, effectivePeriod, refDate, effectiveCustomRange);
+  const geolocatedEntries = filterGeolocatedEntries(entries, effectivePeriod, refDate, {
     categoryId: categoryFilter,
     categories,
     pointType: pointTypeFilter,
+    customRange: effectiveCustomRange,
   });
   const clusters = clusterOrGroupLocations(geolocatedEntries, categories, {
     pointType: pointTypeFilter,
   });
   const route = buildGeoRoutePath(geolocatedEntries);
+  const groupedPaths = buildGroupedActivityPaths(geolocatedEntries, categories, {
+    maxGapMins: pathMaxGapMins,
+  });
   const stats = computeGeoStats({
     allEntries: entries,
     periodEntries,
@@ -174,14 +218,18 @@ export function buildActivityMapModel({
   });
 
   return {
-    period,
-    periodLabel: PERIOD_LABELS[period] || String(period),
+    period: effectivePeriod,
+    effectivePeriod,
+    periodFilter,
+    effectiveCustomRange,
+    periodLabel: formatPeriodDisplayLabel(effectivePeriod, effectiveCustomRange),
     categoryFilter,
     pointTypeFilter,
     periodEntries,
     geolocatedEntries,
     clusters,
     route,
+    groupedPaths,
     stats,
   };
 }
@@ -193,31 +241,47 @@ export function renderActivityMapCard({
   entries = [],
   categories = [],
   period = '7',
+  periodFilter = 'global',
+  customRange = null,
+  mapCustomRange = null,
   categoryFilter = 'all',
   pointTypeFilter = 'all',
   showRoutePath = true,
+  groupPaths = true,
+  pathMaxGapMins = 90,
+  selectedPathId = null,
   geoTrackingEnabled = false,
   mapsQuotaExceeded = false,
   focusClusterId = null,
   onToggleGeoTracking = () => {},
+  onChangePeriodFilter = () => {},
+  onChangeMapCustomRange = () => {},
   onChangeCategoryFilter = () => {},
   onChangePointTypeFilter = () => {},
   onToggleRoutePath = () => {},
+  onToggleGroupPaths = () => {},
+  onChangePathMaxGapMins = () => {},
+  onSelectGroupedPath = () => {},
   onSelectPeriodAll = () => {},
 } = {}) {
   const model = buildActivityMapModel({
     entries,
     categories,
     period,
+    periodFilter,
+    customRange,
+    mapCustomRange,
     categoryFilter,
     pointTypeFilter,
+    pathMaxGapMins,
   });
 
   const apiKey = getGoogleMapsApiKey();
   const canRenderInteractiveMap = Boolean(apiKey && !mapsQuotaExceeded);
   const card = el('section', 'card activity-map-card');
   card.dataset.activityMapCard = 'true';
-  card.dataset.period = String(period);
+  card.dataset.period = String(model.effectivePeriod);
+  card.dataset.mapPeriodFilter = String(periodFilter);
 
   // Header
   const head = el('div', 'activity-map-header');
@@ -245,9 +309,34 @@ export function renderActivityMapCard({
   head.append(titleGroup, geoSwitchBtn);
   card.appendChild(head);
 
-  // Controls row: category filter + point type filter (All / Start / End) + route/recenter
+  // Controls row: period filter + category filter + custom date range + point type + paths grouping
   const controls = el('div', 'activity-map-controls');
 
+  const filtersGrid = el('div', 'activity-map-filters-grid');
+
+  // Map-level period selector
+  const periodWrap = el('div', 'activity-map-filter-wrap');
+  const periodLabelEl = el('label', 'activity-map-filter-label', 'Période');
+  periodLabelEl.htmlFor = 'activity-map-period-filter';
+  const periodSelect = document.createElement('select');
+  periodSelect.id = 'activity-map-period-filter';
+  periodSelect.className = 'activity-map-select';
+  periodSelect.dataset.behaviorTarget = 'map-period-filter';
+
+  for (const optDef of MAP_PERIOD_OPTIONS) {
+    const opt = document.createElement('option');
+    opt.value = optDef.id;
+    opt.textContent = optDef.id === 'global'
+      ? `Période globale (${PERIOD_LABELS[period] || period})`
+      : optDef.label;
+    opt.selected = periodFilter === optDef.id;
+    periodSelect.appendChild(opt);
+  }
+  periodSelect.onchange = () => onChangePeriodFilter(periodSelect.value);
+  periodWrap.append(periodLabelEl, periodSelect);
+  filtersGrid.appendChild(periodWrap);
+
+  // Category filter
   const catWrap = el('div', 'activity-map-filter-wrap');
   const catLabel = el('label', 'activity-map-filter-label', 'Catégorie');
   catLabel.htmlFor = 'activity-map-category-filter';
@@ -278,7 +367,43 @@ export function renderActivityMapCard({
 
   catSelect.onchange = () => onChangeCategoryFilter(catSelect.value);
   catWrap.append(catLabel, catSelect);
-  controls.appendChild(catWrap);
+  filtersGrid.appendChild(catWrap);
+
+  controls.appendChild(filtersGrid);
+
+  // Custom date range inputs when map period is 'custom'
+  if (periodFilter === 'custom') {
+    const customRow = el('div', 'activity-map-custom-range');
+    const startWrap = el('label', 'activity-map-custom-field');
+    startWrap.appendChild(el('span', 'activity-map-filter-label', 'Du'));
+    const startInput = document.createElement('input');
+    startInput.type = 'date';
+    startInput.className = 'activity-map-date-input';
+    startInput.dataset.behaviorField = 'map-custom-start';
+    startInput.value = mapCustomRange?.start || '';
+    startWrap.appendChild(startInput);
+
+    const endWrap = el('label', 'activity-map-custom-field');
+    endWrap.appendChild(el('span', 'activity-map-filter-label', 'Au'));
+    const endInput = document.createElement('input');
+    endInput.type = 'date';
+    endInput.className = 'activity-map-date-input';
+    endInput.dataset.behaviorField = 'map-custom-end';
+    endInput.value = mapCustomRange?.end || '';
+    endWrap.appendChild(endInput);
+
+    const handleDateChange = () => {
+      onChangeMapCustomRange({
+        start: startInput.value || null,
+        end: endInput.value || null,
+      });
+    };
+    startInput.onchange = handleDateChange;
+    endInput.onchange = handleDateChange;
+
+    customRow.append(startWrap, endWrap);
+    controls.appendChild(customRow);
+  }
 
   const toggleGroup = el('div', 'activity-map-toggle-group');
 
@@ -297,7 +422,8 @@ export function renderActivityMapCard({
   }
   toggleGroup.appendChild(roleFilterGroup);
 
-  if (model.route.stopsCount >= 2) {
+  const hasAnyDrawableRoute = model.route.stopsCount >= 2 || model.groupedPaths.some(gp => gp.hasDrawablePath);
+  if (hasAnyDrawableRoute) {
     const routeBtn = document.createElement('button');
     routeBtn.type = 'button';
     routeBtn.className = `btn small ${showRoutePath ? 'primary' : 'secondary'}`.trim();
@@ -309,6 +435,35 @@ export function renderActivityMapCard({
       : 'Afficher le trajet';
     routeBtn.onclick = () => onToggleRoutePath(!showRoutePath);
     toggleGroup.appendChild(routeBtn);
+  }
+
+  // Group successive paths toggle & max gap selector
+  const groupPathsBtn = document.createElement('button');
+  groupPathsBtn.type = 'button';
+  groupPathsBtn.className = `btn small ${groupPaths ? 'primary' : 'secondary'}`.trim();
+  groupPathsBtn.dataset.behaviorTarget = 'map-group-paths-toggle';
+  groupPathsBtn.setAttribute('aria-pressed', String(Boolean(groupPaths)));
+  groupPathsBtn.textContent = model.groupedPaths.length > 0
+    ? `Chemins regroupés (${model.groupedPaths.length})`
+    : 'Chemins regroupés';
+  groupPathsBtn.title = 'Enchaîner les activités successives et regrouper les chemins identiques';
+  groupPathsBtn.onclick = () => onToggleGroupPaths(!groupPaths);
+  toggleGroup.appendChild(groupPathsBtn);
+
+  if (groupPaths) {
+    const gapSelect = document.createElement('select');
+    gapSelect.className = 'activity-map-select activity-map-gap-select';
+    gapSelect.dataset.behaviorTarget = 'map-path-gap-select';
+    gapSelect.setAttribute('aria-label', 'Intervalle maximal entre activités successives');
+    for (const gapOpt of PATH_GAP_OPTIONS) {
+      const opt = document.createElement('option');
+      opt.value = String(gapOpt.value);
+      opt.textContent = gapOpt.label;
+      opt.selected = Number(pathMaxGapMins) === gapOpt.value;
+      gapSelect.appendChild(opt);
+    }
+    gapSelect.onchange = () => onChangePathMaxGapMins(Number(gapSelect.value) || 90);
+    toggleGroup.appendChild(gapSelect);
   }
 
   if (model.clusters.length > 0 && canRenderInteractiveMap) {
@@ -339,7 +494,7 @@ export function renderActivityMapCard({
   if (!model.clusters.length) {
     const emptyBox = el('div', 'activity-map-empty');
     emptyBox.dataset.activityMapEmpty = 'true';
-    const hasHistoryElsewhere = model.stats.totalAllGeolocatedCount > 0 && period !== 'all';
+    const hasHistoryElsewhere = model.stats.totalAllGeolocatedCount > 0 && model.effectivePeriod !== 'all';
     const msg = hasHistoryElsewhere
       ? `Aucune session géolocalisée sur la période « ${model.periodLabel} » (${model.stats.totalAllGeolocatedCount} sur l’historique complet).`
       : 'Aucune activité géolocalisée pour cette période. Activez « Enregistrer automatiquement la position de mes activités » pour situer vos sessions.';
@@ -390,6 +545,9 @@ export function renderActivityMapCard({
       const osmEmbedUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bboxStr)}&layer=mapnik`;
 
       const mapStage = el('div', 'activity-map-stage');
+      if (!apiKey) {
+        mapStage.dataset.activityMapMissingKey = 'true';
+      }
       const iframe = document.createElement('iframe');
       iframe.className = 'activity-map-fallback-iframe';
       iframe.title = 'Carte OpenStreetMap des activités';
@@ -410,6 +568,82 @@ export function renderActivityMapCard({
       statusLine.dataset.activityMapStatus = 'true';
       mapStage.appendChild(statusLine);
       card.appendChild(mapStage);
+    }
+
+    // Grouped successive activity paths section
+    if (groupPaths && model.groupedPaths.length > 0) {
+      const pathsSection = el('div', 'activity-map-paths-section');
+      pathsSection.dataset.mapGroupedPaths = 'true';
+      const pathsHeading = el(
+        'h3',
+        'chart-title activity-map-places-title',
+        `Chemins regroupés — activités successives (${model.groupedPaths.length})`
+      );
+      pathsSection.appendChild(pathsHeading);
+
+      const pathsList = el('div', 'activity-map-paths-list');
+      for (const gp of model.groupedPaths) {
+        const isSelected = selectedPathId === gp.id;
+        const pathCard = el('div', `activity-map-path-card ${isSelected ? 'is-selected' : ''}`.trim());
+        pathCard.dataset.groupedPathId = gp.id;
+
+        const selectBtn = document.createElement('button');
+        selectBtn.type = 'button';
+        selectBtn.className = 'activity-map-path-select-btn';
+        selectBtn.dataset.behaviorTarget = 'map-grouped-path-select';
+        selectBtn.setAttribute('aria-pressed', String(isSelected));
+
+        const left = el('div', 'activity-map-place-left');
+        const swatch = el('span', 'activity-map-path-swatch');
+        swatch.style.backgroundColor = gp.color;
+        const textWrap = el('div', 'activity-map-place-text');
+
+        const titleRow = el('div', 'activity-map-path-title-row');
+        titleRow.appendChild(el('strong', 'activity-map-place-name', gp.title));
+        if (gp.occurrencesCount > 1) {
+          titleRow.appendChild(el('span', 'activity-map-path-badge', `${gp.occurrencesCount}×`));
+        }
+
+        const avgDist = formatDistanceLabel(gp.avgDistanceMeters);
+        const metaParts = [
+          `${gp.stepsCount} étape${gp.stepsCount > 1 ? 's' : ''}`,
+          avgDist ? `~${avgDist}${gp.occurrencesCount > 1 ? ' moy.' : ''}` : null,
+          `${gp.latestDate} (${gp.latestRange})`,
+        ].filter(Boolean);
+        const sub = el('span', 'activity-map-place-meta', metaParts.join(' · '));
+        textWrap.append(titleRow, sub);
+        left.append(swatch, textWrap);
+
+        const right = el('div', 'activity-map-place-right');
+        right.appendChild(el('strong', 'activity-map-place-duration', gp.formattedAvg));
+        if (gp.occurrencesCount > 1) {
+          right.appendChild(el('span', 'activity-map-place-date', `Total ${gp.formattedTotal}`));
+        }
+
+        selectBtn.append(left, right);
+        selectBtn.onclick = () => {
+          const nextSelected = isSelected ? null : gp.id;
+          activeMapController?.focusPath?.(nextSelected);
+          onSelectGroupedPath(nextSelected);
+        };
+        pathCard.appendChild(selectBtn);
+
+        if (gp.googleMapsUrl) {
+          const extLink = document.createElement('a');
+          extLink.href = gp.googleMapsUrl;
+          extLink.target = '_blank';
+          extLink.rel = 'noopener noreferrer';
+          extLink.className = 'activity-map-external-link';
+          extLink.dataset.behaviorTarget = 'map-grouped-path-external-link';
+          extLink.textContent = 'Trajet Maps ↗';
+          extLink.title = `Ouvrir l’itinéraire « ${gp.title} » dans Google Maps`;
+          pathCard.appendChild(extLink);
+        }
+
+        pathsList.appendChild(pathCard);
+      }
+      pathsSection.appendChild(pathsList);
+      card.appendChild(pathsSection);
     }
 
     // Interactive places summary list (always available, includes standard Google Maps external link)
@@ -494,6 +728,9 @@ export async function mountActivityMap({
   container,
   clusters = [],
   routePath = [],
+  groupedPaths = [],
+  groupPaths = false,
+  selectedPathId = null,
   showRoutePath = true,
   focusClusterId = null,
   apiKey = getGoogleMapsApiKey(),
@@ -508,8 +745,9 @@ export async function mountActivityMap({
   const markerEntries = new Map();
   let map = null;
   let infoWindow = null;
-  let polyline = null;
+  let polylines = [];
   let boundsInstance = null;
+  let LatLngBoundsCtorRef = null;
 
   const controller = {
     focusCluster(clusterId) {
@@ -524,6 +762,28 @@ export async function mountActivityMap({
         infoWindow.setHeaderContent?.(header);
         infoWindow.setContent(body);
         infoWindow.open({ map, anchor: target.marker, shouldFocus: false });
+      }
+    },
+    focusPath(pathId) {
+      if (!map) return;
+      if (!pathId) {
+        controller.fitAllBounds();
+        return;
+      }
+      const targetGroup = groupedPaths.find(gp => gp.id === pathId);
+      if (!targetGroup || !targetGroup.paths?.length) return;
+      const coords = targetGroup.paths.flat();
+      if (coords.length === 1) {
+        map.panTo(coords[0]);
+        map.setZoom(15);
+        return;
+      }
+      if (typeof LatLngBoundsCtorRef === 'function') {
+        const pathBounds = new LatLngBoundsCtorRef();
+        for (const pt of coords) {
+          pathBounds.extend?.(pt);
+        }
+        map.fitBounds(pathBounds, 48);
       }
     },
     fitAllBounds() {
@@ -548,12 +808,13 @@ export async function mountActivityMap({
         marker.map = null;
       }
       markerEntries.clear();
-      if (polyline) {
-        polyline.setMap(null);
-        polyline = null;
+      for (const line of polylines) {
+        line.setMap(null);
       }
+      polylines = [];
       map = null;
       infoWindow = null;
+      LatLngBoundsCtorRef = null;
     },
   };
 
@@ -565,7 +826,7 @@ export async function mountActivityMap({
 
     const { Map: GoogleMap, InfoWindow, Polyline } = mapsLib;
     const { AdvancedMarkerElement, PinElement } = markerLib;
-    const LatLngBoundsCtor = coreLib?.LatLngBounds || mapsLib?.LatLngBounds || window.google?.maps?.LatLngBounds;
+    LatLngBoundsCtorRef = coreLib?.LatLngBounds || mapsLib?.LatLngBounds || window.google?.maps?.LatLngBounds;
 
     const initialCenter = { lat: clusters[0].latitude, lng: clusters[0].longitude };
 
@@ -585,8 +846,8 @@ export async function mountActivityMap({
       ariaLabel: 'Détails des activités à cet emplacement',
     });
 
-    if (typeof LatLngBoundsCtor === 'function') {
-      boundsInstance = new LatLngBoundsCtor();
+    if (typeof LatLngBoundsCtorRef === 'function') {
+      boundsInstance = new LatLngBoundsCtorRef();
     }
 
     for (const cluster of clusters) {
@@ -616,19 +877,43 @@ export async function mountActivityMap({
       markerEntries.set(cluster.id, { cluster, marker });
     }
 
-    if (showRoutePath && Array.isArray(routePath) && routePath.length >= 2 && typeof Polyline === 'function') {
-      polyline = new Polyline({
-        path: routePath,
-        geodesic: true,
-        strokeColor: '#3F7068',
-        strokeOpacity: 0.78,
-        strokeWeight: 3,
-        map,
-      });
+    if (showRoutePath && typeof Polyline === 'function') {
+      const drawableGrouped = groupPaths && Array.isArray(groupedPaths)
+        ? groupedPaths.filter(gp => gp.hasDrawablePath)
+        : [];
+      if (drawableGrouped.length > 0) {
+        const groupsToDraw = selectedPathId
+          ? drawableGrouped.filter(gp => gp.id === selectedPathId)
+          : drawableGrouped;
+        for (const gp of groupsToDraw) {
+          for (const subPath of gp.paths) {
+            if (!Array.isArray(subPath) || subPath.length < 2) continue;
+            polylines.push(new Polyline({
+              path: subPath,
+              geodesic: true,
+              strokeColor: gp.color || '#3F7068',
+              strokeOpacity: selectedPathId === gp.id ? 0.92 : 0.78,
+              strokeWeight: selectedPathId === gp.id ? 4 : 3,
+              map,
+            }));
+          }
+        }
+      } else if (Array.isArray(routePath) && routePath.length >= 2) {
+        polylines.push(new Polyline({
+          path: routePath,
+          geodesic: true,
+          strokeColor: '#3F7068',
+          strokeOpacity: 0.78,
+          strokeWeight: 3,
+          map,
+        }));
+      }
     }
 
     if (focusClusterId && markerEntries.has(focusClusterId)) {
       controller.focusCluster(focusClusterId);
+    } else if (selectedPathId) {
+      controller.focusPath(selectedPathId);
     } else if (clusters.length > 1 && boundsInstance) {
       map.fitBounds(boundsInstance, 48);
     }
