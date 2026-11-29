@@ -2,6 +2,8 @@ import { createTimeEntry } from '../core/time-entry.js';
 import { addDays, formatTime, parseTime } from '../core/time.js';
 import { isDate, isTime } from '../core/validation.js';
 import { resolveEntryGeoLocations } from '../core/geo/geo-location.js';
+import { formatCategoryPath, getDescendants } from '../core/category-tree.js';
+import { normalizeSearchText } from '../core/ui-state.js';
 import { ensureSavedActivity, findSavedActivityMatch } from './activity-actions.js';
 
 function generateId() {
@@ -448,4 +450,110 @@ export function applyEntryTimeAnchor({
     bounds,
   };
 }
+
+/**
+ * Filters recorded entries by date range ('all' | 'today' | '7d'),
+ * category subtree ('all' | '__uncategorized__' | categoryId), and accent-insensitive text query.
+ * Pure function.
+ */
+export function filterEntriesForList({
+  entries = [],
+  categories = [],
+  dateFilter = 'all',
+  categoryFilter = 'all',
+  searchQuery = '',
+  todayDate = '',
+} = {}) {
+  const safeEntries = Array.isArray(entries) ? entries : [];
+  const safeCategories = Array.isArray(categories) ? categories : [];
+  const refToday = isDate(todayDate) ? todayDate : new Date().toISOString().slice(0, 10);
+  const cutoff7d = addDays(refToday, -6);
+
+  let allowedCategoryIds = null;
+  if (categoryFilter && categoryFilter !== 'all' && categoryFilter !== '__uncategorized__') {
+    const descIds = getDescendants(safeCategories, categoryFilter).map(c => c.id);
+    allowedCategoryIds = new Set([categoryFilter, ...descIds]);
+  }
+
+  const normalizedQuery = normalizeSearchText(searchQuery);
+
+  return safeEntries.filter((entry) => {
+    if (!entry || typeof entry !== 'object') return false;
+
+    if (dateFilter === 'today') {
+      const matchesToday = entry.date === refToday || (entry.endDate && entry.endDate === refToday);
+      if (!matchesToday) return false;
+    } else if (dateFilter === '7d') {
+      const effectiveEnd = entry.endDate || entry.date || '';
+      const matches7d = (entry.date && entry.date >= cutoff7d) || (effectiveEnd && effectiveEnd >= cutoff7d);
+      if (!matches7d) return false;
+    }
+
+    if (categoryFilter === '__uncategorized__') {
+      if (entry.categoryId) return false;
+    } else if (allowedCategoryIds) {
+      if (!entry.categoryId || !allowedCategoryIds.has(entry.categoryId)) return false;
+    }
+
+    if (normalizedQuery) {
+      const catPath = entry.categoryId ? formatCategoryPath(safeCategories, entry.categoryId) : 'sans categorie';
+      const haystack = normalizeSearchText([
+        entry.activity,
+        entry.date,
+        entry.start,
+        entry.end,
+        entry.content,
+        entry.startContent,
+        entry.endContent,
+        catPath,
+      ].filter(Boolean).join(' '));
+      if (!haystack.includes(normalizedQuery)) return false;
+    }
+
+    return true;
+  });
+}
+
+/**
+ * Deletes a group of entries by ID, returning the remaining entries and the deleted items.
+ * Pure function.
+ */
+export function deleteEntriesGroupState({ entries = [], entryIds = [] } = {}) {
+  const safeEntries = Array.isArray(entries) ? entries : [];
+  const idSet = new Set(Array.isArray(entryIds) ? entryIds.filter(Boolean) : []);
+  if (idSet.size === 0) {
+    return { nextEntries: safeEntries, deletedEntries: [] };
+  }
+  const deletedEntries = [];
+  const nextEntries = [];
+  for (const entry of safeEntries) {
+    if (entry && idSet.has(entry.id)) {
+      deletedEntries.push(entry);
+    } else {
+      nextEntries.push(entry);
+    }
+  }
+  return { nextEntries, deletedEntries };
+}
+
+/**
+ * Reassigns categoryId on a selected group of entries.
+ * Pure function.
+ */
+export function updateEntriesGroupCategoryState({ entries = [], entryIds = [], categoryId = null } = {}) {
+  const safeEntries = Array.isArray(entries) ? entries : [];
+  const idSet = new Set(Array.isArray(entryIds) ? entryIds.filter(Boolean) : []);
+  if (idSet.size === 0) {
+    return { nextEntries: safeEntries, updatedCount: 0 };
+  }
+  const nextCatId = categoryId || null;
+  let updatedCount = 0;
+  const nextEntries = safeEntries.map((entry) => {
+    if (!entry || !idSet.has(entry.id)) return entry;
+    updatedCount += 1;
+    return { ...entry, categoryId: nextCatId };
+  });
+  return { nextEntries, updatedCount };
+}
+
 

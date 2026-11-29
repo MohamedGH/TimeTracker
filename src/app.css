@@ -7438,10 +7438,250 @@ canvas {
   font-variant-numeric: tabular-nums;
 }
 
+/* =========================================================================
+   TODAY SUMMARY COLLAPSIBLE TOGGLE
+   ========================================================================= */
 
+.today-summary-header-right {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex-shrink: 0;
+}
 
+.today-summary-toggle-btn {
+  width: auto;
+  min-height: 36px;
+  margin: 0;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
 
+.today-summary-card.is-collapsed {
+  gap: 0;
+}
 
+/* =========================================================================
+   ENTRIES FILTERING & GROUP SELECTION / BATCH ACTIONS
+   ========================================================================= */
 
+.entries-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
 
+.entries-search-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 38px;
+  margin: 0;
+}
 
+.entries-category-select {
+  flex: 0 1 220px;
+  min-width: 160px;
+  min-height: 38px;
+  margin: 0;
+}
+
+.entries-filter-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.entries-filter-meta .btn {
+  width: auto;
+  min-height: 36px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.entries-bulk-bar-host:empty {
+  display: none;
+}
+
+.entries-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--brass);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+}
+
+.entries-bulk-count {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.entries-bulk-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.entries-bulk-cat-select {
+  width: auto;
+  min-width: 150px;
+  max-width: 220px;
+  min-height: 36px;
+  margin: 0;
+}
+
+.entries-bulk-controls .btn {
+  width: auto;
+  min-height: 36px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.entry-row-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.entry-row-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.entry-select-checkbox,
+.trash-select-checkbox {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  margin: 3px 0 0;
+  accent-color: var(--brass-deep);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.entry-row.is-selected {
+  background: var(--paper-raised);
+  border-radius: var(--radius-sm);
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.entries-show-all-btn {
+  width: 100%;
+  margin: 10px 0 0;
+  min-height: 36px;
+}
+
+/* =========================================================================
+   TRASH FILTERING & GROUP ACTIONS
+   ========================================================================= */
+
+.trash-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.trash-search-input {
+  width: 100%;
+  min-height: 38px;
+  margin: 0;
+}
+
+.trash-kind-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  width: auto;
+}
+
+.trash-kind-tabs .mode-toggle-btn {
+  min-height: 36px;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+
+.trash-selection-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.trash-filtered-count {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.trash-selection-strip .btn {
+  width: auto;
+  min-height: 36px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.trash-bulk-bar-host:empty {
+  display: none;
+}
+
+.trash-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--brass);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+}
+
+.trash-bulk-count {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.trash-bulk-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.trash-bulk-controls .btn {
+  width: auto;
+  min-height: 36px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.trash-row-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.trash-row.is-selected {
+  border-color: var(--brass-deep);
+  background: var(--paper-raised);
+}

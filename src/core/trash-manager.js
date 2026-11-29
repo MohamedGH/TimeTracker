@@ -6,6 +6,7 @@
  */
 
 import { touchItem } from './sync/crdt-merge.js';
+import { normalizeSearchText } from './ui-state.js';
 
 export const TRASH_ITEM_KINDS = Object.freeze({
   ENTRY: 'entry',
@@ -142,12 +143,72 @@ export function pushTrashRecord(trashList = [], record, options = {}) {
 }
 
 /**
+ * Prepends multiple trash records and enforces retention limits.
+ * Pure function: (trashList, records, options) -> TrashRecord[]
+ */
+export function pushTrashRecords(trashList = [], records = [], options = {}) {
+  const current = Array.isArray(trashList) ? trashList : [];
+  const validRecords = Array.isArray(records)
+    ? records.filter(rec => rec && rec.id)
+    : [];
+  if (!validRecords.length) {
+    return normalizeTrashList(current, options);
+  }
+  return normalizeTrashList([...validRecords, ...current], options);
+}
+
+/**
  * Permanently removes a record from the trash list.
  * Pure function: (trashList, trashId) -> TrashRecord[]
  */
 export function removeTrashRecord(trashList = [], trashId) {
   if (!Array.isArray(trashList) || !trashId) return Array.isArray(trashList) ? trashList : [];
   return trashList.filter(rec => rec?.id !== trashId);
+}
+
+/**
+ * Permanently removes a group of records from the trash list.
+ * Pure function: (trashList, trashIds) -> TrashRecord[]
+ */
+export function removeTrashRecords(trashList = [], trashIds = []) {
+  if (!Array.isArray(trashList)) return [];
+  const idSet = new Set(Array.isArray(trashIds) ? trashIds.filter(Boolean) : []);
+  if (idSet.size === 0) return trashList;
+  return trashList.filter(rec => !idSet.has(rec?.id));
+}
+
+/**
+ * Filters trash records by kind ('all' | TRASH_ITEM_KINDS) and accent-insensitive text query.
+ * Pure function: (trashList, { kindFilter, searchQuery }) -> TrashRecord[]
+ */
+export function filterTrashRecords(trashList = [], { kindFilter = 'all', searchQuery = '' } = {}) {
+  const list = Array.isArray(trashList) ? trashList : [];
+  const validKind = kindFilter && kindFilter !== 'all' ? kindFilter : null;
+  const normalizedQuery = normalizeSearchText(searchQuery);
+
+  return list.filter((rec) => {
+    if (!rec || typeof rec !== 'object') return false;
+    if (validKind && rec.kind !== validKind) return false;
+    if (normalizedQuery) {
+      const kindText = rec.kind === TRASH_ITEM_KINDS.ENTRY
+        ? 'entree'
+        : rec.kind === TRASH_ITEM_KINDS.ACTIVITY
+          ? 'activite'
+          : rec.kind === TRASH_ITEM_KINDS.TEMPLATE
+            ? 'gabarit'
+            : rec.kind === TRASH_ITEM_KINDS.CATEGORY
+              ? 'categorie'
+              : '';
+      const haystack = normalizeSearchText([
+        rec.label,
+        rec.subtitle,
+        rec.item?.content,
+        kindText,
+      ].filter(Boolean).join(' '));
+      if (!haystack.includes(normalizedQuery)) return false;
+    }
+    return true;
+  });
 }
 
 /**
@@ -314,3 +375,44 @@ export function restoreTrashRecord(stateSlice = {}, trashId, { nowMs = Date.now(
     restoredRecord: null,
   };
 }
+
+const RESTORE_KIND_PRIORITY = Object.freeze({
+  [TRASH_ITEM_KINDS.CATEGORY]: 0,
+  [TRASH_ITEM_KINDS.ACTIVITY]: 1,
+  [TRASH_ITEM_KINDS.TEMPLATE]: 2,
+  [TRASH_ITEM_KINDS.ENTRY]: 3,
+});
+
+/**
+ * Restores multiple trash records in one pass (categories before entries/activities).
+ * Pure function: (stateSlice, trashIds, { nowMs }) -> { nextState, restoredRecords }
+ */
+export function restoreTrashRecords(stateSlice = {}, trashIds = [], { nowMs = Date.now() } = {}) {
+  const uniqueIds = [...new Set(Array.isArray(trashIds) ? trashIds.filter(Boolean) : [])];
+  if (!uniqueIds.length) {
+    return { nextState: stateSlice, restoredRecords: [] };
+  }
+  const deletedItems = Array.isArray(stateSlice.deletedItems) ? stateSlice.deletedItems : [];
+  const byId = new Map(deletedItems.map(r => [r.id, r]));
+  const orderedIds = uniqueIds
+    .filter(id => byId.has(id))
+    .sort((a, b) => {
+      const ra = byId.get(a);
+      const rb = byId.get(b);
+      const pa = RESTORE_KIND_PRIORITY[ra?.kind] ?? 99;
+      const pb = RESTORE_KIND_PRIORITY[rb?.kind] ?? 99;
+      return pa - pb;
+    });
+
+  let current = stateSlice;
+  const restoredRecords = [];
+  for (const id of orderedIds) {
+    const res = restoreTrashRecord(current, id, { nowMs });
+    if (res.restoredRecord) {
+      current = res.nextState;
+      restoredRecords.push(res.restoredRecord);
+    }
+  }
+  return { nextState: current, restoredRecords };
+}
+

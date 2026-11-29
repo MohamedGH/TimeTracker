@@ -124,6 +124,9 @@ import {
   sortEntriesChronologically,
   getChronologicalLastEntry,
   applyEntryTimeAnchor,
+  filterEntriesForList,
+  deleteEntriesGroupState,
+  updateEntriesGroupCategoryState,
 } from './state/entry-actions.js';
 import {
   createHistoryManager,
@@ -204,8 +207,12 @@ import {
   createTrashRecord,
   normalizeTrashList,
   pushTrashRecord,
+  pushTrashRecords,
   removeTrashRecord,
+  removeTrashRecords,
+  filterTrashRecords,
   restoreTrashRecord,
+  restoreTrashRecords,
 } from './core/trash-manager.js';
 import {
   DEFAULT_UI_STATE,
@@ -371,7 +378,15 @@ export function createUI({
   let manualLocationEditingId = null;
   let todaySummaryView = 'grouped'; // 'grouped' | 'timeline'
   let todaySummaryExpanded = false;
-  let entriesDateFilter = 'all'; // 'all' | 'today'
+  let entriesDateFilter = 'all'; // 'all' | 'today' | '7d'
+  let entriesCategoryFilter = 'all';
+  let entriesSearchQuery = '';
+  let entriesShowAllUnfiltered = false;
+  const selectedEntryIds = new Set();
+  let entriesBulkTargetCatId = '';
+  let trashSearchQuery = '';
+  let trashKindFilter = 'all';
+  const selectedTrashIds = new Set();
   let activitySearchQuery = '';
   let savedActivitiesFilterQuery = '';
   const collapsedActivityIds = new Set();
@@ -500,6 +515,7 @@ export function createUI({
     onErrorChanged: ({ error, notice }) => {
       state.error = error?.message || null;
       state.notice = notice;
+      if (destroyed || typeof document === 'undefined') return;
       renderNoticeBanner();
     },
   });
@@ -1543,9 +1559,125 @@ export function createUI({
   async function handlePurgeTrashItem(trashId) {
     recordUndoCheckpoint('Suppression de la corbeille');
     state.deletedItems = removeTrashRecord(state.deletedItems, trashId);
+    selectedTrashIds.delete(trashId);
     syncCollectionRefsToStateManager();
     await persist();
     errorManager.notifyInfo('Élément supprimé définitivement de la corbeille.');
+    rerender();
+  }
+
+  async function handleRestoreDeletedItemsGroup(trashIds = []) {
+    const validIds = [...new Set((trashIds || []).filter(Boolean))];
+    if (!validIds.length) return;
+    const { nextState, restoredRecords } = restoreTrashRecords(state, validIds);
+    if (!restoredRecords.length) return;
+    recordUndoCheckpoint(
+      `Restauration (${restoredRecords.length} élément${restoredRecords.length > 1 ? 's' : ''})`
+    );
+    state.entries = nextState.entries;
+    state.activities = nextState.activities;
+    state.categories = nextState.categories;
+    state.activityTemplates = nextState.activityTemplates;
+    state.deletedItems = nextState.deletedItems;
+    for (const rec of restoredRecords) {
+      selectedTrashIds.delete(rec.id);
+    }
+    syncCollectionRefsToStateManager();
+    await persist();
+    await syncQuickTilesToNative();
+    for (const rec of restoredRecords) {
+      trackEvent(ANALYTICS_EVENTS.ITEM_RESTORED, itemRestoredPayload({ kind: rec.kind }));
+    }
+    errorManager.notifySuccess(
+      `${restoredRecords.length} élément${restoredRecords.length > 1 ? 's' : ''} restauré${restoredRecords.length > 1 ? 's' : ''}.`
+    );
+    rerender();
+  }
+
+  async function handlePurgeTrashItemsGroup(trashIds = []) {
+    const validIds = [...new Set((trashIds || []).filter(Boolean))];
+    if (!validIds.length) return;
+    const existingCount = (state.deletedItems || []).filter(rec => validIds.includes(rec.id)).length;
+    if (!existingCount) return;
+    recordUndoCheckpoint(
+      `Suppression définitive (${existingCount} élément${existingCount > 1 ? 's' : ''})`
+    );
+    state.deletedItems = removeTrashRecords(state.deletedItems, validIds);
+    for (const id of validIds) {
+      selectedTrashIds.delete(id);
+    }
+    syncCollectionRefsToStateManager();
+    await persist();
+    errorManager.notifyInfo(
+      `${existingCount} élément${existingCount > 1 ? 's' : ''} supprimé${existingCount > 1 ? 's' : ''} définitivement.`
+    );
+    rerender();
+  }
+
+  async function handleDeleteEntriesGroup(entryIds = []) {
+    const { nextEntries, deletedEntries } = deleteEntriesGroupState({
+      entries: state.entries,
+      entryIds,
+    });
+    if (!deletedEntries.length) return;
+    recordUndoCheckpoint(
+      `Suppression de ${deletedEntries.length} entrée${deletedEntries.length > 1 ? 's' : ''}`
+    );
+    const baseTs = Date.now();
+    const records = deletedEntries
+      .map((entry, idx) =>
+        createTrashRecord({
+          kind: TRASH_ITEM_KINDS.ENTRY,
+          item: entry,
+          deletedAt: baseTs + idx,
+        })
+      )
+      .filter(Boolean);
+    state.deletedItems = pushTrashRecords(state.deletedItems, records);
+    state.entries = nextEntries;
+    for (const entry of deletedEntries) {
+      selectedEntryIds.delete(entry.id);
+    }
+    syncCollectionRefsToStateManager();
+    await persist();
+    for (let i = 0; i < deletedEntries.length; i += 1) {
+      trackEvent('time_entry_deleted');
+    }
+    const restoreIds = records.map(r => r.id);
+    errorManager.notifySuccess(
+      `${deletedEntries.length} entrée${deletedEntries.length > 1 ? 's' : ''} supprimée${deletedEntries.length > 1 ? 's' : ''}.`,
+      6000,
+      restoreIds.length
+        ? {
+            action: {
+              label: 'Annuler',
+              behaviorTarget: 'notice-undo-delete',
+              onAction: () => handleRestoreDeletedItemsGroup(restoreIds),
+            },
+          }
+        : {}
+    );
+    rerender();
+  }
+
+  async function handleUpdateEntriesGroupCategory(entryIds = [], categoryId = null) {
+    const { nextEntries, updatedCount } = updateEntriesGroupCategoryState({
+      entries: state.entries,
+      entryIds,
+      categoryId,
+    });
+    if (!updatedCount) return;
+    recordUndoCheckpoint(
+      `Catégorie modifiée (${updatedCount} entrée${updatedCount > 1 ? 's' : ''})`
+    );
+    state.entries = nextEntries;
+    selectedEntryIds.clear();
+    syncCollectionRefsToStateManager();
+    await persist();
+    const catLabel = categoryId ? formatCategoryPath(state.categories, categoryId) : 'Sans catégorie';
+    errorManager.notifySuccess(
+      `${updatedCount} entrée${updatedCount > 1 ? 's' : ''} déplacée${updatedCount > 1 ? 's' : ''} vers « ${catLabel} ».`
+    );
     rerender();
   }
 
@@ -1553,6 +1685,7 @@ export function createUI({
     if (!state.deletedItems?.length) return;
     recordUndoCheckpoint('Vidage de la corbeille');
     state.deletedItems = [];
+    selectedTrashIds.clear();
     syncCollectionRefsToStateManager();
     await persist();
     errorManager.notifyInfo('Corbeille vidée.');
@@ -2596,11 +2729,11 @@ export function createUI({
   function entryPage() {
     const f = document.createDocumentFragment();
     f.append(
+      activitySearchCard(),
       timerCard(),
       todaySummaryCard(),
       asyncTimersCard(),
       appUsageCard(),
-      activitySearchCard(),
       quickStartCard(),
       entryCard()
     );
@@ -3130,8 +3263,10 @@ export function createUI({
       nowTs: Date.now(),
     });
 
-    const c = node('section', 'card today-summary-card');
+    const isCollapsed = Boolean(state.uiState?.todaySummaryCollapsed);
+    const c = node('section', `card today-summary-card${isCollapsed ? ' is-collapsed' : ''}`);
     c.dataset.todaySummaryCard = 'true';
+    c.dataset.collapsed = isCollapsed ? 'true' : 'false';
 
     const header = node('div', 'today-summary-header');
     const titleWrap = node('div', 'today-summary-title-wrap');
@@ -3149,6 +3284,7 @@ export function createUI({
     }
     titleWrap.appendChild(node('p', 'muted today-summary-subtitle', subParts.join(' · ')));
 
+    const headerRight = node('div', 'today-summary-header-right');
     const totalWrap = node('div', 'today-summary-total-wrap');
     const totalEl = node('div', 'today-summary-total', summary.formattedRecorded);
     totalEl.dataset.todayTotalDuration = 'true';
@@ -3157,8 +3293,25 @@ export function createUI({
       totalWrap.appendChild(node('span', 'today-summary-live-hint', `+ ${summary.liveCount} active${summary.liveCount > 1 ? 's' : ''}`));
     }
 
-    header.append(titleWrap, totalWrap);
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'btn small secondary today-summary-toggle-btn';
+    toggleBtn.dataset.behaviorTarget = 'today-summary-toggle';
+    toggleBtn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+    toggleBtn.title = isCollapsed ? 'Afficher les activités du jour' : 'Masquer les activités du jour';
+    toggleBtn.textContent = isCollapsed ? '▾ Afficher' : '▴ Masquer';
+    toggleBtn.onclick = () => {
+      updateUiState({ todaySummaryCollapsed: !isCollapsed });
+      rerender();
+    };
+
+    headerRight.append(totalWrap, toggleBtn);
+    header.append(titleWrap, headerRight);
     c.appendChild(header);
+
+    if (isCollapsed) {
+      return c;
+    }
 
     if (summary.liveItems.length > 0) {
       const liveStrip = node('div', 'today-live-strip');
@@ -5172,6 +5325,41 @@ export function createUI({
       return c;
     }
 
+    const searchRow = node('div', 'entries-search-row');
+    const searchInput = document.createElement('input');
+    searchInput.type = 'search';
+    searchInput.className = 'entries-search-input';
+    searchInput.placeholder = 'Filtrer par activité, note, catégorie ou date…';
+    searchInput.value = entriesSearchQuery;
+    searchInput.dataset.behaviorField = 'entries-search';
+    searchInput.setAttribute('aria-label', 'Filtrer les entrées');
+
+    const catSelect = document.createElement('select');
+    catSelect.className = 'entries-category-select';
+    catSelect.dataset.behaviorField = 'entries-category-filter';
+    catSelect.setAttribute('aria-label', 'Filtrer par catégorie');
+    const allCatOpt = document.createElement('option');
+    allCatOpt.value = 'all';
+    allCatOpt.textContent = 'Toutes les catégories';
+    catSelect.appendChild(allCatOpt);
+    for (const cat of state.categories) {
+      const opt = document.createElement('option');
+      opt.value = cat.id;
+      opt.textContent = formatCategoryPath(state.categories, cat.id);
+      catSelect.appendChild(opt);
+    }
+    const uncatOpt = document.createElement('option');
+    uncatOpt.value = '__uncategorized__';
+    uncatOpt.textContent = 'Sans catégorie';
+    catSelect.appendChild(uncatOpt);
+    if (![...catSelect.options].some(o => o.value === entriesCategoryFilter)) {
+      entriesCategoryFilter = 'all';
+    }
+    catSelect.value = entriesCategoryFilter;
+
+    searchRow.append(searchInput, catSelect);
+    c.appendChild(searchRow);
+
     const filterRow = node('div', 'entries-filter-bar');
     const toggleWrap = node('div', 'entry-mode-toggle entries-filter-toggle');
     const allBtn = document.createElement('button');
@@ -5179,159 +5367,363 @@ export function createUI({
     allBtn.className = `mode-toggle-btn ${entriesDateFilter === 'all' ? 'active' : ''}`.trim();
     allBtn.dataset.behaviorTarget = 'entries-filter-all';
     allBtn.textContent = `Toutes (${state.entries.length})`;
-    allBtn.onclick = () => {
-      entriesDateFilter = 'all';
-      rerender();
-    };
 
     const todayBtn = document.createElement('button');
     todayBtn.type = 'button';
     todayBtn.className = `mode-toggle-btn ${entriesDateFilter === 'today' ? 'active' : ''}`.trim();
     todayBtn.dataset.behaviorTarget = 'entries-filter-today';
     todayBtn.textContent = `Aujourd’hui (${todayEntriesCount})`;
-    todayBtn.onclick = () => {
-      entriesDateFilter = 'today';
-      rerender();
-    };
-    toggleWrap.append(allBtn, todayBtn);
-    filterRow.appendChild(toggleWrap);
 
-    if (entriesDateFilter === 'today') {
-      const todaySummary = buildTodaySummary({
-        entries: state.entries,
-        categories: state.categories,
-        refDate: todayStr,
-      });
-      filterRow.appendChild(
-        node('span', 'entries-today-total muted', `Total du jour : ${todaySummary.formattedRecorded}`)
-      );
-    }
+    const weekBtn = document.createElement('button');
+    weekBtn.type = 'button';
+    weekBtn.className = `mode-toggle-btn ${entriesDateFilter === '7d' ? 'active' : ''}`.trim();
+    weekBtn.dataset.behaviorTarget = 'entries-filter-7d';
+    weekBtn.textContent = '7 jours';
+
+    toggleWrap.append(allBtn, todayBtn, weekBtn);
+
+    const filterActions = node('div', 'entries-filter-meta');
+    const summarySpan = node('span', 'entries-today-total muted', '');
+    const selectAllBtn = button('Tout sélectionner', 'small secondary', 'entries-select-all');
+    const resetBtn = button('Réinitialiser', 'small secondary', 'entries-filter-reset');
+    filterActions.append(summarySpan, selectAllBtn, resetBtn);
+
+    filterRow.append(toggleWrap, filterActions);
     c.appendChild(filterRow);
 
-    const visibleEntries = entriesDateFilter === 'today'
-      ? state.entries.filter(e => e.date === todayStr || (e.endDate && e.endDate === todayStr))
-      : state.entries.slice(0, 20);
+    const bulkBarHost = node('div', 'entries-bulk-bar-host');
+    c.appendChild(bulkBarHost);
 
-    if (!visibleEntries.length) {
-      c.appendChild(node('p', 'empty', 'Aucune session enregistrée aujourd’hui.'));
-      return c;
+    const listHost = node('div', 'entries-list-host');
+    c.appendChild(listHost);
+
+    function getFilteredAndVisible() {
+      const filteredAll = filterEntriesForList({
+        entries: state.entries,
+        categories: state.categories,
+        dateFilter: entriesDateFilter,
+        categoryFilter: entriesCategoryFilter,
+        searchQuery: entriesSearchQuery,
+        todayDate: todayStr,
+      });
+      const hasCustomFilter = Boolean(
+        entriesSearchQuery.trim()
+        || entriesCategoryFilter !== 'all'
+        || entriesDateFilter !== 'all'
+      );
+      const visibleEntries = (!hasCustomFilter && !entriesShowAllUnfiltered)
+        ? filteredAll.slice(0, 20)
+        : filteredAll;
+      return { filteredAll, visibleEntries, hasCustomFilter };
     }
 
-    for (const e of visibleEntries) {
-      const r = node('div', 'entry-row');
-      const info = node('div');
+    function updateFilterButtonsState() {
+      allBtn.classList.toggle('active', entriesDateFilter === 'all');
+      todayBtn.classList.toggle('active', entriesDateFilter === 'today');
+      weekBtn.classList.toggle('active', entriesDateFilter === '7d');
+    }
 
-      const headerRow = node('div', 'entry-header');
-      headerRow.appendChild(node('strong', null, e.activity));
-      headerRow.appendChild(createCategoryBadge(e.categoryId, state.categories, { showPath: true, size: 'small' }));
-      info.appendChild(headerRow);
+    function renderBulkBar(visibleEntries) {
+      bulkBarHost.replaceChildren();
+      const selectedVisible = visibleEntries.filter(e => selectedEntryIds.has(e.id));
+      if (!selectedVisible.length) return;
 
-      const meta = node('div', 'entry-meta');
-      const asyncSuffix = e.isAsync ? ' · En parallèle' : '';
-      const appUsageSuffix = e.appUsage ? ' · Temps actif app' : '';
-      meta.appendChild(document.createTextNode(`${e.date} · ${e.start}–${e.end} · ${formatDuration(e.mins)}${asyncSuffix}${appUsageSuffix}`));
-      if (hasEntryGeoLocations(e)) {
-        const { startLocation, endLocation } = resolveEntryGeoLocations(e);
-        const displayLoc = startLocation || endLocation;
-        const mapJumpBtn = document.createElement('button');
-        mapJumpBtn.type = 'button';
-        mapJumpBtn.className = 'entry-geo-link';
-        mapJumpBtn.dataset.behaviorTarget = 'entry-open-map';
-        const suffix = startLocation && endLocation ? ' (D→A)' : (endLocation ? ' (Arrêt)' : '');
-        mapJumpBtn.textContent = `📍 ${formatCoordinates(displayLoc, 3)}${suffix}`;
-        mapJumpBtn.title = 'Voir cette session sur la carte';
-        mapJumpBtn.onclick = () => {
-          const mapModel = buildActivityMapModel({
-            entries: state.entries,
-            categories: state.categories,
-            period: state.period,
-            categoryFilter: 'all',
-            pointTypeFilter: 'all',
-          });
-          const matchedCluster = mapModel.clusters.find(cl => cl.entries.some(item => item.id === e.id));
-          if (!matchedCluster) {
-            state.period = 'all';
+      const selectedMins = selectedVisible.reduce((sum, e) => sum + (Number(e.mins) || 0), 0);
+      const bar = node('div', 'entries-bulk-bar');
+      bar.dataset.entriesBulkBar = 'true';
+
+      const countInfo = node(
+        'span',
+        'entries-bulk-count',
+        `${selectedVisible.length} sélectionnée${selectedVisible.length > 1 ? 's' : ''} · ${formatDuration(selectedMins)}`
+      );
+
+      const controls = node('div', 'entries-bulk-controls');
+      const bulkCatSelect = document.createElement('select');
+      bulkCatSelect.className = 'entries-bulk-cat-select';
+      bulkCatSelect.dataset.behaviorField = 'entries-bulk-category';
+      bulkCatSelect.setAttribute('aria-label', 'Nouvelle catégorie pour la sélection');
+      const noneOpt = document.createElement('option');
+      noneOpt.value = '';
+      noneOpt.textContent = 'Sans catégorie';
+      bulkCatSelect.appendChild(noneOpt);
+      for (const cat of state.categories) {
+        const opt = document.createElement('option');
+        opt.value = cat.id;
+        opt.textContent = formatCategoryPath(state.categories, cat.id);
+        bulkCatSelect.appendChild(opt);
+      }
+      if (!entriesBulkTargetCatId && state.categories[0]?.id) {
+        entriesBulkTargetCatId = state.categories[0].id;
+      }
+      if ([...bulkCatSelect.options].some(o => o.value === entriesBulkTargetCatId)) {
+        bulkCatSelect.value = entriesBulkTargetCatId;
+      }
+      bulkCatSelect.onchange = () => {
+        entriesBulkTargetCatId = bulkCatSelect.value;
+      };
+
+      const moveBtn = button('Déplacer', 'small secondary', 'entries-bulk-move');
+      moveBtn.onclick = () => {
+        handleUpdateEntriesGroupCategory(
+          selectedVisible.map(e => e.id),
+          bulkCatSelect.value || null
+        );
+      };
+
+      const delGroupBtn = button(`Supprimer (${selectedVisible.length})`, 'small danger', 'entries-bulk-delete');
+      delGroupBtn.onclick = () => {
+        handleDeleteEntriesGroup(selectedVisible.map(e => e.id));
+      };
+
+      const clearBtn = button('Désélectionner', 'small secondary', 'entries-bulk-clear');
+      clearBtn.onclick = () => {
+        for (const e of visibleEntries) {
+          selectedEntryIds.delete(e.id);
+        }
+        renderEntriesList();
+      };
+
+      controls.append(bulkCatSelect, moveBtn, delGroupBtn, clearBtn);
+      bar.append(countInfo, controls);
+      bulkBarHost.appendChild(bar);
+    }
+
+    function renderEntriesList() {
+      updateFilterButtonsState();
+      const { filteredAll, visibleEntries, hasCustomFilter } = getFilteredAndVisible();
+
+      if (entriesDateFilter === 'today' && entriesCategoryFilter === 'all' && !entriesSearchQuery.trim()) {
+        const todaySummary = buildTodaySummary({
+          entries: state.entries,
+          categories: state.categories,
+          refDate: todayStr,
+        });
+        summarySpan.textContent = `Total du jour : ${todaySummary.formattedRecorded}`;
+      } else {
+        const totalFilteredMins = filteredAll.reduce((sum, e) => sum + (Number(e.mins) || 0), 0);
+        summarySpan.textContent = `${filteredAll.length} session${filteredAll.length > 1 ? 's' : ''} · ${formatDuration(totalFilteredMins)}`;
+      }
+
+      resetBtn.hidden = !hasCustomFilter;
+
+      const visibleIds = visibleEntries.map(e => e.id);
+      const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedEntryIds.has(id));
+      selectAllBtn.hidden = visibleEntries.length === 0;
+      selectAllBtn.textContent = allVisibleSelected
+        ? 'Tout désélectionner'
+        : `Tout sélectionner (${visibleEntries.length})`;
+      selectAllBtn.onclick = () => {
+        if (allVisibleSelected) {
+          for (const id of visibleIds) selectedEntryIds.delete(id);
+        } else {
+          for (const id of visibleIds) selectedEntryIds.add(id);
+        }
+        renderEntriesList();
+      };
+
+      renderBulkBar(visibleEntries);
+      listHost.replaceChildren();
+
+      if (!visibleEntries.length) {
+        listHost.appendChild(
+          node(
+            'p',
+            'empty',
+            hasCustomFilter
+              ? 'Aucune session ne correspond aux filtres sélectionnés.'
+              : 'Aucune session enregistrée.'
+          )
+        );
+        return;
+      }
+
+      for (const e of visibleEntries) {
+        const isSelected = selectedEntryIds.has(e.id);
+        const r = node('div', `entry-row${isSelected ? ' is-selected' : ''}`);
+        r.dataset.entryId = e.id;
+
+        const rowLead = node('div', 'entry-row-lead');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'entry-select-checkbox';
+        checkbox.checked = isSelected;
+        checkbox.dataset.behaviorField = 'entry-select';
+        checkbox.dataset.entryId = e.id;
+        checkbox.setAttribute('aria-label', `Sélectionner ${e.activity}`);
+        checkbox.onchange = () => {
+          if (checkbox.checked) selectedEntryIds.add(e.id);
+          else selectedEntryIds.delete(e.id);
+          r.classList.toggle('is-selected', checkbox.checked);
+          const { visibleEntries: curVisible } = getFilteredAndVisible();
+          const curIds = curVisible.map(item => item.id);
+          const allSel = curIds.length > 0 && curIds.every(id => selectedEntryIds.has(id));
+          selectAllBtn.textContent = allSel ? 'Tout désélectionner' : `Tout sélectionner (${curIds.length})`;
+          renderBulkBar(curVisible);
+        };
+
+        const info = node('div', 'entry-row-info');
+        const headerRow = node('div', 'entry-header');
+        headerRow.appendChild(node('strong', null, e.activity));
+        headerRow.appendChild(createCategoryBadge(e.categoryId, state.categories, { showPath: true, size: 'small' }));
+        info.appendChild(headerRow);
+
+        const meta = node('div', 'entry-meta');
+        const asyncSuffix = e.isAsync ? ' · En parallèle' : '';
+        const appUsageSuffix = e.appUsage ? ' · Temps actif app' : '';
+        meta.appendChild(document.createTextNode(`${e.date} · ${e.start}–${e.end} · ${formatDuration(e.mins)}${asyncSuffix}${appUsageSuffix}`));
+        if (hasEntryGeoLocations(e)) {
+          const { startLocation, endLocation } = resolveEntryGeoLocations(e);
+          const displayLoc = startLocation || endLocation;
+          const mapJumpBtn = document.createElement('button');
+          mapJumpBtn.type = 'button';
+          mapJumpBtn.className = 'entry-geo-link';
+          mapJumpBtn.dataset.behaviorTarget = 'entry-open-map';
+          const suffix = startLocation && endLocation ? ' (D→A)' : (endLocation ? ' (Arrêt)' : '');
+          mapJumpBtn.textContent = `📍 ${formatCoordinates(displayLoc, 3)}${suffix}`;
+          mapJumpBtn.title = 'Voir cette session sur la carte';
+          mapJumpBtn.onclick = () => {
+            const mapModel = buildActivityMapModel({
+              entries: state.entries,
+              categories: state.categories,
+              period: state.period,
+              categoryFilter: 'all',
+              pointTypeFilter: 'all',
+            });
+            const matchedCluster = mapModel.clusters.find(cl => cl.entries.some(item => item.id === e.id));
+            if (!matchedCluster) {
+              state.period = 'all';
+            }
+            mapCategoryFilter = 'all';
+            mapPointTypeFilter = 'all';
+            mapFocusClusterId = matchedCluster?.id || null;
+            routeManager.navigate('dashboard');
+            rerender();
+          };
+          meta.appendChild(mapJumpBtn);
+
+          const extUrl = buildGoogleMapsUrl(startLocation, endLocation);
+          if (extUrl) {
+            const extAnchor = document.createElement('a');
+            extAnchor.href = extUrl;
+            extAnchor.target = '_blank';
+            extAnchor.rel = 'noopener noreferrer';
+            extAnchor.className = 'entry-geo-ext-link';
+            extAnchor.textContent = 'Maps ↗';
+            extAnchor.title = 'Ouvrir dans Google Maps';
+            meta.appendChild(extAnchor);
           }
-          mapCategoryFilter = 'all';
-          mapPointTypeFilter = 'all';
-          mapFocusClusterId = matchedCluster?.id || null;
-          routeManager.navigate('dashboard');
+        }
+        info.appendChild(meta);
+
+        if (e.content || e.startContent || e.endContent) {
+          const contentNote = node('div', 'entry-meta entry-content-note');
+          const parts = [
+            e.content ? `Contenu : ${e.content}` : null,
+            e.startContent ? `Début : ${e.startContent}` : null,
+            e.endContent ? `Fin : ${e.endContent}` : null,
+          ].filter(Boolean);
+          contentNote.textContent = parts.join(' · ');
+          info.appendChild(contentNote);
+        }
+
+        rowLead.append(checkbox, info);
+
+        const rowActions = node('div', 'entry-row-actions');
+        const bounds = resolveEntryTimeBounds(e);
+        const canSplit = bounds.valid && bounds.totalMins >= 2;
+        const splitBtn = button('Couper', 'small secondary', 'entry-split');
+        splitBtn.disabled = !canSplit;
+        splitBtn.title = canSplit
+          ? 'Couper cette session en deux activités'
+          : 'Session trop courte pour être coupée (minimum 2 minutes)';
+        splitBtn.onclick = () => openEntrySplitModal(e.id);
+
+        const edit = button('Modifier', 'small', 'entry-edit');
+        edit.onclick = () => {
+          routeManager.navigate('entry');
+          state.editingEntryId = e.id;
+          entryFormMode = 'manual';
+          rerender();
+          root.querySelector('.entry-form')?.scrollIntoView?.({ behavior: 'smooth' });
+        };
+
+        const del = button('Supprimer', 'small danger', 'entry-delete');
+        del.onclick = async () => {
+          recordUndoCheckpoint(`Suppression « ${e.activity} »`);
+          const trashRec = recordDeletedItem({ kind: TRASH_ITEM_KINDS.ENTRY, item: e });
+          state.entries = state.entries.filter(x => x.id !== e.id);
+          selectedEntryIds.delete(e.id);
+          syncCollectionRefsToStateManager();
+          await persist();
+          trackEvent('time_entry_deleted');
+          errorManager.notifySuccess(
+            'Entrée supprimée.',
+            6000,
+            trashRec
+              ? {
+                  action: {
+                    label: 'Annuler',
+                    behaviorTarget: 'notice-undo-delete',
+                    onAction: () => handleRestoreDeletedItem(trashRec.id),
+                  },
+                }
+              : {}
+          );
           rerender();
         };
-        meta.appendChild(mapJumpBtn);
 
-        const extUrl = buildGoogleMapsUrl(startLocation, endLocation);
-        if (extUrl) {
-          const extAnchor = document.createElement('a');
-          extAnchor.href = extUrl;
-          extAnchor.target = '_blank';
-          extAnchor.rel = 'noopener noreferrer';
-          extAnchor.className = 'entry-geo-ext-link';
-          extAnchor.textContent = 'Maps ↗';
-          extAnchor.title = 'Ouvrir dans Google Maps';
-          meta.appendChild(extAnchor);
-        }
-      }
-      info.appendChild(meta);
-
-      if (e.content || e.startContent || e.endContent) {
-        const contentNote = node('div', 'entry-meta entry-content-note');
-        const parts = [
-          e.content ? `Contenu : ${e.content}` : null,
-          e.startContent ? `Début : ${e.startContent}` : null,
-          e.endContent ? `Fin : ${e.endContent}` : null,
-        ].filter(Boolean);
-        contentNote.textContent = parts.join(' · ');
-        info.appendChild(contentNote);
+        rowActions.append(splitBtn, edit, del);
+        r.append(rowLead, rowActions);
+        listHost.appendChild(r);
       }
 
-      const rowActions = node('div', 'entry-row-actions');
-      const bounds = resolveEntryTimeBounds(e);
-      const canSplit = bounds.valid && bounds.totalMins >= 2;
-      const splitBtn = button('Couper', 'small secondary', 'entry-split');
-      splitBtn.disabled = !canSplit;
-      splitBtn.title = canSplit
-        ? 'Couper cette session en deux activités'
-        : 'Session trop courte pour être coupée (minimum 2 minutes)';
-      splitBtn.onclick = () => openEntrySplitModal(e.id);
-
-      const edit = button('Modifier', 'small', 'entry-edit');
-      edit.onclick = () => {
-        routeManager.navigate('entry');
-        state.editingEntryId = e.id;
-        entryFormMode = 'manual';
-        rerender();
-        root.querySelector('.entry-form')?.scrollIntoView?.({ behavior: 'smooth' });
-      };
-
-      const del = button('Supprimer', 'small danger', 'entry-delete');
-      del.onclick = async () => {
-        recordUndoCheckpoint(`Suppression « ${e.activity} »`);
-        const trashRec = recordDeletedItem({ kind: TRASH_ITEM_KINDS.ENTRY, item: e });
-        state.entries = state.entries.filter(x => x.id !== e.id);
-        syncCollectionRefsToStateManager();
-        await persist();
-        trackEvent('time_entry_deleted');
-        errorManager.notifySuccess(
-          'Entrée supprimée.',
-          6000,
-          trashRec
-            ? {
-                action: {
-                  label: 'Annuler',
-                  behaviorTarget: 'notice-undo-delete',
-                  onAction: () => handleRestoreDeletedItem(trashRec.id),
-                },
-              }
-            : {}
+      if (!hasCustomFilter && filteredAll.length > 20) {
+        const showMoreBtn = button(
+          entriesShowAllUnfiltered
+            ? 'Afficher les 20 dernières'
+            : `Voir toutes les entrées (${filteredAll.length})`,
+          'small secondary entries-show-all-btn',
+          'entries-show-all'
         );
-        rerender();
-      };
-
-      rowActions.append(splitBtn, edit, del);
-      r.append(info, rowActions);
-      c.appendChild(r);
+        showMoreBtn.onclick = () => {
+          entriesShowAllUnfiltered = !entriesShowAllUnfiltered;
+          renderEntriesList();
+        };
+        listHost.appendChild(showMoreBtn);
+      }
     }
+
+    searchInput.addEventListener('input', () => {
+      entriesSearchQuery = searchInput.value;
+      renderEntriesList();
+    });
+    catSelect.addEventListener('change', () => {
+      entriesCategoryFilter = catSelect.value || 'all';
+      renderEntriesList();
+    });
+    allBtn.onclick = () => {
+      entriesDateFilter = 'all';
+      renderEntriesList();
+    };
+    todayBtn.onclick = () => {
+      entriesDateFilter = 'today';
+      renderEntriesList();
+    };
+    weekBtn.onclick = () => {
+      entriesDateFilter = '7d';
+      renderEntriesList();
+    };
+    resetBtn.onclick = () => {
+      entriesDateFilter = 'all';
+      entriesCategoryFilter = 'all';
+      entriesSearchQuery = '';
+      searchInput.value = '';
+      catSelect.value = 'all';
+      renderEntriesList();
+    };
+
+    renderEntriesList();
     return c;
   }
 
@@ -7171,37 +7563,202 @@ export function createUI({
       return c;
     }
 
-    const list = node('div', 'trash-list');
-    for (const rec of items) {
-      const row = node('div', 'trash-row');
-      row.dataset.trashId = rec.id;
-      row.dataset.trashKind = rec.kind;
+    const filterBar = node('div', 'trash-filter-bar');
+    const searchInput = document.createElement('input');
+    searchInput.type = 'search';
+    searchInput.className = 'trash-search-input';
+    searchInput.placeholder = 'Rechercher dans la corbeille…';
+    searchInput.value = trashSearchQuery;
+    searchInput.dataset.behaviorField = 'trash-search';
+    searchInput.setAttribute('aria-label', 'Filtrer la corbeille');
 
-      const info = node('div', 'trash-row-info');
-      const titleLine = node('div', 'trash-row-title-line');
-      titleLine.appendChild(node('span', 'trash-kind-label', TRASH_KIND_LABELS[rec.kind] || 'Élément'));
-      titleLine.appendChild(node('strong', 'trash-row-label', rec.label));
-      info.appendChild(titleLine);
-
-      const metaParts = [];
-      if (rec.subtitle) metaParts.push(rec.subtitle);
-      metaParts.push(`Supprimé le ${formatSyncTimestamp(new Date(rec.deletedAt).toISOString())}`);
-      info.appendChild(node('div', 'trash-row-meta', metaParts.join(' · ')));
-
-      const actions = node('div', 'trash-row-actions');
-      const restoreBtn = button('Restaurer', 'small primary', 'trash-restore');
-      restoreBtn.dataset.trashRestoreId = rec.id;
-      restoreBtn.onclick = () => handleRestoreDeletedItem(rec.id);
-
-      const purgeBtn = button('×', 'small secondary', 'trash-purge');
-      purgeBtn.setAttribute('aria-label', `Supprimer définitivement ${rec.label}`);
-      purgeBtn.onclick = () => handlePurgeTrashItem(rec.id);
-
-      actions.append(restoreBtn, purgeBtn);
-      row.append(info, actions);
-      list.appendChild(row);
+    const kindTabs = node('div', 'entry-mode-toggle trash-kind-tabs');
+    const kindDefs = [
+      { id: 'all', label: 'Tous', target: 'trash-filter-all' },
+      { id: TRASH_ITEM_KINDS.ENTRY, label: 'Entrées', target: 'trash-filter-entry' },
+      { id: TRASH_ITEM_KINDS.ACTIVITY, label: 'Activités', target: 'trash-filter-activity' },
+      { id: TRASH_ITEM_KINDS.TEMPLATE, label: 'Gabarits', target: 'trash-filter-template' },
+      { id: TRASH_ITEM_KINDS.CATEGORY, label: 'Catégories', target: 'trash-filter-category' },
+    ];
+    const kindBtns = new Map();
+    for (const def of kindDefs) {
+      const count = def.id === 'all' ? items.length : items.filter(r => r.kind === def.id).length;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mode-toggle-btn ${trashKindFilter === def.id ? 'active' : ''}`.trim();
+      btn.dataset.behaviorTarget = def.target;
+      btn.textContent = `${def.label} (${count})`;
+      btn.onclick = () => {
+        trashKindFilter = def.id;
+        renderTrashList();
+      };
+      kindBtns.set(def.id, btn);
+      kindTabs.appendChild(btn);
     }
+    filterBar.append(searchInput, kindTabs);
+    c.appendChild(filterBar);
+
+    const selectionStrip = node('div', 'trash-selection-strip');
+    const trashMetaText = node('span', 'muted trash-filtered-count', '');
+    const trashSelectAllBtn = button('Tout sélectionner', 'small secondary', 'trash-select-all');
+    const trashResetBtn = button('Réinitialiser', 'small secondary', 'trash-filter-reset');
+    selectionStrip.append(trashMetaText, trashSelectAllBtn, trashResetBtn);
+    c.appendChild(selectionStrip);
+
+    const trashBulkHost = node('div', 'trash-bulk-bar-host');
+    c.appendChild(trashBulkHost);
+
+    const list = node('div', 'trash-list');
     c.appendChild(list);
+
+    function renderTrashBulkBar(filteredItems) {
+      trashBulkHost.replaceChildren();
+      const selectedVisible = filteredItems.filter(rec => selectedTrashIds.has(rec.id));
+      if (!selectedVisible.length) return;
+
+      const bar = node('div', 'trash-bulk-bar');
+      bar.dataset.trashBulkBar = 'true';
+      bar.appendChild(
+        node(
+          'span',
+          'trash-bulk-count',
+          `${selectedVisible.length} sélectionné${selectedVisible.length > 1 ? 's' : ''}`
+        )
+      );
+
+      const controls = node('div', 'trash-bulk-controls');
+      const restoreGroupBtn = button(
+        `Restaurer (${selectedVisible.length})`,
+        'small primary',
+        'trash-bulk-restore'
+      );
+      restoreGroupBtn.onclick = () => {
+        handleRestoreDeletedItemsGroup(selectedVisible.map(r => r.id));
+      };
+
+      const purgeGroupBtn = button(
+        `Supprimer définitivement (${selectedVisible.length})`,
+        'small danger',
+        'trash-bulk-purge'
+      );
+      purgeGroupBtn.onclick = () => {
+        handlePurgeTrashItemsGroup(selectedVisible.map(r => r.id));
+      };
+
+      const clearBtn = button('Désélectionner', 'small secondary', 'trash-bulk-clear');
+      clearBtn.onclick = () => {
+        for (const rec of filteredItems) selectedTrashIds.delete(rec.id);
+        renderTrashList();
+      };
+
+      controls.append(restoreGroupBtn, purgeGroupBtn, clearBtn);
+      bar.appendChild(controls);
+      trashBulkHost.appendChild(bar);
+    }
+
+    function renderTrashList() {
+      for (const [id, btn] of kindBtns.entries()) {
+        btn.classList.toggle('active', trashKindFilter === id);
+      }
+
+      const filteredItems = filterTrashRecords(items, {
+        kindFilter: trashKindFilter,
+        searchQuery: trashSearchQuery,
+      });
+      const hasCustomFilter = Boolean(trashSearchQuery.trim() || trashKindFilter !== 'all');
+      trashResetBtn.hidden = !hasCustomFilter;
+      trashMetaText.textContent = hasCustomFilter
+        ? `${filteredItems.length} / ${items.length} élément${items.length > 1 ? 's' : ''}`
+        : `${items.length} élément${items.length > 1 ? 's' : ''}`;
+
+      const visibleIds = filteredItems.map(r => r.id);
+      const allSelected = visibleIds.length > 0 && visibleIds.every(id => selectedTrashIds.has(id));
+      trashSelectAllBtn.hidden = filteredItems.length === 0;
+      trashSelectAllBtn.textContent = allSelected
+        ? 'Tout désélectionner'
+        : `Tout sélectionner (${filteredItems.length})`;
+      trashSelectAllBtn.onclick = () => {
+        if (allSelected) {
+          for (const id of visibleIds) selectedTrashIds.delete(id);
+        } else {
+          for (const id of visibleIds) selectedTrashIds.add(id);
+        }
+        renderTrashList();
+      };
+
+      renderTrashBulkBar(filteredItems);
+      list.replaceChildren();
+
+      if (!filteredItems.length) {
+        list.appendChild(node('p', 'empty', 'Aucun élément dans la corbeille pour ce filtre.'));
+        return;
+      }
+
+      for (const rec of filteredItems) {
+        const isSelected = selectedTrashIds.has(rec.id);
+        const row = node('div', `trash-row${isSelected ? ' is-selected' : ''}`);
+        row.dataset.trashId = rec.id;
+        row.dataset.trashKind = rec.kind;
+
+        const lead = node('div', 'trash-row-lead');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'trash-select-checkbox';
+        checkbox.checked = isSelected;
+        checkbox.dataset.behaviorField = 'trash-select';
+        checkbox.dataset.trashSelectId = rec.id;
+        checkbox.setAttribute('aria-label', `Sélectionner ${rec.label}`);
+        checkbox.onchange = () => {
+          if (checkbox.checked) selectedTrashIds.add(rec.id);
+          else selectedTrashIds.delete(rec.id);
+          row.classList.toggle('is-selected', checkbox.checked);
+          const allSel = visibleIds.length > 0 && visibleIds.every(id => selectedTrashIds.has(id));
+          trashSelectAllBtn.textContent = allSel
+            ? 'Tout désélectionner'
+            : `Tout sélectionner (${visibleIds.length})`;
+          renderTrashBulkBar(filteredItems);
+        };
+
+        const info = node('div', 'trash-row-info');
+        const titleLine = node('div', 'trash-row-title-line');
+        titleLine.appendChild(node('span', 'trash-kind-label', TRASH_KIND_LABELS[rec.kind] || 'Élément'));
+        titleLine.appendChild(node('strong', 'trash-row-label', rec.label));
+        info.appendChild(titleLine);
+
+        const metaParts = [];
+        if (rec.subtitle) metaParts.push(rec.subtitle);
+        metaParts.push(`Supprimé le ${formatSyncTimestamp(new Date(rec.deletedAt).toISOString())}`);
+        info.appendChild(node('div', 'trash-row-meta', metaParts.join(' · ')));
+
+        lead.append(checkbox, info);
+
+        const actions = node('div', 'trash-row-actions');
+        const restoreBtn = button('Restaurer', 'small primary', 'trash-restore');
+        restoreBtn.dataset.trashRestoreId = rec.id;
+        restoreBtn.onclick = () => handleRestoreDeletedItem(rec.id);
+
+        const purgeBtn = button('×', 'small secondary', 'trash-purge');
+        purgeBtn.setAttribute('aria-label', `Supprimer définitivement ${rec.label}`);
+        purgeBtn.onclick = () => handlePurgeTrashItem(rec.id);
+
+        actions.append(restoreBtn, purgeBtn);
+        row.append(lead, actions);
+        list.appendChild(row);
+      }
+    }
+
+    searchInput.addEventListener('input', () => {
+      trashSearchQuery = searchInput.value;
+      renderTrashList();
+    });
+    trashResetBtn.onclick = () => {
+      trashKindFilter = 'all';
+      trashSearchQuery = '';
+      searchInput.value = '';
+      renderTrashList();
+    };
+
+    renderTrashList();
     return c;
   }
 
