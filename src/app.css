@@ -4755,6 +4755,168 @@ canvas {
   font-family: 'JetBrains Mono', monospace;
 }
 
+.activity-map-path-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.activity-map-path-actions .btn {
+  width: auto;
+  margin: 0;
+  min-height: 30px;
+}
+
+.activity-map-stepper {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-raised);
+}
+
+.activity-map-stepper-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.activity-map-stepper-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.activity-map-stepper-head-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.activity-map-stepper-head-tools .btn {
+  width: auto;
+  margin: 0;
+  min-height: 34px;
+}
+
+.activity-map-stepper-head-tools .btn.active {
+  background: var(--moss);
+  border-color: var(--moss);
+  color: #FAF6EC;
+}
+
+.activity-map-occurrence-select {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 240px;
+}
+
+.activity-map-stepper-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.activity-map-stepper-nav {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-map-stepper-nav .btn {
+  width: auto;
+  margin: 0;
+  min-height: 36px;
+}
+
+.activity-map-stepper-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.activity-map-stepper-current {
+  font-size: 13.5px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-map-stepper-meta {
+  font-size: 12px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-map-step-chain {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-map-step-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-card);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.activity-map-step-chip:hover {
+  border-color: var(--moss);
+  color: var(--ink);
+}
+
+.activity-map-step-chip.is-visited {
+  border-color: rgba(63, 112, 104, 0.45);
+  background: rgba(63, 112, 104, 0.08);
+  color: var(--ink);
+}
+
+.activity-map-step-chip.is-current {
+  border-color: var(--moss);
+  background: var(--moss);
+  color: #FAF6EC;
+  font-weight: 600;
+}
+
+.activity-map-step-num {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-map-step-label {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-map-step-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+
 .activity-map-privacy-note {
   margin: 0;
   font-size: 11.5px;

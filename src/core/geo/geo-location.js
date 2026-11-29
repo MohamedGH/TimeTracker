@@ -731,18 +731,80 @@ function buildMultiStopGoogleMapsUrl(path = []) {
   return `https://www.google.com/maps/dir/?api=1&origin=${origin.lat},${origin.lng}&destination=${destination.lat},${destination.lng}${wpParam}`;
 }
 
-/**
- * Chains chronologically successive geolocated activities into paths and groups
- * identical activity-sequence paths together (e.g., repeated "Trajet -> Bureau -> Retour").
- * Pure function.
- */
-export function buildGroupedActivityPaths(
-  entries = [],
-  categories = [],
-  { maxGapMins = 90, minStepMeters = 25 } = {}
-) {
-  const categoryMap = new Map((Array.isArray(categories) ? categories : []).map(c => [c.id, c]));
-  const ordered = (Array.isArray(entries) ? entries : [])
+function enrichOrderedSteps(orderedItems = [], categoryMap = new Map(), minStepMeters = 25) {
+  const cumulativePath = [];
+  let prevLastPoint = null;
+
+  const pushUniquePoint = (targetArr, literal) => {
+    if (!literal) return false;
+    const prev = targetArr[targetArr.length - 1];
+    if (!prev || haversineMeters(prev, literal) >= minStepMeters) {
+      targetArr.push(literal);
+      return true;
+    }
+    return false;
+  };
+
+  return orderedItems.map((item, idx) => {
+    const entry = item.entry || item;
+    const geo = item.geo || resolveEntryGeoLocations(entry);
+    const cat = entry.categoryId ? categoryMap.get(entry.categoryId) : null;
+    const startLatLng = toLatLngLiteral(geo.startLocation);
+    const endLatLng = toLatLngLiteral(geo.endLocation);
+
+    const stepPoints = [];
+    if (startLatLng) stepPoints.push(startLatLng);
+    if (endLatLng && (!startLatLng || haversineMeters(startLatLng, endLatLng) >= minStepMeters)) {
+      stepPoints.push(endLatLng);
+    }
+
+    const distanceMeters = startLatLng && endLatLng
+      ? Math.round(haversineMeters(startLatLng, endLatLng))
+      : 0;
+    const firstStepPoint = stepPoints[0] || null;
+    const transitionDistanceMeters = prevLastPoint && firstStepPoint
+      ? Math.round(haversineMeters(prevLastPoint, firstStepPoint))
+      : 0;
+
+    for (const pt of stepPoints) {
+      pushUniquePoint(cumulativePath, pt);
+    }
+    if (stepPoints.length > 0) {
+      prevLastPoint = stepPoints[stepPoints.length - 1];
+    }
+
+    const mins = Math.max(0, Number(entry.mins) || 0);
+    const anchorLocation = geo.startLocation || geo.endLocation || null;
+    const googleMapsUrl = buildGoogleMapsUrl(geo.startLocation, geo.endLocation);
+
+    return {
+      index: idx,
+      stepNumber: idx + 1,
+      entryId: entry.id,
+      activity: String(entry.activity || 'Activité').trim() || 'Activité',
+      categoryId: entry.categoryId ?? null,
+      categoryLabel: cat?.label || 'Sans catégorie',
+      color: cat?.color || '#948C7E',
+      date: entry.date || '',
+      start: entry.start || '',
+      end: entry.end || '',
+      mins,
+      formattedDuration: formatDuration(mins),
+      startLocation: geo.startLocation,
+      endLocation: geo.endLocation,
+      anchorLocation,
+      points: stepPoints,
+      distanceMeters,
+      transitionDistanceMeters,
+      stepSegmentPath: [...stepPoints],
+      pathThroughStep: [...cumulativePath],
+      googleMapsUrl,
+    };
+  });
+}
+
+function sortEntriesChronologically(entries = []) {
+  return (Array.isArray(entries) ? entries : [])
     .filter(hasEntryGeoLocations)
     .map((entry) => ({
       entry,
@@ -757,6 +819,31 @@ export function buildGroupedActivityPaths(
       const kb = `${b.entry.date || ''}T${b.entry.start || ''}`;
       return ka.localeCompare(kb);
     });
+}
+
+/**
+ * Builds an ordered step-by-step sequence across geolocated entries for interactive playback on the map.
+ * Pure function.
+ */
+export function buildGeoTimelineSteps(entries = [], categories = [], { minStepMeters = 25 } = {}) {
+  const categoryMap = new Map((Array.isArray(categories) ? categories : []).map(c => [c.id, c]));
+  const ordered = sortEntriesChronologically(entries);
+  if (!ordered.length) return [];
+  return enrichOrderedSteps(ordered, categoryMap, minStepMeters);
+}
+
+/**
+ * Chains chronologically successive geolocated activities into paths and groups
+ * identical activity-sequence paths together (e.g., repeated "Trajet -> Bureau -> Retour").
+ * Pure function.
+ */
+export function buildGroupedActivityPaths(
+  entries = [],
+  categories = [],
+  { maxGapMins = 90, minStepMeters = 25 } = {}
+) {
+  const categoryMap = new Map((Array.isArray(categories) ? categories : []).map(c => [c.id, c]));
+  const ordered = sortEntriesChronologically(entries);
 
   if (!ordered.length) return [];
 
@@ -789,22 +876,7 @@ export function buildGroupedActivityPaths(
 
   const builtChains = chains.map((chainItems, idx) => {
     const pathInfo = buildGeoRoutePath(chainItems.map(c => c.entry), { minStepMeters });
-    const steps = chainItems.map((c) => {
-      const cat = c.entry.categoryId ? categoryMap.get(c.entry.categoryId) : null;
-      return {
-        entryId: c.entry.id,
-        activity: String(c.entry.activity || 'Activité').trim() || 'Activité',
-        categoryId: c.entry.categoryId ?? null,
-        categoryLabel: cat?.label || 'Sans catégorie',
-        color: cat?.color || '#948C7E',
-        date: c.entry.date || '',
-        start: c.entry.start || '',
-        end: c.entry.end || '',
-        mins: Math.max(0, Number(c.entry.mins) || 0),
-        startLocation: c.geo.startLocation,
-        endLocation: c.geo.endLocation,
-      };
-    });
+    const steps = enrichOrderedSteps(chainItems, categoryMap, minStepMeters);
 
     const totalMins = steps.reduce((sum, s) => sum + s.mins, 0);
     const sequenceKey = steps.map(s => normalizePathStepName(s.activity)).join(' -> ');

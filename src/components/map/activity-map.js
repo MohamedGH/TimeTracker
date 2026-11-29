@@ -9,6 +9,7 @@ import {
   filterGeolocatedEntries,
   clusterOrGroupLocations,
   buildGeoRoutePath,
+  buildGeoTimelineSteps,
   buildGroupedActivityPaths,
   computeGeoStats,
 } from '../../core/geo/geo-location.js';
@@ -116,6 +117,46 @@ function buildInfoWindowNodes(cluster) {
   return { header, body };
 }
 
+function buildStepInfoWindowNodes(step, totalSteps) {
+  const header = el('div', 'map-infowindow-header');
+  const dot = el('span', 'map-infowindow-dot');
+  dot.style.backgroundColor = step.color || '#3F7068';
+  const title = el('strong', 'map-infowindow-title', `Étape ${step.stepNumber}/${totalSteps} · ${step.activity}`);
+  header.append(dot, title);
+
+  const body = el('div', 'map-infowindow-body');
+  const distLabel = formatDistanceLabel(step.distanceMeters);
+  const summary = el(
+    'div',
+    'map-infowindow-summary',
+    `${step.categoryLabel} · ${step.date} · ${step.start}–${step.end} (${step.formattedDuration})${distLabel ? ` · ${distLabel}` : ''}`
+  );
+  body.appendChild(summary);
+
+  const footer = el('div', 'map-infowindow-footer');
+  if (step.anchorLocation) {
+    footer.appendChild(
+      el(
+        'span',
+        'map-infowindow-coords',
+        `GPS : ${step.anchorLocation.latitude.toFixed(4)}, ${step.anchorLocation.longitude.toFixed(4)}`
+      )
+    );
+  }
+  if (step.googleMapsUrl) {
+    const extLink = document.createElement('a');
+    extLink.href = step.googleMapsUrl;
+    extLink.target = '_blank';
+    extLink.rel = 'noopener noreferrer';
+    extLink.className = 'map-infowindow-ext-link';
+    extLink.textContent = 'Ouvrir dans Google Maps ↗';
+    footer.appendChild(extLink);
+  }
+  body.appendChild(footer);
+
+  return { header, body };
+}
+
 function formatDistanceLabel(meters) {
   if (!Number.isFinite(meters) || meters <= 0) return '';
   if (meters < 1000) return `${meters} m`;
@@ -176,6 +217,46 @@ export function destroyActivityMap() {
 }
 
 /**
+ * Resolves which ordered step list is active for step-by-step playback:
+ * either a selected grouped path (and optional occurrence) or the full chronological timeline.
+ * Pure function.
+ */
+export function resolveActiveStepSequence({
+  groupedPaths = [],
+  timelineSteps = [],
+  selectedPathId = null,
+  selectedOccurrenceId = null,
+} = {}) {
+  if (selectedPathId && Array.isArray(groupedPaths)) {
+    const gp = groupedPaths.find(item => item.id === selectedPathId);
+    if (gp && Array.isArray(gp.occurrences) && gp.occurrences.length > 0) {
+      const occ = (selectedOccurrenceId
+        ? gp.occurrences.find(o => o.chainId === selectedOccurrenceId)
+        : null) || gp.occurrences[0];
+      return {
+        source: 'groupedPath',
+        title: gp.title,
+        color: gp.color || '#3F7068',
+        groupedPath: gp,
+        occurrence: occ,
+        occurrences: gp.occurrences,
+        steps: Array.isArray(occ?.steps) ? occ.steps : [],
+      };
+    }
+  }
+
+  return {
+    source: 'timeline',
+    title: 'Enchaînement chronologique',
+    color: '#3F7068',
+    groupedPath: null,
+    occurrence: null,
+    occurrences: [],
+    steps: Array.isArray(timelineSteps) ? timelineSteps : [],
+  };
+}
+
+/**
  * Computes the complete view-model for the map card cleanly in pure JS.
  * Pure function.
  */
@@ -207,6 +288,7 @@ export function buildActivityMapModel({
     pointType: pointTypeFilter,
   });
   const route = buildGeoRoutePath(geolocatedEntries);
+  const timelineSteps = buildGeoTimelineSteps(geolocatedEntries, categories);
   const groupedPaths = buildGroupedActivityPaths(geolocatedEntries, categories, {
     maxGapMins: pathMaxGapMins,
   });
@@ -229,6 +311,7 @@ export function buildActivityMapModel({
     geolocatedEntries,
     clusters,
     route,
+    timelineSteps,
     groupedPaths,
     stats,
   };
@@ -250,6 +333,11 @@ export function renderActivityMapCard({
   groupPaths = true,
   pathMaxGapMins = 90,
   selectedPathId = null,
+  stepMode = false,
+  stepIndex = 0,
+  stepCumulative = true,
+  stepPlaying = false,
+  selectedOccurrenceId = null,
   geoTrackingEnabled = false,
   mapsQuotaExceeded = false,
   focusClusterId = null,
@@ -262,6 +350,12 @@ export function renderActivityMapCard({
   onToggleGroupPaths = () => {},
   onChangePathMaxGapMins = () => {},
   onSelectGroupedPath = () => {},
+  onToggleStepMode = () => {},
+  onChangeStepIndex = () => {},
+  onToggleStepPlay = () => {},
+  onToggleStepCumulative = () => {},
+  onChangeStepOccurrence = () => {},
+  onStartPathStepper = () => {},
   onSelectPeriodAll = () => {},
 } = {}) {
   const model = buildActivityMapModel({
@@ -466,6 +560,18 @@ export function renderActivityMapCard({
     toggleGroup.appendChild(gapSelect);
   }
 
+  if (model.timelineSteps.length > 0) {
+    const stepToggleBtn = document.createElement('button');
+    stepToggleBtn.type = 'button';
+    stepToggleBtn.className = `btn small ${stepMode ? 'primary' : 'secondary'}`.trim();
+    stepToggleBtn.dataset.behaviorTarget = 'map-step-mode-toggle';
+    stepToggleBtn.setAttribute('aria-pressed', String(Boolean(stepMode)));
+    stepToggleBtn.textContent = stepMode ? 'Étape par étape : Actif' : 'Étape par étape';
+    stepToggleBtn.title = 'Afficher et enchaîner les activités étape par étape sur la carte';
+    stepToggleBtn.onclick = () => onToggleStepMode(!stepMode);
+    toggleGroup.appendChild(stepToggleBtn);
+  }
+
   if (model.clusters.length > 0 && canRenderInteractiveMap) {
     const recenterBtn = document.createElement('button');
     recenterBtn.type = 'button';
@@ -488,6 +594,172 @@ export function renderActivityMapCard({
       el('span', 'activity-map-legend-item is-both', '● Lieux regroupés')
     );
     card.appendChild(legend);
+  }
+
+  const activeSequence = resolveActiveStepSequence({
+    groupedPaths: model.groupedPaths,
+    timelineSteps: model.timelineSteps,
+    selectedPathId,
+    selectedOccurrenceId,
+  });
+  const safeStepIndex = activeSequence.steps.length > 0
+    ? Math.max(0, Math.min(Number(stepIndex) || 0, activeSequence.steps.length - 1))
+    : 0;
+
+  // Interactive step-by-step chaining bar
+  if (stepMode && activeSequence.steps.length > 0) {
+    const currentStep = activeSequence.steps[safeStepIndex];
+    const stepper = el('div', 'activity-map-stepper');
+    stepper.dataset.mapStepper = 'true';
+
+    const stepperHead = el('div', 'activity-map-stepper-head');
+    const seqTitle = activeSequence.source === 'groupedPath'
+      ? `Parcours : ${activeSequence.title}`
+      : 'Enchaînement chronologique';
+    stepperHead.appendChild(el('strong', 'activity-map-stepper-title', seqTitle));
+
+    const headTools = el('div', 'activity-map-stepper-head-tools');
+    if (activeSequence.occurrences.length > 1) {
+      const occSelect = document.createElement('select');
+      occSelect.className = 'activity-map-select activity-map-occurrence-select';
+      occSelect.dataset.behaviorTarget = 'map-step-occurrence-select';
+      occSelect.setAttribute('aria-label', 'Choisir une occurrence du parcours');
+      for (const occ of activeSequence.occurrences) {
+        const opt = document.createElement('option');
+        opt.value = occ.chainId;
+        opt.textContent = `${occ.date} · ${occ.start}–${occ.end} (${occ.formattedTotal})`;
+        opt.selected = activeSequence.occurrence?.chainId === occ.chainId;
+        occSelect.appendChild(opt);
+      }
+      occSelect.onchange = () => onChangeStepOccurrence(occSelect.value);
+      headTools.appendChild(occSelect);
+    }
+
+    const cumBtn = document.createElement('button');
+    cumBtn.type = 'button';
+    cumBtn.className = `btn small ${stepCumulative ? 'active' : 'secondary'}`.trim();
+    cumBtn.dataset.behaviorTarget = 'map-step-cumulative-toggle';
+    cumBtn.setAttribute('aria-pressed', String(Boolean(stepCumulative)));
+    cumBtn.textContent = stepCumulative ? 'Parcours cumulé' : 'Étape seule';
+    cumBtn.title = 'Relier progressivement toutes les étapes jusqu’à l’étape courante';
+    cumBtn.onclick = () => onToggleStepCumulative(!stepCumulative);
+    headTools.appendChild(cumBtn);
+
+    stepperHead.appendChild(headTools);
+    stepper.appendChild(stepperHead);
+
+    const stepperBar = el('div', 'activity-map-stepper-controls');
+    const navBtns = el('div', 'activity-map-stepper-nav');
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'btn small secondary';
+    prevBtn.dataset.behaviorTarget = 'map-step-prev';
+    prevBtn.textContent = '◀ Précédent';
+    prevBtn.disabled = safeStepIndex <= 0;
+    prevBtn.onclick = () => {
+      const nextIdx = Math.max(0, safeStepIndex - 1);
+      activeMapController?.focusStep?.(nextIdx, { cumulative: stepCumulative });
+      onChangeStepIndex(nextIdx);
+    };
+
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.className = `btn small ${stepPlaying ? 'primary' : 'secondary'}`.trim();
+    playBtn.dataset.behaviorTarget = 'map-step-play';
+    playBtn.setAttribute('aria-pressed', String(Boolean(stepPlaying)));
+    playBtn.textContent = stepPlaying ? '⏸ Pause' : '▶ Lire';
+    playBtn.disabled = activeSequence.steps.length <= 1;
+    playBtn.onclick = () => onToggleStepPlay(!stepPlaying);
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'btn small secondary';
+    nextBtn.dataset.behaviorTarget = 'map-step-next';
+    nextBtn.textContent = 'Suivant ▶';
+    nextBtn.disabled = safeStepIndex >= activeSequence.steps.length - 1;
+    nextBtn.onclick = () => {
+      const nextIdx = Math.min(activeSequence.steps.length - 1, safeStepIndex + 1);
+      activeMapController?.focusStep?.(nextIdx, { cumulative: stepCumulative });
+      onChangeStepIndex(nextIdx);
+    };
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'btn small secondary';
+    resetBtn.dataset.behaviorTarget = 'map-step-reset';
+    resetBtn.textContent = 'Début';
+    resetBtn.disabled = safeStepIndex === 0 && !stepPlaying;
+    resetBtn.onclick = () => {
+      activeMapController?.focusStep?.(0, { cumulative: stepCumulative });
+      onChangeStepIndex(0);
+    };
+
+    navBtns.append(prevBtn, playBtn, nextBtn, resetBtn);
+    stepperBar.appendChild(navBtns);
+
+    const summary = el('div', 'activity-map-stepper-summary');
+    summary.dataset.mapStepCurrent = String(safeStepIndex + 1);
+    summary.appendChild(
+      el(
+        'strong',
+        'activity-map-stepper-current',
+        `Étape ${safeStepIndex + 1} / ${activeSequence.steps.length} · ${currentStep.activity}`
+      )
+    );
+    const stepDist = formatDistanceLabel(currentStep.distanceMeters);
+    const metaText = [
+      currentStep.date,
+      `${currentStep.start}–${currentStep.end}`,
+      currentStep.formattedDuration,
+      currentStep.categoryLabel,
+      stepDist || null,
+    ].filter(Boolean).join(' · ');
+    summary.appendChild(el('span', 'activity-map-stepper-meta', metaText));
+
+    if (currentStep.googleMapsUrl) {
+      const extLink = document.createElement('a');
+      extLink.href = currentStep.googleMapsUrl;
+      extLink.target = '_blank';
+      extLink.rel = 'noopener noreferrer';
+      extLink.className = 'activity-map-external-link';
+      extLink.dataset.behaviorTarget = 'map-step-external-link';
+      extLink.textContent = 'Google Maps ↗';
+      summary.appendChild(extLink);
+    }
+
+    stepperBar.appendChild(summary);
+    stepper.appendChild(stepperBar);
+
+    // Clickable step chain chips
+    const chainStrip = el('div', 'activity-map-step-chain');
+    chainStrip.setAttribute('role', 'list');
+    for (let i = 0; i < activeSequence.steps.length; i += 1) {
+      const st = activeSequence.steps[i];
+      const stateClass = i === safeStepIndex
+        ? 'is-current'
+        : (i < safeStepIndex ? 'is-visited' : 'is-upcoming');
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `activity-map-step-chip ${stateClass}`;
+      chip.dataset.behaviorTarget = 'map-step-chip';
+      chip.dataset.stepIndex = String(i);
+      chip.setAttribute('role', 'listitem');
+      chip.setAttribute('aria-current', i === safeStepIndex ? 'step' : 'false');
+      chip.append(
+        el('span', 'activity-map-step-num', String(i + 1)),
+        el('span', 'activity-map-step-label', st.activity),
+        el('span', 'activity-map-step-time', st.start)
+      );
+      chip.onclick = () => {
+        activeMapController?.focusStep?.(i, { cumulative: stepCumulative });
+        onChangeStepIndex(i);
+      };
+      chainStrip.appendChild(chip);
+    }
+    stepper.appendChild(chainStrip);
+
+    card.appendChild(stepper);
   }
 
   // Empty state or Google Map Canvas
@@ -628,6 +900,16 @@ export function renderActivityMapCard({
         };
         pathCard.appendChild(selectBtn);
 
+        const actionsWrap = el('div', 'activity-map-path-actions');
+        const playPathBtn = document.createElement('button');
+        playPathBtn.type = 'button';
+        playPathBtn.className = 'btn small secondary';
+        playPathBtn.dataset.behaviorTarget = 'map-grouped-path-play';
+        playPathBtn.textContent = 'Suivre ▶';
+        playPathBtn.title = `Enchaîner étape par étape « ${gp.title} » sur la carte`;
+        playPathBtn.onclick = () => onStartPathStepper(gp.id);
+        actionsWrap.appendChild(playPathBtn);
+
         if (gp.googleMapsUrl) {
           const extLink = document.createElement('a');
           extLink.href = gp.googleMapsUrl;
@@ -637,8 +919,9 @@ export function renderActivityMapCard({
           extLink.dataset.behaviorTarget = 'map-grouped-path-external-link';
           extLink.textContent = 'Trajet Maps ↗';
           extLink.title = `Ouvrir l’itinéraire « ${gp.title} » dans Google Maps`;
-          pathCard.appendChild(extLink);
+          actionsWrap.appendChild(extLink);
         }
+        pathCard.appendChild(actionsWrap);
 
         pathsList.appendChild(pathCard);
       }
@@ -732,6 +1015,11 @@ export async function mountActivityMap({
   groupPaths = false,
   selectedPathId = null,
   showRoutePath = true,
+  stepMode = false,
+  stepList = [],
+  activeStepIndex = 0,
+  stepCumulative = true,
+  stepColor = '#3F7068',
   focusClusterId = null,
   apiKey = getGoogleMapsApiKey(),
   mapId = getGoogleMapsMapId(),
@@ -743,11 +1031,110 @@ export async function mountActivityMap({
   const statusNode = container.parentElement?.querySelector('[data-activity-map-status]');
   let unmounted = false;
   const markerEntries = new Map();
+  const stepMarkerEntries = new Map();
   let map = null;
   let infoWindow = null;
   let polylines = [];
   let boundsInstance = null;
   let LatLngBoundsCtorRef = null;
+  let PolylineCtorRef = null;
+  let PinElementCtorRef = null;
+  let currentStepIdx = Array.isArray(stepList) && stepList.length > 0
+    ? Math.max(0, Math.min(Number(activeStepIndex) || 0, stepList.length - 1))
+    : 0;
+  let currentStepCumulative = Boolean(stepCumulative);
+
+  const drawStepPolylines = (idx, cumulative) => {
+    for (const line of polylines) {
+      line.setMap(null);
+    }
+    polylines = [];
+    if (!map || typeof PolylineCtorRef !== 'function' || !Array.isArray(stepList) || !stepList.length) return;
+    const activeStep = stepList[idx];
+    const lastStep = stepList[stepList.length - 1];
+    const fullPath = Array.isArray(lastStep?.pathThroughStep) ? lastStep.pathThroughStep : [];
+
+    // Faint preview of full sequence when chaining
+    if (fullPath.length >= 2) {
+      polylines.push(new PolylineCtorRef({
+        path: fullPath,
+        geodesic: true,
+        strokeColor: stepColor || '#3F7068',
+        strokeOpacity: 0.22,
+        strokeWeight: 2,
+        map,
+      }));
+    }
+
+    const activePath = cumulative ? activeStep?.pathThroughStep : activeStep?.stepSegmentPath;
+    if (Array.isArray(activePath) && activePath.length >= 2) {
+      polylines.push(new PolylineCtorRef({
+        path: activePath,
+        geodesic: true,
+        strokeColor: stepColor || activeStep?.color || '#3F7068',
+        strokeOpacity: 0.94,
+        strokeWeight: 4,
+        map,
+      }));
+    }
+  };
+
+  const applyStepVisuals = (idx, cumulative) => {
+    if (!map || !Array.isArray(stepList) || !stepList.length) return;
+    const clampedIdx = Math.max(0, Math.min(Number(idx) || 0, stepList.length - 1));
+    currentStepIdx = clampedIdx;
+    currentStepCumulative = Boolean(cumulative);
+
+    for (const [sIdx, entry] of stepMarkerEntries.entries()) {
+      const isCurrent = sIdx === clampedIdx;
+      const isVisited = sIdx < clampedIdx;
+      if (typeof PinElementCtorRef === 'function') {
+        const pin = new PinElementCtorRef({
+          background: isCurrent
+            ? (entry.step.color || stepColor || '#3F7068')
+            : (isVisited ? '#3F7068' : '#E3DCCD'),
+          borderColor: isCurrent ? '#B3833C' : (isVisited ? '#1E241E' : '#9E9687'),
+          glyphText: String(entry.step.stepNumber),
+          glyphColor: isCurrent || isVisited ? '#F5F0E4' : '#5F594E',
+          scale: isCurrent ? 1.25 : (isVisited ? 1.0 : 0.84),
+        });
+        if (typeof entry.marker.append === 'function') {
+          entry.marker.replaceChildren?.();
+          entry.marker.append(pin);
+        } else {
+          entry.marker.content = pin;
+        }
+      }
+    }
+
+    drawStepPolylines(clampedIdx, currentStepCumulative);
+
+    const activeStep = stepList[clampedIdx];
+    const targetEntry = stepMarkerEntries.get(clampedIdx);
+    const focusCoords = currentStepCumulative
+      ? (activeStep?.points?.length ? activeStep.points : activeStep?.pathThroughStep)
+      : activeStep?.points;
+
+    if (Array.isArray(focusCoords) && focusCoords.length > 1 && typeof LatLngBoundsCtorRef === 'function') {
+      const stepBounds = new LatLngBoundsCtorRef();
+      for (const pt of focusCoords) {
+        stepBounds.extend?.(pt);
+      }
+      map.fitBounds(stepBounds, 64);
+    } else if (activeStep?.anchorLocation) {
+      map.panTo({ lat: activeStep.anchorLocation.latitude, lng: activeStep.anchorLocation.longitude });
+      if ((map.getZoom() ?? 0) < 14) {
+        map.setZoom(14);
+      }
+    }
+
+    if (infoWindow && targetEntry) {
+      const { header, body } = buildStepInfoWindowNodes(activeStep, stepList.length);
+      infoWindow.setHeaderContent?.(header);
+      infoWindow.setContent(body);
+      infoWindow.open({ map, anchor: targetEntry.marker, shouldFocus: false });
+    }
+  };
 
   const controller = {
     focusCluster(clusterId) {
@@ -786,6 +1173,11 @@ export async function mountActivityMap({
         map.fitBounds(pathBounds, 48);
       }
     },
+    focusStep(idx, options = {}) {
+      if (!map || !stepMode || !stepList.length) return;
+      const nextCum = options.cumulative !== undefined ? Boolean(options.cumulative) : currentStepCumulative;
+      applyStepVisuals(idx, nextCum);
+    },
     fitAllBounds() {
       if (!map) return;
       if (clusters.length === 1) {
@@ -808,6 +1200,10 @@ export async function mountActivityMap({
         marker.map = null;
       }
       markerEntries.clear();
+      for (const { marker } of stepMarkerEntries.values()) {
+        marker.map = null;
+      }
+      stepMarkerEntries.clear();
       for (const line of polylines) {
         line.setMap(null);
       }
@@ -815,6 +1211,8 @@ export async function mountActivityMap({
       map = null;
       infoWindow = null;
       LatLngBoundsCtorRef = null;
+      PolylineCtorRef = null;
+      PinElementCtorRef = null;
     },
   };
 
@@ -827,6 +1225,8 @@ export async function mountActivityMap({
     const { Map: GoogleMap, InfoWindow, Polyline } = mapsLib;
     const { AdvancedMarkerElement, PinElement } = markerLib;
     LatLngBoundsCtorRef = coreLib?.LatLngBounds || mapsLib?.LatLngBounds || window.google?.maps?.LatLngBounds;
+    PolylineCtorRef = Polyline;
+    PinElementCtorRef = PinElement;
 
     const initialCenter = { lat: clusters[0].latitude, lng: clusters[0].longitude };
 
@@ -850,72 +1250,112 @@ export async function mountActivityMap({
       boundsInstance = new LatLngBoundsCtorRef();
     }
 
-    for (const cluster of clusters) {
-      const position = { lat: cluster.latitude, lng: cluster.longitude };
-      boundsInstance?.extend?.(position);
+    if (stepMode && Array.isArray(stepList) && stepList.length > 0) {
+      for (let i = 0; i < stepList.length; i += 1) {
+        const step = stepList[i];
+        if (!step.anchorLocation) continue;
+        const position = { lat: step.anchorLocation.latitude, lng: step.anchorLocation.longitude };
+        boundsInstance?.extend?.(position);
 
-      const pin = new PinElement(resolvePinStyle(cluster));
+        const isCurrent = i === currentStepIdx;
+        const isVisited = i < currentStepIdx;
+        const pin = new PinElement({
+          background: isCurrent
+            ? (step.color || stepColor || '#3F7068')
+            : (isVisited ? '#3F7068' : '#E3DCCD'),
+          borderColor: isCurrent ? '#B3833C' : (isVisited ? '#1E241E' : '#9E9687'),
+          glyphText: String(step.stepNumber),
+          glyphColor: isCurrent || isVisited ? '#F5F0E4' : '#5F594E',
+          scale: isCurrent ? 1.25 : (isVisited ? 1.0 : 0.84),
+        });
 
-      const marker = new AdvancedMarkerElement({
-        map,
-        position,
-        title: `${cluster.roleLabel} · ${cluster.primaryActivity} (${cluster.formattedTotal})`,
-      });
-      if (typeof marker.append === 'function') {
-        marker.append(pin);
-      } else {
-        marker.content = pin;
-      }
-
-      marker.addListener('click', () => {
-        const { header, body } = buildInfoWindowNodes(cluster);
-        infoWindow.setHeaderContent?.(header);
-        infoWindow.setContent(body);
-        infoWindow.open({ map, anchor: marker, shouldFocus: false });
-      });
-
-      markerEntries.set(cluster.id, { cluster, marker });
-    }
-
-    if (showRoutePath && typeof Polyline === 'function') {
-      const drawableGrouped = groupPaths && Array.isArray(groupedPaths)
-        ? groupedPaths.filter(gp => gp.hasDrawablePath)
-        : [];
-      if (drawableGrouped.length > 0) {
-        const groupsToDraw = selectedPathId
-          ? drawableGrouped.filter(gp => gp.id === selectedPathId)
-          : drawableGrouped;
-        for (const gp of groupsToDraw) {
-          for (const subPath of gp.paths) {
-            if (!Array.isArray(subPath) || subPath.length < 2) continue;
-            polylines.push(new Polyline({
-              path: subPath,
-              geodesic: true,
-              strokeColor: gp.color || '#3F7068',
-              strokeOpacity: selectedPathId === gp.id ? 0.92 : 0.78,
-              strokeWeight: selectedPathId === gp.id ? 4 : 3,
-              map,
-            }));
-          }
-        }
-      } else if (Array.isArray(routePath) && routePath.length >= 2) {
-        polylines.push(new Polyline({
-          path: routePath,
-          geodesic: true,
-          strokeColor: '#3F7068',
-          strokeOpacity: 0.78,
-          strokeWeight: 3,
+        const marker = new AdvancedMarkerElement({
           map,
-        }));
-      }
-    }
+          position,
+          title: `Étape ${step.stepNumber}/${stepList.length} · ${step.activity} (${step.start}–${step.end})`,
+        });
+        if (typeof marker.append === 'function') {
+          marker.append(pin);
+        } else {
+          marker.content = pin;
+        }
 
-    if (focusClusterId && markerEntries.has(focusClusterId)) {
-      controller.focusCluster(focusClusterId);
-    } else if (selectedPathId) {
-      controller.focusPath(selectedPathId);
-    } else if (clusters.length > 1 && boundsInstance) {
-      map.fitBounds(boundsInstance, 48);
+        marker.addListener('click', () => {
+          applyStepVisuals(i, currentStepCumulative);
+        });
+
+        stepMarkerEntries.set(i, { step, marker });
+      }
+
+      applyStepVisuals(currentStepIdx, currentStepCumulative);
+    } else {
+      for (const cluster of clusters) {
+        const position = { lat: cluster.latitude, lng: cluster.longitude };
+        boundsInstance?.extend?.(position);
+
+        const pin = new PinElement(resolvePinStyle(cluster));
+
+        const marker = new AdvancedMarkerElement({
+          map,
+          position,
+          title: `${cluster.roleLabel} · ${cluster.primaryActivity} (${cluster.formattedTotal})`,
+        });
+        if (typeof marker.append === 'function') {
+          marker.append(pin);
+        } else {
+          marker.content = pin;
+        }
+
+        marker.addListener('click', () => {
+          const { header, body } = buildInfoWindowNodes(cluster);
+          infoWindow.setHeaderContent?.(header);
+          infoWindow.setContent(body);
+          infoWindow.open({ map, anchor: marker, shouldFocus: false });
+        });
+
+        markerEntries.set(cluster.id, { cluster, marker });
+      }
+
+      if (showRoutePath && typeof Polyline === 'function') {
+        const drawableGrouped = groupPaths && Array.isArray(groupedPaths)
+          ? groupedPaths.filter(gp => gp.hasDrawablePath)
+          : [];
+        if (drawableGrouped.length > 0) {
+          const groupsToDraw = selectedPathId
+            ? drawableGrouped.filter(gp => gp.id === selectedPathId)
+            : drawableGrouped;
+          for (const gp of groupsToDraw) {
+            for (const subPath of gp.paths) {
+              if (!Array.isArray(subPath) || subPath.length < 2) continue;
+              polylines.push(new Polyline({
+                path: subPath,
+                geodesic: true,
+                strokeColor: gp.color || '#3F7068',
+                strokeOpacity: selectedPathId === gp.id ? 0.92 : 0.78,
+                strokeWeight: selectedPathId === gp.id ? 4 : 3,
+                map,
+              }));
+            }
+          }
+        } else if (Array.isArray(routePath) && routePath.length >= 2) {
+          polylines.push(new Polyline({
+            path: routePath,
+            geodesic: true,
+            strokeColor: '#3F7068',
+            strokeOpacity: 0.78,
+            strokeWeight: 3,
+            map,
+          }));
+        }
+      }
+
+      if (focusClusterId && markerEntries.has(focusClusterId)) {
+        controller.focusCluster(focusClusterId);
+      } else if (selectedPathId) {
+        controller.focusPath(selectedPathId);
+      } else if (clusters.length > 1 && boundsInstance) {
+        map.fitBounds(boundsInstance, 48);
+      }
     }
 
     if (statusNode) {

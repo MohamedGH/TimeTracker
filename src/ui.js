@@ -47,6 +47,7 @@ import {
   mountActivityMap,
   destroyActivityMap,
   buildActivityMapModel,
+  resolveActiveStepSequence,
 } from './components/map/activity-map.js';
 import {
   captureCurrentLocation,
@@ -380,6 +381,12 @@ export function createUI({
   let mapPathMaxGapMins = Number(state.uiState.mapPathMaxGapMins) || 90;
   let mapSelectedPathId = null;
   let mapFocusClusterId = null;
+  let mapStepMode = false;
+  let mapStepIndex = 0;
+  let mapStepCumulative = true;
+  let mapStepPlaying = false;
+  let mapStepOccurrenceId = null;
+  let mapStepPlayTimer = null;
   let dashboardCustomizeOpen = false;
   let manualStartLocationOverride = undefined;
   let manualEndLocationOverride = undefined;
@@ -5984,6 +5991,10 @@ export function createUI({
             mapCategoryFilter = 'all';
             mapPointTypeFilter = 'all';
             mapSelectedPathId = null;
+            mapStepMode = false;
+            mapStepIndex = 0;
+            mapStepOccurrenceId = null;
+            stopMapStepPlayback();
             mapFocusClusterId = matchedCluster?.id || null;
             routeManager.navigate('dashboard');
             rerender();
@@ -6141,6 +6152,33 @@ export function createUI({
         end: mapCustomEnd,
       },
     };
+  }
+
+  function stopMapStepPlayback() {
+    mapStepPlaying = false;
+    if (mapStepPlayTimer) {
+      clearInterval(mapStepPlayTimer);
+      mapStepPlayTimer = null;
+    }
+  }
+
+  function startMapStepPlayback(stepsCount) {
+    stopMapStepPlayback();
+    if (stepsCount <= 1) return;
+    mapStepPlaying = true;
+    mapStepPlayTimer = setInterval(() => {
+      if (destroyed || !mapStepMode || state.tab !== 'dashboard') {
+        stopMapStepPlayback();
+        return;
+      }
+      if (mapStepIndex + 1 < stepsCount) {
+        mapStepIndex += 1;
+        rerender();
+      } else {
+        stopMapStepPlayback();
+        rerender();
+      }
+    }, 1800);
   }
 
   function getDashboardCategoryFilter() {
@@ -6623,7 +6661,7 @@ export function createUI({
         const effectiveMapCat = mapCategoryFilter !== 'all'
           ? mapCategoryFilter
           : (globalCategoryFilter !== 'all' ? globalCategoryFilter : 'all');
-        const { card: mapCard } = renderActivityMapCard({
+        const { card: mapCard, model: mapCardModel } = renderActivityMapCard({
           entries: state.entries,
           categories: state.categories,
           ...getMapPeriodProps(),
@@ -6633,6 +6671,11 @@ export function createUI({
           groupPaths: mapGroupPaths,
           pathMaxGapMins: mapPathMaxGapMins,
           selectedPathId: mapSelectedPathId,
+          stepMode: mapStepMode,
+          stepIndex: mapStepIndex,
+          stepCumulative: mapStepCumulative,
+          stepPlaying: mapStepPlaying,
+          selectedOccurrenceId: mapStepOccurrenceId,
           geoTrackingEnabled: state.geoTrackingEnabled,
           mapsQuotaExceeded,
           focusClusterId: mapFocusClusterId,
@@ -6646,6 +6689,9 @@ export function createUI({
             }
             mapFocusClusterId = null;
             mapSelectedPathId = null;
+            mapStepIndex = 0;
+            mapStepOccurrenceId = null;
+            stopMapStepPlayback();
             updateUiState({
               mapPeriodFilter,
               mapCustomStart,
@@ -6658,6 +6704,9 @@ export function createUI({
             mapCustomEnd = end || null;
             mapFocusClusterId = null;
             mapSelectedPathId = null;
+            mapStepIndex = 0;
+            mapStepOccurrenceId = null;
+            stopMapStepPlayback();
             updateUiState({ mapCustomStart, mapCustomEnd });
             rerender();
           },
@@ -6665,6 +6714,9 @@ export function createUI({
             mapCategoryFilter = nextFilter || 'all';
             mapFocusClusterId = null;
             mapSelectedPathId = null;
+            mapStepIndex = 0;
+            mapStepOccurrenceId = null;
+            stopMapStepPlayback();
             updateUiState({ mapCategoryFilter });
             rerender();
           },
@@ -6672,6 +6724,9 @@ export function createUI({
             mapPointTypeFilter = nextPointType || 'all';
             mapFocusClusterId = null;
             mapSelectedPathId = null;
+            mapStepIndex = 0;
+            mapStepOccurrenceId = null;
+            stopMapStepPlayback();
             updateUiState({ mapPointTypeFilter });
             rerender();
           },
@@ -6683,24 +6738,85 @@ export function createUI({
           onToggleGroupPaths: (nextGroup) => {
             mapGroupPaths = Boolean(nextGroup);
             mapSelectedPathId = null;
+            mapStepIndex = 0;
+            mapStepOccurrenceId = null;
+            stopMapStepPlayback();
             updateUiState({ mapGroupPaths });
             rerender();
           },
           onChangePathMaxGapMins: (nextGap) => {
             mapPathMaxGapMins = Number(nextGap) || 90;
             mapSelectedPathId = null;
+            mapStepIndex = 0;
+            mapStepOccurrenceId = null;
+            stopMapStepPlayback();
             updateUiState({ mapPathMaxGapMins });
             rerender();
           },
           onSelectGroupedPath: (nextPathId) => {
             mapSelectedPathId = nextPathId || null;
             mapFocusClusterId = null;
+            mapStepIndex = 0;
+            mapStepOccurrenceId = null;
+            stopMapStepPlayback();
+            rerender();
+          },
+          onToggleStepMode: (nextStepMode) => {
+            mapStepMode = Boolean(nextStepMode);
+            mapStepIndex = 0;
+            mapFocusClusterId = null;
+            stopMapStepPlayback();
+            rerender();
+          },
+          onChangeStepIndex: (nextIndex) => {
+            mapStepIndex = Math.max(0, Number(nextIndex) || 0);
+            stopMapStepPlayback();
+            rerender();
+          },
+          onToggleStepPlay: (nextPlay) => {
+            const seq = resolveActiveStepSequence({
+              groupedPaths: mapCardModel.groupedPaths,
+              timelineSteps: mapCardModel.timelineSteps,
+              selectedPathId: mapSelectedPathId,
+              selectedOccurrenceId: mapStepOccurrenceId,
+            });
+            if (nextPlay && seq.steps.length > 1) {
+              mapStepMode = true;
+              if (mapStepIndex >= seq.steps.length - 1) {
+                mapStepIndex = 0;
+              }
+              startMapStepPlayback(seq.steps.length);
+            } else {
+              stopMapStepPlayback();
+            }
+            rerender();
+          },
+          onToggleStepCumulative: (nextCum) => {
+            mapStepCumulative = Boolean(nextCum);
+            rerender();
+          },
+          onChangeStepOccurrence: (nextOccId) => {
+            mapStepOccurrenceId = nextOccId || null;
+            mapStepIndex = 0;
+            stopMapStepPlayback();
+            rerender();
+          },
+          onStartPathStepper: (pathId) => {
+            mapSelectedPathId = pathId || null;
+            mapStepMode = true;
+            mapStepIndex = 0;
+            mapStepOccurrenceId = null;
+            mapFocusClusterId = null;
+            stopMapStepPlayback();
             rerender();
           },
           onSelectPeriodAll: () => {
             mapPeriodFilter = 'all';
             mapFocusClusterId = null;
             mapSelectedPathId = null;
+            mapStepIndex = 0;
+            mapStepOccurrenceId = null;
+            stopMapStepPlayback();
             updateUiState({ mapPeriodFilter: 'all' });
             rerender();
           },
@@ -9300,6 +9416,11 @@ export function createUI({
       mapGroupPaths = true;
       mapPathMaxGapMins = 90;
       mapSelectedPathId = null;
+      mapStepMode = false;
+      mapStepIndex = 0;
+      mapStepCumulative = true;
+      mapStepOccurrenceId = null;
+      stopMapStepPlayback();
       state.authUser = null;
       state.modal = null;
       state.editingEntryId = null;
@@ -9761,6 +9882,12 @@ export function createUI({
         pointTypeFilter: mapPointTypeFilter,
         pathMaxGapMins: mapPathMaxGapMins,
       });
+      const activeSequence = resolveActiveStepSequence({
+        groupedPaths: mapModel.groupedPaths,
+        timelineSteps: mapModel.timelineSteps,
+        selectedPathId: mapSelectedPathId,
+        selectedOccurrenceId: mapStepOccurrenceId,
+      });
       mountMapFn({
         container: mapCanvas,
         clusters: mapModel.clusters,
@@ -9769,6 +9896,11 @@ export function createUI({
         groupPaths: mapGroupPaths,
         selectedPathId: mapSelectedPathId,
         showRoutePath: mapShowRoutePath,
+        stepMode: mapStepMode,
+        stepList: activeSequence.steps,
+        activeStepIndex: mapStepIndex,
+        stepCumulative: mapStepCumulative,
+        stepColor: activeSequence.color,
         focusClusterId: mapFocusClusterId,
       });
     }
@@ -10018,6 +10150,7 @@ export function createUI({
     reconcileFromNative,
     destroy: () => {
       destroyed = true;
+      stopMapStepPlayback();
       clearInterval(ticker);
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleOnlineSync);

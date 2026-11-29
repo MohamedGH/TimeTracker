@@ -3,6 +3,7 @@ import { createUI } from '../src/ui.js';
 import { createStateManager } from '../src/core/state-manager.js';
 import {
   filterGeolocatedEntries,
+  buildGeoTimelineSteps,
   buildGroupedActivityPaths,
 } from '../src/core/geo/geo-location.js';
 import {
@@ -10,6 +11,7 @@ import {
   renderActivityMapCard,
   mountActivityMap,
   destroyActivityMap,
+  resolveActiveStepSequence,
 } from '../src/components/map/activity-map.js';
 import { normalizeUiState, DEFAULT_UI_STATE } from '../src/core/ui-state.js';
 
@@ -459,3 +461,302 @@ describe('Activity Map Period Filter & Grouped Paths UI + Google Maps Polylines'
     ui.destroy();
   });
 });
+
+describe('Step-by-step activity chaining on the Map', () => {
+  beforeEach(() => {
+    destroyActivityMap();
+    delete window.__TIME_TRACKER_ENV__;
+  });
+
+  afterEach(() => {
+    destroyActivityMap();
+    delete window.__TIME_TRACKER_ENV__;
+    vi.useRealTimers();
+  });
+
+  it('builds chronological timelineSteps and resolves grouped path vs timeline sequences cleanly', () => {
+    const entries = [
+      {
+        id: 's2',
+        activity: 'Bureau',
+        categoryId: 'informatique',
+        date: '2026-11-28',
+        start: '09:00',
+        end: '12:00',
+        mins: 180,
+        startLocation: { latitude: 48.86, longitude: 2.36 },
+        endLocation: { latitude: 48.865, longitude: 2.365 },
+      },
+      {
+        id: 's1',
+        activity: 'Marche',
+        categoryId: 'transport',
+        date: '2026-11-28',
+        start: '08:00',
+        end: '08:30',
+        mins: 30,
+        startLocation: { latitude: 48.85, longitude: 2.35 },
+        endLocation: { latitude: 48.86, longitude: 2.36 },
+      },
+    ];
+
+    const steps = buildGeoTimelineSteps(entries, CATEGORIES);
+    expect(steps).toHaveLength(2);
+    expect(steps[0].stepNumber).toBe(1);
+    expect(steps[0].activity).toBe('Marche');
+    expect(steps[0].pathThroughStep).toHaveLength(2);
+    expect(steps[1].stepNumber).toBe(2);
+    expect(steps[1].activity).toBe('Bureau');
+    // Cumulative path chains step 1 -> step 2 (deduplicating matching transition point)
+    expect(steps[1].pathThroughStep).toHaveLength(3);
+    expect(steps[1].stepSegmentPath).toHaveLength(2);
+
+    const grouped = buildGroupedActivityPaths(entries, CATEGORIES, { maxGapMins: 90 });
+    expect(grouped).toHaveLength(1);
+    const seqGrouped = resolveActiveStepSequence({
+      groupedPaths: grouped,
+      timelineSteps: steps,
+      selectedPathId: grouped[0].id,
+    });
+    expect(seqGrouped.source).toBe('groupedPath');
+    expect(seqGrouped.steps.map(s => s.activity)).toEqual(['Marche', 'Bureau']);
+
+    const seqTimeline = resolveActiveStepSequence({
+      groupedPaths: grouped,
+      timelineSteps: steps,
+      selectedPathId: null,
+    });
+    expect(seqTimeline.source).toBe('timeline');
+    expect(seqTimeline.steps).toHaveLength(2);
+  });
+
+  it('mounts numbered step pins and cumulative vs single-step polylines on Google Maps in stepMode', async () => {
+    window.__TIME_TRACKER_ENV__ = { GOOGLE_MAPS_API_KEY: 'AIzaMockKey' };
+
+    const pinInstances = [];
+    const polylineInstances = [];
+    const infoWindowInstances = [];
+
+    class FakeMap {
+      constructor(container, options) {
+        this.options = options;
+        this.zoom = options.zoom;
+        this.panTo = vi.fn();
+        this.setZoom = vi.fn(z => { this.zoom = z; });
+        this.getZoom = vi.fn(() => this.zoom);
+        this.fitBounds = vi.fn();
+      }
+    }
+    class FakeInfoWindow {
+      constructor() {
+        this.setHeaderContent = vi.fn();
+        this.setContent = vi.fn();
+        this.open = vi.fn();
+        this.close = vi.fn();
+        infoWindowInstances.push(this);
+      }
+    }
+    class FakePinElement {
+      constructor(options) {
+        this.options = options;
+        pinInstances.push(this);
+      }
+    }
+    class FakeAdvancedMarkerElement {
+      constructor(options) {
+        this.map = options.map;
+        this.append = vi.fn();
+        this.replaceChildren = vi.fn();
+        this.addListener = vi.fn();
+      }
+    }
+    class FakePolyline {
+      constructor(options) {
+        this.options = options;
+        this.setMap = vi.fn();
+        polylineInstances.push(this);
+      }
+    }
+    class FakeLatLngBounds {
+      constructor() { this.points = []; }
+      extend(pt) { this.points.push(pt); }
+    }
+
+    const entries = [
+      {
+        id: 'step-1',
+        activity: 'Marche',
+        categoryId: 'transport',
+        date: '2026-11-28',
+        start: '08:00',
+        end: '08:30',
+        mins: 30,
+        startLocation: { latitude: 48.85, longitude: 2.35 },
+        endLocation: { latitude: 48.86, longitude: 2.36 },
+      },
+      {
+        id: 'step-2',
+        activity: 'Bureau',
+        categoryId: 'informatique',
+        date: '2026-11-28',
+        start: '08:40',
+        end: '12:00',
+        mins: 200,
+        startLocation: { latitude: 48.86, longitude: 2.36 },
+        endLocation: { latitude: 48.87, longitude: 2.37 },
+      },
+    ];
+
+    const { card, model } = renderActivityMapCard({
+      entries,
+      categories: CATEGORIES,
+      periodFilter: 'all',
+      stepMode: true,
+      stepIndex: 0,
+      stepCumulative: true,
+    });
+    expect(card.querySelector('[data-map-stepper="true"]')).toBeTruthy();
+
+    const container = card.querySelector('[data-activity-map-canvas="true"]');
+    const controller = await mountActivityMap({
+      container,
+      clusters: model.clusters,
+      stepMode: true,
+      stepList: model.timelineSteps,
+      activeStepIndex: 0,
+      stepCumulative: true,
+      loadLibrariesFn: async () => ({
+        coreLib: { LatLngBounds: FakeLatLngBounds },
+        mapsLib: { Map: FakeMap, InfoWindow: FakeInfoWindow, Polyline: FakePolyline },
+        markerLib: { AdvancedMarkerElement: FakeAdvancedMarkerElement, PinElement: FakePinElement },
+      }),
+    });
+
+    expect(controller).toBeTruthy();
+    // Initial numbered pins (1 & 2) + applyStepVisuals update
+    const glyphs = pinInstances.map(p => p.options.glyphText);
+    expect(glyphs).toContain('1');
+    expect(glyphs).toContain('2');
+    expect(infoWindowInstances[0].open).toHaveBeenCalled();
+
+    // Advance to step 2 cumulatively -> active chained polyline covers all 3 points
+    controller.focusStep(1, { cumulative: true });
+    const latestActiveLine = polylineInstances[polylineInstances.length - 1];
+    expect(latestActiveLine.options.path).toHaveLength(3);
+
+    // Switch to non-cumulative -> active polyline covers only step 2's 2 points
+    controller.focusStep(1, { cumulative: false });
+    const singleStepLine = polylineInstances[polylineInstances.length - 1];
+    expect(singleStepLine.options.path).toHaveLength(2);
+
+    destroyActivityMap();
+  });
+
+  it('supports stepping through timeline or grouped path occurrences interactively in Dashboard UI', async () => {
+    const entries = [
+      // Day 1: Marche -> Bureau
+      {
+        id: 'd1-1',
+        activity: 'Marche',
+        categoryId: 'transport',
+        date: '2026-11-26',
+        start: '08:00',
+        end: '08:30',
+        mins: 30,
+        startLocation: { latitude: 48.85, longitude: 2.35 },
+        endLocation: { latitude: 48.86, longitude: 2.36 },
+      },
+      {
+        id: 'd1-2',
+        activity: 'Bureau',
+        categoryId: 'informatique',
+        date: '2026-11-26',
+        start: '08:40',
+        end: '12:00',
+        mins: 200,
+        startLocation: { latitude: 48.861, longitude: 2.361 },
+        endLocation: { latitude: 48.866, longitude: 2.366 },
+      },
+      // Day 2: Marche -> Bureau
+      {
+        id: 'd2-1',
+        activity: 'Marche',
+        categoryId: 'transport',
+        date: '2026-11-27',
+        start: '08:15',
+        end: '08:45',
+        mins: 30,
+        startLocation: { latitude: 48.85, longitude: 2.35 },
+        endLocation: { latitude: 48.86, longitude: 2.36 },
+      },
+      {
+        id: 'd2-2',
+        activity: 'Bureau',
+        categoryId: 'informatique',
+        date: '2026-11-27',
+        start: '09:00',
+        end: '12:15',
+        mins: 195,
+        startLocation: { latitude: 48.861, longitude: 2.361 },
+        endLocation: { latitude: 48.866, longitude: 2.366 },
+      },
+    ];
+
+    window.__TIME_TRACKER_ENV__ = { GOOGLE_MAPS_API_KEY: 'AIzaMockKey' };
+    const mountMapFn = vi.fn().mockResolvedValue(null);
+    const { root, ui } = mountUI({
+      tab: 'dashboard',
+      period: 'all',
+      entries,
+    }, { mountMapFn });
+
+    // Toggle step-by-step mode on full timeline (4 steps)
+    const stepToggle = root.querySelector('[data-behavior-target="map-step-mode-toggle"]');
+    expect(stepToggle).toBeTruthy();
+    stepToggle.click();
+    await flushAsync();
+
+    expect(root.querySelector('[data-map-stepper="true"]')).toBeTruthy();
+    expect(root.querySelector('.activity-map-stepper-current').textContent).toContain('Étape 1 / 4 · Marche');
+    expect(mountMapFn.mock.calls.at(-1)[0]).toMatchObject({
+      stepMode: true,
+      activeStepIndex: 0,
+      stepCumulative: true,
+    });
+
+    // Click Suivant
+    root.querySelector('[data-behavior-target="map-step-next"]').click();
+    await flushAsync();
+    expect(root.querySelector('.activity-map-stepper-current').textContent).toContain('Étape 2 / 4 · Bureau');
+
+    // Jump via step chip #3 (index 2)
+    root.querySelectorAll('[data-behavior-target="map-step-chip"]')[2].click();
+    await flushAsync();
+    expect(root.querySelector('.activity-map-stepper-current').textContent).toContain('Étape 3 / 4 · Marche');
+
+    // Toggle cumulative vs single step
+    root.querySelector('[data-behavior-target="map-step-cumulative-toggle"]').click();
+    await flushAsync();
+    expect(root.querySelector('[data-behavior-target="map-step-cumulative-toggle"]').textContent).toBe('Étape seule');
+
+    // Click "Suivre ▶" on the grouped path ("Marche → Bureau", 2 occurrences)
+    root.querySelector('[data-behavior-target="map-grouped-path-play"]').click();
+    await flushAsync();
+    expect(root.querySelector('.activity-map-stepper-title').textContent).toContain('Parcours : Marche → Bureau');
+    expect(root.querySelector('.activity-map-stepper-current').textContent).toContain('Étape 1 / 2 · Marche');
+
+    // Occurrence selector is visible because there are 2 days
+    const occSelect = root.querySelector('[data-behavior-target="map-step-occurrence-select"]');
+    expect(occSelect).toBeTruthy();
+    expect(occSelect.options).toHaveLength(2);
+    occSelect.selectedIndex = 1;
+    occSelect.value = occSelect.options[1].value;
+    occSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushAsync();
+    expect(root.querySelector('.activity-map-stepper-meta').textContent).toContain('2026-11-26');
+
+    ui.destroy();
+    delete window.__TIME_TRACKER_ENV__;
+  });
+});
+
