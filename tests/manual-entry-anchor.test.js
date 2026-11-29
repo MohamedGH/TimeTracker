@@ -193,4 +193,44 @@ describe('Manual entry chronological anchoring & auto-chain option', () => {
     ui2.destroy();
     root2.remove();
   });
+
+  it('ignores appUsage entries when resolving the chronological last entry in domain and UI chaining', async () => {
+    const d = today();
+    const mixedEntries = [
+      { id: 'work-1', activity: 'Développement', categoryId: 'travail', date: d, start: '09:00', end: '11:00', mins: 120 },
+      { id: 'app-usage-later', activity: 'Temps passé sur TimeTracker', categoryId: 'autre', date: d, start: '11:00', end: '18:30', mins: 450, appUsage: true },
+    ];
+
+    const last = getChronologicalLastEntry(mixedEntries);
+    expect(last?.entry.id).toBe('work-1');
+    expect(last?.bounds.endTime).toBe('11:00');
+
+    const appState = await createAppState();
+    appState.state.entries = mixedEntries;
+    appState.state.uiState = mergeUiState(appState.state.uiState, { manualAutoChainLastEnd: true, entryFormMode: 'manual' });
+    await appState.persist();
+
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const ui = createUI({
+      root,
+      state: appState.state,
+      stateManager: appState.stateManager,
+      persist: () => appState.persist(),
+    });
+
+    await vi.waitFor(() => {
+      const form = root.querySelector('form.entry-form');
+      expect(form).toBeTruthy();
+      // Default start chains to 11:00 (Développement), ignoring the 18:30 appUsage entry
+      expect(form.querySelector('[data-behavior-field="start"]').value).toBe('11:00');
+      const anchorSelect = form.querySelector('[data-behavior-field="manual-anchor-entry"]');
+      expect(anchorSelect.options.length).toBe(1);
+      expect(anchorSelect.value).toBe('work-1');
+    });
+
+    ui.destroy();
+    root.remove();
+  });
 });
+

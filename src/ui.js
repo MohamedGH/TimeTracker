@@ -4469,8 +4469,12 @@ export function createUI({
     const chronologicalRefs = sortEntriesChronologically(state.entries, {
       descending: true,
       excludeId: old?.id || null,
+      excludeAppUsage: true,
     });
-    const lastChrono = getChronologicalLastEntry(state.entries, { excludeId: old?.id || null });
+    const lastChrono = getChronologicalLastEntry(state.entries, {
+      excludeId: old?.id || null,
+      excludeAppUsage: true,
+    });
     const autoChainEnabled = !isEditing && Boolean(state.uiState?.manualAutoChainLastEnd);
     const targetEditingId = old?.id || null;
     if (manualDurationEditingId !== targetEditingId) {

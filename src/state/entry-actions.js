@@ -364,11 +364,15 @@ export function splitTimeEntryState(
  * Sorts valid recorded entries chronologically by resolved end timestamp (then start timestamp).
  * Pure function: (entries, options?) -> Array<{ entry, bounds }>
  */
-export function sortEntriesChronologically(entries = [], { descending = false, excludeId = null } = {}) {
+export function sortEntriesChronologically(
+  entries = [],
+  { descending = false, excludeId = null, excludeAppUsage = false } = {}
+) {
   const safeEntries = Array.isArray(entries) ? entries : [];
   const items = [];
   for (const entry of safeEntries) {
     if (!entry || (excludeId && entry.id === excludeId)) continue;
+    if (excludeAppUsage && entry.appUsage === true) continue;
     const bounds = resolveEntryTimeBounds(entry);
     if (!bounds.valid) continue;
     items.push({ entry, bounds });
@@ -384,10 +388,18 @@ export function sortEntriesChronologically(entries = [], { descending = false, e
 
 /**
  * Returns the chronologically latest recorded entry and its resolved time bounds, or null if none.
+ * Excludes automatic app-usage tracking entries (`appUsage: true`) by default.
  * Pure function: (entries, options?) -> { entry, bounds } | null
  */
-export function getChronologicalLastEntry(entries = [], { excludeId = null } = {}) {
-  const sorted = sortEntriesChronologically(entries, { descending: true, excludeId });
+export function getChronologicalLastEntry(
+  entries = [],
+  { excludeId = null, excludeAppUsage = true } = {}
+) {
+  const sorted = sortEntriesChronologically(entries, {
+    descending: true,
+    excludeId,
+    excludeAppUsage,
+  });
   return sorted[0] || null;
 }
 
