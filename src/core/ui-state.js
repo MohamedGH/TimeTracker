@@ -14,6 +14,8 @@ export const VALID_ENTRY_MODES = Object.freeze(['timer', 'manual']);
 export const VALID_MAP_POINT_TYPES = Object.freeze(['all', 'start', 'end']);
 export const VALID_SYNC_TABS = Object.freeze(['drive', 'p2p']);
 export const VALID_CATEGORY_FILTERS = Object.freeze(['all', 'roots', 'children']);
+export const VALID_EXPORT_FORMATS = Object.freeze(['json', 'csv']);
+export const VALID_EXPORT_DESTINATIONS = Object.freeze(['picker', 'directory', 'download', 'share', 'clipboard']);
 
 export const DEFAULT_UI_STATE = Object.freeze({
   tab: DEFAULT_ROUTE,
@@ -35,6 +37,8 @@ export const DEFAULT_UI_STATE = Object.freeze({
   categoryColorFilter: null,
   dashboardCategoryFilter: 'all',
   dashboardConfig: createDefaultDashboardConfig(),
+  exportFormat: 'json',
+  exportDestination: null,
 });
 
 /**
@@ -114,6 +118,12 @@ export function normalizeUiState(raw = null) {
     ? src.dashboardCategoryFilter
     : DEFAULT_UI_STATE.dashboardCategoryFilter;
   const dashboardConfig = normalizeDashboardConfig(src.dashboardConfig);
+  const exportFormat = VALID_EXPORT_FORMATS.includes(src.exportFormat)
+    ? src.exportFormat
+    : DEFAULT_UI_STATE.exportFormat;
+  const exportDestination = VALID_EXPORT_DESTINATIONS.includes(src.exportDestination)
+    ? src.exportDestination
+    : DEFAULT_UI_STATE.exportDestination;
 
   return {
     tab,
@@ -135,6 +145,8 @@ export function normalizeUiState(raw = null) {
     categoryColorFilter,
     dashboardCategoryFilter,
     dashboardConfig,
+    exportFormat,
+    exportDestination,
   };
 }
 

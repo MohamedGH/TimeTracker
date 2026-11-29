@@ -2,7 +2,13 @@ import { formatCategoryPath, getDescendants } from './core/category-tree.js';
 import { createTimeEntry } from './core/time-entry.js';
 import { createActiveTimer, elapsedSeconds, elapsedMinutes } from './core/timer.js';
 import { today } from './core/time.js';
-import { buildExportPayload, parseImportPayload } from './core/import-export.js';
+import {
+  buildExportPayload,
+  buildExportCsv,
+  parseImportPayload,
+  sanitizeExportFilename,
+  executeExport,
+} from './core/import-export.js';
 import { renderCharts, destroyCharts } from './charts/dashboard.js';
 import { clearAllData } from './core/storage.js';
 import { DEFAULT_CATEGORIES } from './core/model.js';
@@ -369,6 +375,8 @@ export function createUI({
   let activitySearchQuery = '';
   let savedActivitiesFilterQuery = '';
   const collapsedActivityIds = new Set();
+  let exportDirectoryHandle = null;
+  let lastExportMeta = null;
   let lastCompletedEndPrompt = null;
   let appUsageConfigOpen = false;
   let lastAppUsageInteractionTs = 0;
@@ -6399,6 +6407,228 @@ export function createUI({
       return overlay;
     }
 
+    if (m.type === 'export-options') {
+      const hasSavePicker = typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function';
+      const hasDirPicker = typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
+      const hasShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+      const hasClipboard = typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function';
+
+      const box = node('div', 'modal-box export-options-modal');
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', 'Exporter les données');
+
+      const head = node('div', 'modal-head');
+      const title = node('h2', 'card-title', 'Exporter les données');
+      const close = button('×', 'modal-close', 'modal-close');
+      close.onclick = closeModal;
+      head.append(title, close);
+      box.appendChild(head);
+
+      box.appendChild(
+        node(
+          'p',
+          'muted export-summary-line',
+          `${state.entries.length} session${state.entries.length > 1 ? 's' : ''} · ${state.activities.length} activité${state.activities.length > 1 ? 's' : ''} · ${state.categories.length} catégorie${state.categories.length > 1 ? 's' : ''}`
+        )
+      );
+
+      const form = node('form', 'export-options-form');
+      form.dataset.behaviorForm = 'export-form';
+
+      const formatWrap = node('div', 'field');
+      formatWrap.appendChild(label('Format'));
+      const formatSelect = document.createElement('select');
+      formatSelect.dataset.behaviorField = 'export-format';
+      const jsonOpt = document.createElement('option');
+      jsonOpt.value = 'json';
+      jsonOpt.textContent = 'JSON — Sauvegarde complète (réimportable)';
+      const csvOpt = document.createElement('option');
+      csvOpt.value = 'csv';
+      csvOpt.textContent = 'CSV — Sessions uniquement (tableur)';
+      formatSelect.append(jsonOpt, csvOpt);
+      formatSelect.value = m.format === 'csv' ? 'csv' : 'json';
+      formatWrap.appendChild(formatSelect);
+
+      const filenameField = input(
+        'Nom du fichier',
+        'text',
+        m.filename || sanitizeExportFilename('', formatSelect.value, today()),
+        true,
+        'export-filename'
+      );
+
+      formatSelect.onchange = () => {
+        const nextFmt = formatSelect.value === 'csv' ? 'csv' : 'json';
+        m.format = nextFmt;
+        filenameField.input.value = sanitizeExportFilename(filenameField.input.value, nextFmt, today());
+        m.filename = filenameField.input.value;
+      };
+      filenameField.input.oninput = () => {
+        m.filename = filenameField.input.value;
+      };
+
+      const destField = node('div', 'field');
+      destField.appendChild(label('Où enregistrer'));
+      const destList = node('div', 'export-destination-list');
+      destList.setAttribute('role', 'radiogroup');
+      destList.setAttribute('aria-label', 'Où enregistrer');
+
+      const destinations = [];
+      if (hasSavePicker) {
+        destinations.push({
+          id: 'picker',
+          title: 'Choisir l’emplacement sur l’appareil',
+          desc: 'Ouvre la fenêtre « Enregistrer sous » pour choisir le dossier et le nom',
+        });
+      }
+      if (hasDirPicker) {
+        destinations.push({
+          id: 'directory',
+          title: 'Dossier personnalisé sur l’appareil',
+          desc: exportDirectoryHandle
+            ? `Dossier prêt : ${exportDirectoryHandle.name}`
+            : 'Choisissez un dossier cible pour enregistrer directement',
+          hasDirectoryPicker: true,
+        });
+      }
+      destinations.push({
+        id: 'download',
+        title: 'Téléchargement du navigateur',
+        desc: 'Enregistre dans le dossier Téléchargements (ou demande selon les réglages)',
+      });
+      if (hasShare) {
+        destinations.push({
+          id: 'share',
+          title: 'Partager / Enregistrer vers une app',
+          desc: 'Envoyer vers Fichiers, Drive, iCloud, e-mail…',
+        });
+      }
+      if (hasClipboard) {
+        destinations.push({
+          id: 'clipboard',
+          title: 'Copier dans le presse-papiers',
+          desc: 'Copie le contenu exporté pour le coller où vous voulez',
+        });
+      }
+
+      let selectedDest = destinations.some(d => d.id === m.destination)
+        ? m.destination
+        : (hasSavePicker ? 'picker' : 'download');
+
+      const radioInputs = new Map();
+      let dirSubEl = null;
+      let dirPickBtn = null;
+
+      const pickDirectory = async () => {
+        if (!hasDirPicker) return false;
+        try {
+          const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+          exportDirectoryHandle = handle;
+          selectedDest = 'directory';
+          m.destination = 'directory';
+          const dirRadio = radioInputs.get('directory');
+          if (dirRadio) dirRadio.checked = true;
+          if (dirSubEl) dirSubEl.textContent = `Dossier prêt : ${handle.name || 'Dossier choisi'}`;
+          if (dirPickBtn) dirPickBtn.textContent = 'Changer de dossier';
+          return true;
+        } catch (err) {
+          if (err?.name === 'AbortError') return false;
+          if (err?.name === 'SecurityError' || err?.name === 'NotAllowedError') {
+            errorManager.handleError(
+              new Error('Le sélecteur de dossier système est bloqué dans cet aperçu. Utilisez le téléchargement navigateur ou ouvrez l’application dans un onglet dédié.'),
+              'export'
+            );
+            return false;
+          }
+          errorManager.handleError(err, 'export');
+          return false;
+        }
+      };
+
+      for (const opt of destinations) {
+        const rowLabel = document.createElement('label');
+        rowLabel.className = 'export-destination-option';
+        rowLabel.dataset.exportDestinationOption = opt.id;
+
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'export-destination';
+        radio.value = opt.id;
+        radio.checked = opt.id === selectedDest;
+        radio.dataset.behaviorField = 'export-destination';
+        radio.onchange = () => {
+          if (radio.checked) {
+            selectedDest = opt.id;
+            m.destination = opt.id;
+          }
+        };
+        radioInputs.set(opt.id, radio);
+
+        const textWrap = node('div', 'export-destination-text');
+        textWrap.appendChild(node('strong', 'export-destination-title', opt.title));
+        const subEl = node('span', 'muted export-destination-desc', opt.desc);
+        textWrap.appendChild(subEl);
+
+        if (opt.hasDirectoryPicker) {
+          dirSubEl = subEl;
+          const dirActions = node('div', 'export-directory-actions');
+          dirPickBtn = button(
+            exportDirectoryHandle ? 'Changer de dossier' : 'Choisir un dossier…',
+            'small secondary',
+            'export-pick-directory'
+          );
+          dirPickBtn.type = 'button';
+          dirPickBtn.onclick = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            pickDirectory();
+          };
+          dirActions.appendChild(dirPickBtn);
+          textWrap.appendChild(dirActions);
+        }
+
+        rowLabel.append(radio, textWrap);
+        destList.appendChild(rowLabel);
+      }
+
+      destField.appendChild(destList);
+
+      const actionsRow = node('div', 'export-modal-actions');
+      const confirmBtn = button('Exporter', 'primary', 'export-confirm');
+      confirmBtn.type = 'submit';
+      const cancelBtn = button('Annuler', 'secondary', 'export-cancel');
+      cancelBtn.type = 'button';
+      cancelBtn.onclick = closeModal;
+      actionsRow.append(cancelBtn, confirmBtn);
+
+      form.append(formatWrap, filenameField.wrap, destField, actionsRow);
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const finalFormat = formatSelect.value === 'csv' ? 'csv' : 'json';
+        const finalFilename = sanitizeExportFilename(filenameField.input.value, finalFormat, today());
+        if (selectedDest === 'directory' && !exportDirectoryHandle) {
+          const picked = await pickDirectory();
+          if (!picked) return;
+        }
+        confirmBtn.disabled = true;
+        try {
+          await performDataExport({
+            filename: finalFilename,
+            format: finalFormat,
+            destination: selectedDest,
+          });
+        } finally {
+          confirmBtn.disabled = false;
+        }
+      };
+
+      box.appendChild(form);
+      overlay.appendChild(box);
+      isolateModalEvents(overlay, box, { onBackdropClose: closeModal });
+      return overlay;
+    }
+
     if (m.type === 'dashboard-widget-editor') {
       const config = getDashboardConfig();
       const existing = m.mode === 'edit' ? config.widgets.find(w => w.id === m.widgetId) : null;
@@ -6846,7 +7076,7 @@ export function createUI({
     const imp = button('Importer un fichier', undefined, 'data-import');
     const clear = button('Effacer toutes les données', 'danger', 'data-clear');
 
-    exp.onclick = exportData;
+    exp.onclick = openExportModal;
     imp.onclick = () => {
       const file = document.createElement('input');
       file.type = 'file';
@@ -6866,6 +7096,15 @@ export function createUI({
     }
 
     c.appendChild(row);
+    if (lastExportMeta?.locationLabel) {
+      c.appendChild(
+        node(
+          'p',
+          'muted data-last-export-note',
+          `Dernier export : ${lastExportMeta.locationLabel}`
+        )
+      );
+    }
     c.appendChild(renderGeoOptInControl());
 
     const appUsageDataRow = node('div', 'geo-consent-row app-usage-data-row');
@@ -7896,21 +8135,99 @@ export function createUI({
     }
   }
 
-  function exportData() {
-    const payload = buildExportPayload({
-      entries: state.entries,
-      savedActivities: state.activities,
-      categories: state.categories,
-      activityTemplates: state.activityTemplates || [],
-    });
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `carnet-du-temps-${today()}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 0);
-    trackEvent('data_exported', dataExportedPayload({ entryCount: state.entries.length, categoryCount: state.categories.length }));
-    errorManager.notifySuccess('Sauvegarde exportée avec succès.');
+  function openExportModal() {
+    const hasSavePicker = typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function';
+    const hasDirPicker = typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
+    const preferredFormat = state.uiState?.exportFormat === 'csv' ? 'csv' : 'json';
+    const savedDest = state.uiState?.exportDestination;
+    let preferredDest = hasSavePicker ? 'picker' : 'download';
+    if (savedDest === 'download' || savedDest === 'clipboard') {
+      preferredDest = savedDest;
+    } else if (savedDest === 'picker' && hasSavePicker) {
+      preferredDest = 'picker';
+    } else if (savedDest === 'directory' && hasDirPicker) {
+      preferredDest = 'directory';
+    } else if (savedDest === 'share' && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      preferredDest = 'share';
+    }
+    state.modal = {
+      type: 'export-options',
+      format: preferredFormat,
+      destination: preferredDest,
+      filename: sanitizeExportFilename('', preferredFormat, today()),
+    };
+    state.error = null;
+    rerender();
+  }
+
+  async function performDataExport({
+    filename,
+    format = 'json',
+    destination = 'download',
+  } = {}) {
+    try {
+      const safeFormat = format === 'csv' ? 'csv' : 'json';
+      const safeFilename = sanitizeExportFilename(filename, safeFormat, today());
+      let content;
+      let mimeType;
+      if (safeFormat === 'csv') {
+        content = buildExportCsv({
+          entries: state.entries,
+          categories: state.categories,
+        });
+        mimeType = 'text/csv;charset=utf-8';
+      } else {
+        const payload = buildExportPayload({
+          entries: state.entries,
+          savedActivities: state.activities,
+          categories: state.categories,
+          activityTemplates: state.activityTemplates || [],
+        });
+        content = JSON.stringify(payload, null, 2);
+        mimeType = 'application/json';
+      }
+
+      const result = await executeExport({
+        content,
+        filename: safeFilename,
+        format: safeFormat,
+        mimeType,
+        destination,
+        directoryHandle: exportDirectoryHandle,
+      });
+
+      if (result.status === 'cancelled') {
+        errorManager.notifyInfo('Exportation annulée.');
+        return result;
+      }
+
+      updateUiState({
+        exportFormat: safeFormat,
+        exportDestination: result.destination,
+      });
+      lastExportMeta = {
+        filename: result.filename,
+        locationLabel: result.locationLabel,
+        at: new Date().toISOString(),
+      };
+      state.modal = null;
+      trackEvent(
+        'data_exported',
+        dataExportedPayload({ entryCount: state.entries.length, categoryCount: state.categories.length })
+      );
+      if (result.fallbackFrom === 'picker') {
+        errorManager.notifySuccess(
+          `Téléchargement lancé : « ${result.filename} » (sélecteur système indisponible dans cet aperçu).`
+        );
+      } else {
+        errorManager.notifySuccess(`Sauvegarde exportée : ${result.locationLabel}`);
+      }
+      rerender();
+      return result;
+    } catch (err) {
+      errorManager.handleError(err, 'export');
+      return { status: 'error', error: err };
+    }
   }
 
   async function importData(input) {
