@@ -3993,7 +3993,7 @@ export function createUI({
     catField.select.dataset.behaviorTarget = 'app-usage-category-select';
 
     const idleWrap = node('div', 'field');
-    idleWrap.appendChild(label('Mise en veille après inactivité'));
+    idleWrap.appendChild(label('Délai de mise en veille (inactivité)'));
     const idleSelect = document.createElement('select');
     idleSelect.dataset.behaviorTarget = 'app-usage-idle-select';
     const idlePresets = [
@@ -4023,7 +4023,7 @@ export function createUI({
     idleWrap.appendChild(idleSelect);
 
     const minInputWrap = node('div', 'field');
-    minInputWrap.appendChild(label('Interactions continues requises'));
+    minInputWrap.appendChild(label('Délai d’activation (interactions continues)'));
     const minInputSelect = document.createElement('select');
     minInputSelect.dataset.behaviorTarget = 'app-usage-min-input-select';
     const minInputPresets = [
