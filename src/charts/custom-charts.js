@@ -709,16 +709,30 @@ function renderDataTable(container, dataset) {
   table.appendChild(thead);
 
   const tbody = document.createElement('tbody');
-  items.slice(0, 14).forEach((item, idx) => {
+  const visibleItems = items.slice(0, 40);
+  visibleItems.forEach((item, idx) => {
     const tr = document.createElement('tr');
 
     const tdLabel = document.createElement('td');
+    const labelWrap = document.createElement('div');
+    labelWrap.className = 'custom-chart-table-label';
     const dot = document.createElement('span');
     dot.className = 'custom-chart-legend-dot';
     dot.style.background = pickColor(item, idx);
+    const nameStack = document.createElement('div');
+    nameStack.className = 'custom-chart-table-names';
     const txt = document.createElement('span');
+    txt.className = 'custom-chart-table-main';
     txt.textContent = item.fullLabel || item.label;
-    tdLabel.append(dot, txt);
+    nameStack.appendChild(txt);
+    if (item.subLabel) {
+      const sub = document.createElement('span');
+      sub.className = 'custom-chart-table-sub';
+      sub.textContent = item.subLabel;
+      nameStack.appendChild(sub);
+    }
+    labelWrap.append(dot, nameStack);
+    tdLabel.appendChild(labelWrap);
 
     const tdMins = document.createElement('td');
     tdMins.className = 'is-num';
@@ -741,6 +755,41 @@ function renderDataTable(container, dataset) {
   });
 
   table.appendChild(tbody);
+
+  const totalMins = items.reduce((s, d) => s + Math.max(0, Number(d.minutes) || 0), 0);
+  const totalCount = items.reduce((s, d) => s + Math.max(0, Number(d.count) || 0), 0);
+  const overallAvg = totalCount > 0 ? Math.round(totalMins / totalCount) : 0;
+  const formatTableMins = (mins) => {
+    const rounded = Math.max(0, Math.round(mins));
+    const h = Math.floor(rounded / 60);
+    const m = rounded % 60;
+    if (h === 0) return `${m} min`;
+    if (m === 0) return `${h} h`;
+    return `${h} h ${String(m).padStart(2, '0')}`;
+  };
+
+  const tfoot = document.createElement('tfoot');
+  const footRow = document.createElement('tr');
+  const ftLabel = document.createElement('td');
+  ftLabel.textContent = items.length > visibleItems.length
+    ? `Total (${visibleItems.length}/${items.length} affichés)`
+    : `Total (${items.length})`;
+  const ftMins = document.createElement('td');
+  ftMins.className = 'is-num';
+  ftMins.textContent = formatTableMins(totalMins);
+  const ftCount = document.createElement('td');
+  ftCount.className = 'is-num';
+  ftCount.textContent = String(totalCount);
+  const ftAvg = document.createElement('td');
+  ftAvg.className = 'is-num';
+  ftAvg.textContent = formatTableMins(overallAvg);
+  const ftShare = document.createElement('td');
+  ftShare.className = 'is-num';
+  ftShare.textContent = '100.0%';
+  footRow.append(ftLabel, ftMins, ftCount, ftAvg, ftShare);
+  tfoot.appendChild(footRow);
+  table.appendChild(tfoot);
+
   wrap.appendChild(table);
   container.appendChild(wrap);
 }

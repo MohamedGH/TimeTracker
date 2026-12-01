@@ -1,6 +1,13 @@
 import { formatCategoryPath, getDescendants } from './core/category-tree.js';
 import { createTimeEntry } from './core/time-entry.js';
-import { createActiveTimer, elapsedSeconds, elapsedMinutes } from './core/timer.js';
+import {
+  createActiveTimer,
+  createDelayedStartFields,
+  shiftActiveTimerStart,
+  formatDelayLabel,
+  elapsedSeconds,
+  elapsedMinutes,
+} from './core/timer.js';
 import { today } from './core/time.js';
 import {
   buildExportPayload,
@@ -67,6 +74,8 @@ import {
   calculateDashboardStats,
   filterEntriesByPeriod,
   filterEntriesByCategorySubtree,
+  filterEntriesByActivity,
+  collectAvailableActivities,
   formatDuration,
 } from './core/statistics.js';
 import {
@@ -402,6 +411,7 @@ export function createUI({
   let todaySummaryExpanded = false;
   let entriesDateFilter = 'all'; // 'all' | 'today' | '7d'
   let entriesCategoryFilter = 'all';
+  let entriesActivityFilter = 'all';
   let entriesSearchQuery = '';
   let entriesShowAllUnfiltered = false;
   const selectedEntryIds = new Set();
@@ -469,7 +479,14 @@ export function createUI({
         : null;
     } else if (state.appUsageConfig.enabled) {
       state.appUsageSession = existingAppSession
-        ? { ...existingAppSession, lastTickTs: nowStartupTs, lastActiveTs: nowStartupTs, idlePaused: false }
+        ? {
+            ...existingAppSession,
+            lastTickTs: nowStartupTs,
+            idlePaused: false,
+            inputStreakStartTs: null,
+            lastInputTs: null,
+            inputConfirmed: false,
+          }
         : startAppUsageSession({ nowTs: nowStartupTs, date: todayStartup, startTime: nowTime() });
     } else {
       state.appUsageSession = existingAppSession;
@@ -901,6 +918,7 @@ export function createUI({
     if (!config?.enabled) return 'Désactivé';
     if (session?.isPaused) return 'En pause';
     if (session?.idlePaused) return 'Inactif (veille)';
+    if (!session?.inputConfirmed) return 'En attente d’inputs (≥ 5 s)';
     return 'Actif';
   }
 
@@ -920,6 +938,7 @@ export function createUI({
     if (statusEl) {
       statusEl.textContent = getAppUsageStatusText(cfg, session);
       statusEl.classList.toggle('is-paused', Boolean(session?.isPaused || session?.idlePaused));
+      statusEl.classList.toggle('is-waiting', Boolean(!session?.isPaused && !session?.idlePaused && !session?.inputConfirmed));
     }
 
     const commitBtn = root.querySelector('[data-behavior-target="app-usage-commit"]');
@@ -1014,10 +1033,25 @@ export function createUI({
     if (enabled) {
       const existing = normalizeAppUsageSession(state.appUsageSession);
       state.appUsageSession = existing && existing.date === today()
-        ? { ...existing, lastTickTs: nowTs, lastActiveTs: nowTs, isPaused: false, idlePaused: false }
+        ? {
+            ...existing,
+            lastTickTs: nowTs,
+            isPaused: false,
+            idlePaused: false,
+            inputStreakStartTs: null,
+            lastInputTs: null,
+            inputConfirmed: false,
+          }
         : startAppUsageSession({ nowTs, date: today(), startTime: nowTime() });
     } else if (state.appUsageSession) {
-      state.appUsageSession = { ...state.appUsageSession, isPaused: true, idlePaused: false };
+      state.appUsageSession = {
+        ...state.appUsageSession,
+        isPaused: true,
+        idlePaused: false,
+        inputStreakStartTs: null,
+        lastInputTs: null,
+        inputConfirmed: false,
+      };
     }
 
     dispatchStateAction(() => _stateManager?.actions?.setAppUsageConfig?.(nextConfig));
@@ -2243,8 +2277,9 @@ export function createUI({
       ticker = setInterval(() => {
         const nowMs = Date.now();
         if (state.activeTimer) {
-          const c = root.querySelector('[data-timer-clock]');
-          if (c) c.textContent = clock(elapsedSeconds(state.activeTimer, nowMs));
+          root.querySelectorAll('[data-timer-clock]').forEach((el) => {
+            el.textContent = clock(elapsedSeconds(state.activeTimer, nowMs));
+          });
         }
         const asyncList = Array.isArray(state.activeAsyncTimers) ? state.activeAsyncTimers : [];
         let alertedChanged = false;
@@ -2708,7 +2743,14 @@ export function createUI({
         e.stopPropagation();
         stopTimer();
       };
-      actions.append(stopBtn);
+      const cancelBtn = button('✕', 'small secondary floating-timer-cancel', 'floating-timer-cancel');
+      cancelBtn.setAttribute('aria-label', 'Annuler le chronomètre');
+      cancelBtn.title = 'Annuler le chronomètre sans enregistrer';
+      cancelBtn.onclick = (e) => {
+        e.stopPropagation();
+        cancelActiveTimer();
+      };
+      actions.append(stopBtn, cancelBtn);
     } else {
       const firstAsync = asyncList[0];
       const dot = node('span', 'pulse-dot is-async');
@@ -3194,6 +3236,37 @@ export function createUI({
     const clockNode = node('div', 't-clock', clock(elapsedSeconds(t)));
     clockNode.dataset.timerClock = '1';
 
+    const startMetaEl = node(
+      'div',
+      'timer-start-meta',
+      `Début : ${t.startTime}${t.date && t.date !== today() ? ` (${t.date})` : ''}`
+    );
+    startMetaEl.dataset.timerStartMeta = 'true';
+
+    const shiftRow = node('div', 'timer-adjust-row');
+    shiftRow.dataset.timerAdjustRow = 'true';
+    const shiftTitle = node('span', 'timer-adjust-label', 'Ajuster le début :');
+    shiftRow.appendChild(shiftTitle);
+    const currentElapsed = elapsedSeconds(t);
+    for (const shiftOpt of [
+      { secs: -300, label: '-5 min' },
+      { secs: -60, label: '-1 min' },
+      { secs: -30, label: '-30 s' },
+      { secs: -10, label: '-10 s' },
+      { secs: 30, label: '+30 s' },
+    ]) {
+      const sBtn = button(shiftOpt.label, 'small secondary timer-adjust-btn', 'timer-shift');
+      sBtn.dataset.shiftSecs = String(shiftOpt.secs);
+      sBtn.title = shiftOpt.secs < 0
+        ? `Reculer le départ de ${formatDelayLabel(Math.abs(shiftOpt.secs))}`
+        : `Avancer le départ de ${formatDelayLabel(shiftOpt.secs)}`;
+      if (shiftOpt.secs > 0 && currentElapsed <= 0) {
+        sBtn.disabled = true;
+      }
+      sBtn.onclick = () => adjustActiveTimerStart(shiftOpt.secs);
+      shiftRow.appendChild(sBtn);
+    }
+
     const geoRow = node('div', 'timer-geo-row');
     const captureStatus = geoCaptureState.startTs === t.startTs ? geoCaptureState.status : 'idle';
     const geoStatusEl = node('span', 'timer-geo-status', formatTimerGeoStatusText(t, captureStatus));
@@ -3207,7 +3280,7 @@ export function createUI({
     geoActionBtn.onclick = () => captureTimerLocationAsync(t.startTs, { force: true });
     geoRow.append(geoStatusEl, geoActionBtn);
 
-    box.append(metaRow, clockNode);
+    box.append(metaRow, clockNode, startMetaEl, shiftRow);
 
     const alwaysBlock = renderTimerContentBlock('Contenu de l’activité', activeContent, 'always');
     if (alwaysBlock) box.appendChild(alwaysBlock);
@@ -3253,6 +3326,11 @@ export function createUI({
       stop.onclick = stopTimer;
       secondaryRow.appendChild(stop);
 
+      const cancelRunChrono = button('✕ Annuler le chrono', 'small secondary', 'timer-cancel');
+      cancelRunChrono.title = 'Annuler ce chrono sans enregistrer d’entrée';
+      cancelRunChrono.onclick = () => cancelActiveTimer();
+      secondaryRow.appendChild(cancelRunChrono);
+
       runnerActions.appendChild(secondaryRow);
       box.appendChild(runnerActions);
     } else {
@@ -3262,7 +3340,10 @@ export function createUI({
       const demoteBtn = button('⇄ Mettre en parallèle', 'secondary', 'timer-demote-async');
       demoteBtn.title = 'Basculer ce chronomètre en arrière-plan pour lancer une autre activité';
       demoteBtn.onclick = () => handleDemoteActiveTimerToAsync();
-      mainTimerActions.append(stop, demoteBtn);
+      const cancelBtn = button('✕ Annuler le chrono', 'secondary', 'timer-cancel');
+      cancelBtn.title = 'Annuler ce chronomètre sans enregistrer de session';
+      cancelBtn.onclick = () => cancelActiveTimer();
+      mainTimerActions.append(stop, demoteBtn, cancelBtn);
       box.appendChild(mainTimerActions);
     }
 
@@ -3913,20 +3994,24 @@ export function createUI({
     idleWrap.appendChild(label('Mise en veille après inactivité'));
     const idleSelect = document.createElement('select');
     idleSelect.dataset.behaviorTarget = 'app-usage-idle-select';
-    [
+    const idlePresets = [
+      { secs: 5, label: '5 secondes' },
+      { secs: 10, label: '10 secondes' },
+      { secs: 15, label: '15 secondes' },
       { secs: 30, label: '30 secondes' },
       { secs: 60, label: '1 minute' },
       { secs: 120, label: '2 minutes' },
       { secs: 300, label: '5 minutes' },
       { secs: 600, label: '10 minutes' },
-    ].forEach((optItem) => {
+    ];
+    idlePresets.forEach((optItem) => {
       const o = document.createElement('option');
       o.value = String(optItem.secs);
       o.textContent = optItem.label;
       o.selected = cfg.idleTimeoutSecs === optItem.secs;
       idleSelect.appendChild(o);
     });
-    if (![30, 60, 120, 300, 600].includes(cfg.idleTimeoutSecs)) {
+    if (!idlePresets.some(p => p.secs === cfg.idleTimeoutSecs)) {
       const customOpt = document.createElement('option');
       customOpt.value = String(cfg.idleTimeoutSecs);
       customOpt.textContent = `${cfg.idleTimeoutSecs} secondes`;
@@ -5205,6 +5290,8 @@ export function createUI({
 
     // Action buttons based on active mode
     if (!isEditing && entryFormMode === 'timer') {
+      form.appendChild(renderDelayShortcutBar({ title: 'Retard au démarrage' }));
+
       const timerBtn = button('▶ Démarrer le chronomètre', 'primary', 'timer-start');
       timerBtn.type = 'button';
       timerBtn.onclick = () => {
@@ -5507,6 +5594,8 @@ export function createUI({
     filterInput.dataset.behaviorTarget = 'activities-search';
     c.appendChild(filterInput);
 
+    c.appendChild(renderDelayShortcutBar({ title: 'Retard au démarrage', compact: true }));
+
     const listHost = node('div', 'activities-list-host');
     c.appendChild(listHost);
 
@@ -5752,7 +5841,43 @@ export function createUI({
     }
     catSelect.value = entriesCategoryFilter;
 
-    searchRow.append(searchInput, catSelect);
+    const actSelect = document.createElement('select');
+    actSelect.className = 'entries-category-select entries-activity-select';
+    actSelect.dataset.behaviorField = 'entries-activity-filter';
+    actSelect.setAttribute('aria-label', 'Filtrer par activité');
+
+    function rebuildActivitySelectOptions() {
+      actSelect.replaceChildren();
+      const allActOpt = document.createElement('option');
+      allActOpt.value = 'all';
+      allActOpt.textContent = 'Toutes les activités';
+      actSelect.appendChild(allActOpt);
+      const scopedEntries = entriesDateFilter === 'all'
+        ? state.entries
+        : filterEntriesForList({
+            entries: state.entries,
+            categories: state.categories,
+            dateFilter: entriesDateFilter,
+            categoryFilter: 'all',
+            activityFilter: 'all',
+            searchQuery: '',
+            todayDate: todayStr,
+          });
+      const scopedSaved = entriesDateFilter === 'all' ? state.activities : [];
+      for (const actName of collectAvailableActivities(scopedEntries, scopedSaved)) {
+        const opt = document.createElement('option');
+        opt.value = actName;
+        opt.textContent = actName;
+        actSelect.appendChild(opt);
+      }
+      if (![...actSelect.options].some(o => o.value === entriesActivityFilter)) {
+        entriesActivityFilter = 'all';
+      }
+      actSelect.value = entriesActivityFilter;
+    }
+    rebuildActivitySelectOptions();
+
+    searchRow.append(searchInput, catSelect, actSelect);
     c.appendChild(searchRow);
 
     const filterRow = node('div', 'entries-filter-bar');
@@ -5798,12 +5923,14 @@ export function createUI({
         categories: state.categories,
         dateFilter: entriesDateFilter,
         categoryFilter: entriesCategoryFilter,
+        activityFilter: entriesActivityFilter,
         searchQuery: entriesSearchQuery,
         todayDate: todayStr,
       });
       const hasCustomFilter = Boolean(
         entriesSearchQuery.trim()
         || entriesCategoryFilter !== 'all'
+        || entriesActivityFilter !== 'all'
         || entriesDateFilter !== 'all'
       );
       const visibleEntries = (!hasCustomFilter && !entriesShowAllUnfiltered)
@@ -5888,7 +6015,12 @@ export function createUI({
       updateFilterButtonsState();
       const { filteredAll, visibleEntries, hasCustomFilter } = getFilteredAndVisible();
 
-      if (entriesDateFilter === 'today' && entriesCategoryFilter === 'all' && !entriesSearchQuery.trim()) {
+      if (
+        entriesDateFilter === 'today'
+        && entriesCategoryFilter === 'all'
+        && entriesActivityFilter === 'all'
+        && !entriesSearchQuery.trim()
+      ) {
         const todaySummary = buildTodaySummary({
           entries: state.entries,
           categories: state.categories,
@@ -6106,24 +6238,34 @@ export function createUI({
       entriesCategoryFilter = catSelect.value || 'all';
       renderEntriesList();
     });
+    actSelect.addEventListener('change', () => {
+      entriesActivityFilter = actSelect.value || 'all';
+      renderEntriesList();
+    });
     allBtn.onclick = () => {
       entriesDateFilter = 'all';
+      rebuildActivitySelectOptions();
       renderEntriesList();
     };
     todayBtn.onclick = () => {
       entriesDateFilter = 'today';
+      rebuildActivitySelectOptions();
       renderEntriesList();
     };
     weekBtn.onclick = () => {
       entriesDateFilter = '7d';
+      rebuildActivitySelectOptions();
       renderEntriesList();
     };
     resetBtn.onclick = () => {
       entriesDateFilter = 'all';
       entriesCategoryFilter = 'all';
+      entriesActivityFilter = 'all';
       entriesSearchQuery = '';
       searchInput.value = '';
       catSelect.value = 'all';
+      rebuildActivitySelectOptions();
+      actSelect.value = 'all';
       renderEntriesList();
     };
 
@@ -6186,8 +6328,138 @@ export function createUI({
     }, 1800);
   }
 
+  function getTimerDelaySecs() {
+    return Math.max(0, Math.min(43200, Math.round(Number(state.uiState?.timerDelaySecs) || 0)));
+  }
+
+  function syncAllDelayBarsDom(delaySecs = getTimerDelaySecs(), skipCustomInputEl = null) {
+    const clamped = Math.max(0, Math.min(43200, Math.round(Number(delaySecs) || 0)));
+    root.querySelectorAll('[data-delay-bar]').forEach((bar) => {
+      bar.querySelectorAll('[data-behavior-target="timer-delay-preset"]').forEach((btn) => {
+        const isActive = Number(btn.dataset.delaySecs) === clamped;
+        btn.classList.toggle('is-active', isActive);
+        btn.setAttribute('aria-pressed', String(isActive));
+      });
+
+      const statusEl = bar.querySelector('[data-delay-active-label]');
+      if (statusEl) {
+        statusEl.textContent = clamped > 0 ? `Retard actif : -${formatDelayLabel(clamped)}` : 'Démarrage immédiat';
+        statusEl.classList.toggle('is-delayed', clamped > 0);
+      }
+
+      const customValEl = bar.querySelector('[data-behavior-target="timer-delay-custom-value"]');
+      const customUnitEl = bar.querySelector('[data-behavior-target="timer-delay-custom-unit"]');
+      if (customValEl && customValEl !== skipCustomInputEl && customUnitEl) {
+        if (clamped === 0) {
+          customValEl.value = '';
+        } else if (clamped >= 60 && clamped % 60 === 0) {
+          customUnitEl.value = 'min';
+          customValEl.value = String(clamped / 60);
+        } else {
+          customUnitEl.value = 's';
+          customValEl.value = String(clamped);
+        }
+      }
+    });
+  }
+
+  function renderDelayShortcutBar({ title = 'Retard au démarrage', compact = false } = {}) {
+    const currentDelay = getTimerDelaySecs();
+    const wrap = node('div', `timer-delay-bar${compact ? ' is-compact' : ''}`);
+    wrap.dataset.delayBar = 'true';
+
+    const head = node('div', 'timer-delay-bar-head');
+    head.appendChild(node('span', 'timer-delay-bar-title', title));
+    const statusBadge = node(
+      'span',
+      `timer-delay-active-label${currentDelay > 0 ? ' is-delayed' : ''}`,
+      currentDelay > 0 ? `Retard actif : -${formatDelayLabel(currentDelay)}` : 'Démarrage immédiat'
+    );
+    statusBadge.dataset.delayActiveLabel = 'true';
+    head.appendChild(statusBadge);
+    wrap.appendChild(head);
+
+    const presetsRow = node('div', 'timer-delay-presets');
+    for (const preset of [
+      { secs: 0, label: 'Maintenant' },
+      { secs: 10, label: '10 s' },
+      { secs: 30, label: '30 s' },
+      { secs: 60, label: '1 min' },
+      { secs: 120, label: '2 min' },
+      { secs: 300, label: '5 min' },
+      { secs: 600, label: '10 min' },
+      { secs: 900, label: '15 min' },
+      { secs: 1800, label: '30 min' },
+    ]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isActive = currentDelay === preset.secs;
+      btn.className = `timer-delay-btn${isActive ? ' is-active' : ''}`;
+      btn.dataset.behaviorTarget = 'timer-delay-preset';
+      btn.dataset.delaySecs = String(preset.secs);
+      btn.setAttribute('aria-pressed', String(isActive));
+      btn.textContent = preset.label;
+      btn.onclick = () => {
+        updateUiState({ timerDelaySecs: preset.secs });
+        syncAllDelayBarsDom(preset.secs);
+      };
+      presetsRow.appendChild(btn);
+    }
+
+    const customWrap = node('div', 'timer-delay-custom');
+    const customInput = document.createElement('input');
+    customInput.type = 'number';
+    customInput.min = '0';
+    customInput.max = '720';
+    customInput.step = '1';
+    customInput.placeholder = 'Perso';
+    customInput.className = 'timer-delay-custom-input';
+    customInput.dataset.behaviorTarget = 'timer-delay-custom-value';
+    customInput.setAttribute('aria-label', 'Durée personnalisée de retard au démarrage');
+
+    const unitSelect = document.createElement('select');
+    unitSelect.className = 'timer-delay-custom-unit';
+    unitSelect.dataset.behaviorTarget = 'timer-delay-custom-unit';
+    unitSelect.setAttribute('aria-label', 'Unité du retard personnalisé');
+    for (const [val, txt] of [['s', 's'], ['min', 'min']]) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = txt;
+      unitSelect.appendChild(opt);
+    }
+
+    if (currentDelay > 0) {
+      if (currentDelay >= 60 && currentDelay % 60 === 0) {
+        unitSelect.value = 'min';
+        customInput.value = String(currentDelay / 60);
+      } else {
+        unitSelect.value = 's';
+        customInput.value = String(currentDelay);
+      }
+    }
+
+    const applyCustomDelay = () => {
+      const rawVal = Math.max(0, Math.round(Number(customInput.value) || 0));
+      const multiplier = unitSelect.value === 'min' ? 60 : 1;
+      const nextSecs = Math.min(43200, rawVal * multiplier);
+      updateUiState({ timerDelaySecs: nextSecs });
+      syncAllDelayBarsDom(nextSecs, customInput);
+    };
+
+    customInput.addEventListener('input', applyCustomDelay);
+    unitSelect.addEventListener('change', applyCustomDelay);
+
+    customWrap.append(customInput, unitSelect);
+    wrap.append(presetsRow, customWrap);
+    return wrap;
+  }
+
   function getDashboardCategoryFilter() {
     return state.uiState?.dashboardCategoryFilter || 'all';
+  }
+
+  function getDashboardActivityFilter() {
+    return state.uiState?.dashboardActivityFilter || 'all';
   }
 
   function buildDashboardCategoryOptions(selectEl, includeGlobalOption = false) {
@@ -6213,6 +6485,26 @@ export function createUI({
     uncatOpt.value = '__uncategorized__';
     uncatOpt.textContent = 'Sans catégorie';
     selectEl.appendChild(uncatOpt);
+  }
+
+  function buildDashboardActivityOptions(selectEl, includeGlobalOption = false) {
+    if (includeGlobalOption) {
+      const globalOpt = document.createElement('option');
+      globalOpt.value = 'global';
+      globalOpt.textContent = 'Filtre global (toutes/global)';
+      selectEl.appendChild(globalOpt);
+    }
+    const allOpt = document.createElement('option');
+    allOpt.value = 'all';
+    allOpt.textContent = 'Toutes les activités';
+    selectEl.appendChild(allOpt);
+
+    for (const actName of collectAvailableActivities(state.entries, state.activities)) {
+      const opt = document.createElement('option');
+      opt.value = actName;
+      opt.textContent = actName;
+      selectEl.appendChild(opt);
+    }
   }
 
   function renderWidgetCustomizeStrip(widget, config, labelText) {
@@ -6275,10 +6567,14 @@ export function createUI({
           ? 'Sans catégorie'
           : (state.categories.find(cat => cat.id === widget.categoryFilter)?.label || widget.categoryFilter))
       : null;
+    const filterAct = widget.activityFilter && widget.activityFilter !== 'global' && widget.activityFilter !== 'all'
+      ? widget.activityFilter
+      : null;
     const metaParts = [srcDef.label, chartDef.label, metricDef.label];
     if (periodDef) metaParts.push(periodDef.label);
     if (grainDef) metaParts.push(grainDef.label);
     if (filterCat) metaParts.push(filterCat);
+    if (filterAct) metaParts.push(`Activité : ${filterAct}`);
     const subtitle = node('div', 'dashboard-chart-meta', metaParts.join(' · '));
     titleWrap.append(title, subtitle);
 
@@ -6390,9 +6686,46 @@ export function createUI({
     };
     metricField.appendChild(metricSelect);
 
-    quickControls.append(srcField, chartField, periodField, metricField);
+    // 5. Filtre catégorie du bloc
+    const catField = node('div', 'dashboard-quick-field');
+    catField.appendChild(node('span', 'dashboard-quick-label', 'Catégorie :'));
+    const widgetCatSelect = document.createElement('select');
+    widgetCatSelect.className = 'dashboard-inline-select';
+    widgetCatSelect.dataset.behaviorTarget = `widget-category-${widget.id}`;
+    widgetCatSelect.setAttribute('aria-label', `Catégorie pour ${widget.title}`);
+    buildDashboardCategoryOptions(widgetCatSelect, true);
+    widgetCatSelect.value = widget.categoryFilter || 'global';
+    widgetCatSelect.onchange = () => {
+      setDashboardConfig(updateDashboardWidget(config, widget.id, { categoryFilter: widgetCatSelect.value }));
+      rerender();
+    };
+    catField.appendChild(widgetCatSelect);
 
-    // 5. Pas d'agrégation si évolution temporelle
+    // 6. Filtre activité du bloc
+    const actField = node('div', 'dashboard-quick-field');
+    actField.appendChild(node('span', 'dashboard-quick-label', 'Activité :'));
+    const widgetActSelect = document.createElement('select');
+    widgetActSelect.className = 'dashboard-inline-select';
+    widgetActSelect.dataset.behaviorTarget = `widget-activity-${widget.id}`;
+    widgetActSelect.setAttribute('aria-label', `Activité pour ${widget.title}`);
+    buildDashboardActivityOptions(widgetActSelect, true);
+    const curActFilter = widget.activityFilter || 'global';
+    if (![...widgetActSelect.options].some(o => o.value === curActFilter)) {
+      const curOpt = document.createElement('option');
+      curOpt.value = curActFilter;
+      curOpt.textContent = curActFilter;
+      widgetActSelect.appendChild(curOpt);
+    }
+    widgetActSelect.value = curActFilter;
+    widgetActSelect.onchange = () => {
+      setDashboardConfig(updateDashboardWidget(config, widget.id, { activityFilter: widgetActSelect.value }));
+      rerender();
+    };
+    actField.appendChild(widgetActSelect);
+
+    quickControls.append(srcField, chartField, periodField, metricField, catField, actField);
+
+    // 7. Pas d'agrégation si évolution temporelle
     if (widget.dataSource === 'daily') {
       const grainField = node('div', 'dashboard-quick-field');
       grainField.appendChild(node('span', 'dashboard-quick-label', 'Agrégation :'));
@@ -6437,6 +6770,7 @@ export function createUI({
     const config = getDashboardConfig();
     const customRange = getDashboardCustomRange();
     const globalCategoryFilter = getDashboardCategoryFilter();
+    const globalActivityFilter = getDashboardActivityFilter();
 
     // Period selectors
     const periods = node('div', 'period-tabs period-tabs--6');
@@ -6517,6 +6851,23 @@ export function createUI({
       rerender();
     };
 
+    const actFilterSelect = document.createElement('select');
+    actFilterSelect.className = 'dashboard-toolbar-select';
+    actFilterSelect.dataset.behaviorTarget = 'dashboard-activity-filter';
+    actFilterSelect.setAttribute('aria-label', 'Filtrer le tableau de bord par activité');
+    buildDashboardActivityOptions(actFilterSelect, false);
+    if (globalActivityFilter !== 'all' && ![...actFilterSelect.options].some(o => o.value === globalActivityFilter)) {
+      const curOpt = document.createElement('option');
+      curOpt.value = globalActivityFilter;
+      curOpt.textContent = globalActivityFilter;
+      actFilterSelect.appendChild(curOpt);
+    }
+    actFilterSelect.value = globalActivityFilter;
+    actFilterSelect.onchange = () => {
+      updateUiState({ dashboardActivityFilter: actFilterSelect.value || 'all' });
+      rerender();
+    };
+
     const presetSelect = document.createElement('select');
     presetSelect.className = 'dashboard-toolbar-select';
     presetSelect.dataset.behaviorTarget = 'dashboard-preset-select';
@@ -6541,7 +6892,7 @@ export function createUI({
       rerender();
     };
 
-    filterGroup.append(catFilterSelect, presetSelect);
+    filterGroup.append(catFilterSelect, actFilterSelect, presetSelect);
 
     const actionGroup = node('div', 'dashboard-toolbar-actions');
     const customizeBtn = button(
@@ -6564,6 +6915,29 @@ export function createUI({
     actionGroup.append(customizeBtn, addChartBtn);
     toolbar.append(filterGroup, actionGroup);
     f.appendChild(toolbar);
+
+    if (globalCategoryFilter !== 'all' || globalActivityFilter !== 'all') {
+      const activeBar = node('div', 'dashboard-active-filters-bar');
+      activeBar.dataset.dashboardActiveFilters = 'true';
+      const activeLabel = node('div', 'dashboard-active-filters-list');
+      activeLabel.appendChild(node('span', 'dashboard-active-filters-prefix', 'Filtres actifs :'));
+      if (globalCategoryFilter !== 'all') {
+        const catText = globalCategoryFilter === '__uncategorized__'
+          ? 'Sans catégorie'
+          : formatCategoryPath(state.categories, globalCategoryFilter);
+        activeLabel.appendChild(node('span', 'dashboard-active-filter-tag', `Catégorie · ${catText}`));
+      }
+      if (globalActivityFilter !== 'all') {
+        activeLabel.appendChild(node('span', 'dashboard-active-filter-tag', `Activité · ${globalActivityFilter}`));
+      }
+      const clearFiltersBtn = button('Réinitialiser les filtres', 'small secondary', 'dashboard-clear-filters');
+      clearFiltersBtn.onclick = () => {
+        updateUiState({ dashboardCategoryFilter: 'all', dashboardActivityFilter: 'all' });
+        rerender();
+      };
+      activeBar.append(activeLabel, clearFiltersBtn);
+      f.appendChild(activeBar);
+    }
 
     // Customize Drawer Panel
     if (dashboardCustomizeOpen) {
@@ -6608,7 +6982,7 @@ export function createUI({
       state.categories,
       state.period,
       today(),
-      { customRange, categoryFilter: globalCategoryFilter }
+      { customRange, categoryFilter: globalCategoryFilter, activityFilter: globalActivityFilter }
     );
 
     const grid = node('div', 'dashboard-widgets-grid');
@@ -6639,12 +7013,60 @@ export function createUI({
         const customizeStrip = renderWidgetCustomizeStrip(widget, config, BUILTIN_WIDGET_LABELS.kpi);
         if (customizeStrip) kpiWrap.appendChild(customizeStrip);
 
+        let deltaText = '';
+        let deltaTone = 'neutral';
+        if (stats.deltaMinutes !== null) {
+          const sign = stats.deltaMinutes > 0 ? '+' : (stats.deltaMinutes < 0 ? '-' : '');
+          const absFmt = formatDuration(Math.abs(stats.deltaMinutes));
+          if (stats.deltaPct !== null && stats.deltaMinutes !== 0) {
+            deltaText = `${stats.deltaMinutes > 0 ? '+' : ''}${stats.deltaPct}% (${sign}${absFmt})`;
+          } else if (stats.deltaMinutes !== 0) {
+            deltaText = `${sign}${absFmt} vs préc.`;
+          } else {
+            deltaText = '= Période préc.';
+          }
+          deltaTone = stats.deltaMinutes > 0 ? 'up' : (stats.deltaMinutes < 0 ? 'down' : 'neutral');
+        }
+
+        const topAct = stats.topActivities?.[0] || null;
+        const topCat = stats.topCategories?.[0] || null;
+        const focusTitle = globalActivityFilter !== 'all'
+          ? 'Moyenne / session'
+          : (topAct ? 'Activité dominante' : 'Catégorie dominante');
+        const focusValue = globalActivityFilter !== 'all'
+          ? stats.formattedAverageSession
+          : (topAct ? topAct.name : (topCat ? topCat.label : 'Aucune'));
+        const focusSub = globalActivityFilter !== 'all'
+          ? `${stats.entryCount} session${stats.entryCount > 1 ? 's' : ''}`
+          : (topAct
+              ? `${topAct.formattedTotal} · ${topAct.percentage}%`
+              : (topCat ? `${topCat.formattedTotal} · ${topCat.percentage}%` : 'Enregistrez une session'));
+
         const kpiGrid = node('div', 'dashboard-kpi-grid');
         kpiGrid.append(
-          kpiCard('Aujourd’hui', stats.formattedToday, 'Temps de la journée', true),
-          kpiCard('Total période', stats.formattedTotal, `${stats.entryCount} session${stats.entryCount > 1 ? 's' : ''}`),
-          kpiCard('Jours actifs', String(stats.activeDaysCount), 'Jours suivis'),
-          kpiCard('Moyenne / jour', stats.formattedDailyAverage, 'Par jour actif')
+          kpiCard(
+            'Aujourd’hui',
+            stats.formattedToday,
+            stats.entryCount > 0 ? `Moy. session : ${stats.formattedAverageSession}` : 'Temps de la journée',
+            { highlight: true }
+          ),
+          kpiCard(
+            'Total période',
+            stats.formattedTotal,
+            `${stats.entryCount} session${stats.entryCount > 1 ? 's' : ''}`,
+            { deltaText, deltaTone }
+          ),
+          kpiCard(
+            'Jours actifs',
+            stats.periodDaysCount ? `${stats.activeDaysCount} / ${stats.periodDaysCount}` : String(stats.activeDaysCount),
+            `Moy. ${stats.formattedDailyAverage} / jour actif`
+          ),
+          kpiCard(
+            focusTitle,
+            focusValue,
+            focusSub,
+            { accentColor: topAct?.categoryColor || topCat?.color || null }
+          )
         );
         kpiWrap.appendChild(kpiGrid);
         grid.appendChild(kpiWrap);
@@ -6666,8 +7088,11 @@ export function createUI({
         const effectiveMapCat = mapCategoryFilter !== 'all'
           ? mapCategoryFilter
           : (globalCategoryFilter !== 'all' ? globalCategoryFilter : 'all');
+        const mapSourceEntries = globalActivityFilter !== 'all'
+          ? filterEntriesByActivity(state.entries, globalActivityFilter)
+          : state.entries;
         const { card: mapCard, model: mapCardModel } = renderActivityMapCard({
-          entries: state.entries,
+          entries: mapSourceEntries,
           categories: state.categories,
           ...getMapPeriodProps(),
           categoryFilter: effectiveMapCat,
@@ -6907,10 +7332,22 @@ export function createUI({
     return f;
   }
 
-  function kpiCard(title, value, subtext, highlight = false) {
-    const cardNode = node('div', `kpi-card ${highlight ? 'highlight' : ''}`);
+  function kpiCard(title, value, subtext, optionsOrHighlight = false) {
+    const opts = typeof optionsOrHighlight === 'object' && optionsOrHighlight !== null
+      ? optionsOrHighlight
+      : { highlight: Boolean(optionsOrHighlight) };
+    const cardNode = node('div', `kpi-card ${opts.highlight ? 'highlight' : ''}`.trim());
+    if (opts.accentColor) {
+      cardNode.style.borderLeftColor = opts.accentColor;
+      cardNode.style.borderLeftWidth = '3px';
+    }
+    const headerRow = node('div', 'kpi-header-row');
+    headerRow.appendChild(node('span', 'kpi-label', title));
+    if (opts.deltaText) {
+      headerRow.appendChild(node('span', `kpi-delta is-${opts.deltaTone || 'neutral'}`, opts.deltaText));
+    }
     cardNode.append(
-      node('span', 'kpi-label', title),
+      headerRow,
       node('span', 'kpi-value', value),
       node('span', 'kpi-subtext', subtext)
     );
@@ -7800,6 +8237,21 @@ export function createUI({
       catSelect.value = existing?.categoryFilter || 'global';
       catWrap.appendChild(catSelect);
 
+      const actWrap = node('div', 'field');
+      actWrap.appendChild(label('Filtre activité du graphique'));
+      const actSelect = document.createElement('select');
+      actSelect.dataset.behaviorTarget = 'widget-editor-activity';
+      buildDashboardActivityOptions(actSelect, true);
+      const existingActFilter = existing?.activityFilter || 'global';
+      if (existingActFilter !== 'global' && existingActFilter !== 'all' && ![...actSelect.options].some(o => o.value === existingActFilter)) {
+        const extraOpt = document.createElement('option');
+        extraOpt.value = existingActFilter;
+        extraOpt.textContent = existingActFilter;
+        actSelect.appendChild(extraOpt);
+      }
+      actSelect.value = existingActFilter;
+      actWrap.appendChild(actSelect);
+
       const widthWrap = node('div', 'field');
       widthWrap.appendChild(label('Largeur sur grand écran'));
       const widthSelect = document.createElement('select');
@@ -7820,7 +8272,7 @@ export function createUI({
       );
       submitBtn.type = 'submit';
 
-      form.append(titleField.wrap, sourceWrap, chartWrap, periodWrap, grainWrap, metricWrap, catWrap, widthWrap, submitBtn);
+      form.append(titleField.wrap, sourceWrap, chartWrap, periodWrap, grainWrap, metricWrap, catWrap, actWrap, widthWrap, submitBtn);
       form.onsubmit = (e) => {
         e.preventDefault();
         const payload = {
@@ -7831,6 +8283,7 @@ export function createUI({
           period: periodSelect.value,
           timeGrain: grainSelect.value,
           categoryFilter: catSelect.value,
+          activityFilter: actSelect.value,
           width: widthSelect.value,
         };
         if (isEdit) {
@@ -9547,20 +10000,32 @@ export function createUI({
     const endContent = typedEnd || resolved.endContent;
 
     const nowTs = Date.now();
+    const delaySecs = options?.delaySecs !== undefined
+      ? Math.max(0, Math.round(Number(options.delaySecs) || 0))
+      : getTimerDelaySecs();
+    const startFields = delaySecs > 0
+      ? createDelayedStartFields({ nowTs, delaySecs })
+      : {
+          startTs: nowTs,
+          startTime: startTime || nowTime(),
+          date: date || today(),
+          delaySecs: 0,
+        };
+
     lastCompletedEndPrompt = null;
     state.activeTimer = createActiveTimer({
       activity,
       categoryId,
-      startTs: nowTs,
-      startTime: startTime || nowTime(),
-      date: date || today(),
+      startTs: startFields.startTs,
+      startTime: startFields.startTime,
+      date: startFields.date,
       content,
       startContent,
       endContent,
     });
     state.timerUpdatedAt = nowTs;
     if (state.geoTrackingEnabled) {
-      captureTimerLocationAsync(nowTs);
+      captureTimerLocationAsync(startFields.startTs);
     }
     await persist();
     if (createdActivity) {
@@ -9572,11 +10037,43 @@ export function createUI({
       hasCategory: Boolean(categoryId),
       hasLocation: Boolean(state.geoTrackingEnabled),
     }));
+    const delayNote = startFields.delaySecs > 0 ? ` (retard -${formatDelayLabel(startFields.delaySecs)})` : '';
     errorManager.notifySuccess(
       createdActivity
-        ? `Activité « ${activity} » créée et chronomètre lancé !`
-        : `Chronomètre lancé pour « ${activity} »`
+        ? `Activité « ${activity} » créée et chronomètre lancé${delayNote} !`
+        : `Chronomètre lancé pour « ${activity} »${delayNote}`
     );
+    rerender();
+  }
+
+  async function cancelActiveTimer() {
+    const t = state.activeTimer;
+    if (!t) return;
+    recordUndoCheckpoint(`Annulation « ${t.activity} »`);
+    const nowTs = Date.now();
+    state.activeTimer = null;
+    state.timerUpdatedAt = nowTs;
+    lastCompletedEndPrompt = null;
+    if (state.activeTemplateRun?.stepState === 'running') {
+      state.activeTemplateRun = { ...state.activeTemplateRun, stepState: 'ready' };
+    }
+    await persist();
+    pushActiveTimerToNative(null, nowTs).catch(() => {});
+    errorManager.notifyInfo(`Chronomètre « ${t.activity} » annulé sans enregistrement.`);
+    rerender();
+  }
+
+  async function adjustActiveTimerStart(deltaSecs) {
+    if (!state.activeTimer) return;
+    const nowTs = Date.now();
+    const shifted = shiftActiveTimerStart(state.activeTimer, deltaSecs, nowTs);
+    if (!shifted) return;
+    recordUndoCheckpoint(`Ajustement début « ${state.activeTimer.activity} »`);
+    state.activeTimer = shifted;
+    state.timerUpdatedAt = nowTs;
+    await persist();
+    pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
+    errorManager.notifyInfo(`Début ajusté à ${shifted.startTime} (${clock(elapsedSeconds(shifted, nowTs))}).`);
     rerender();
   }
 
@@ -9722,12 +10219,23 @@ export function createUI({
       : normalizeTargetMins(savedMatch?.defaultTargetMins);
 
     const nowTs = Date.now();
+    const delaySecs = options?.delaySecs !== undefined
+      ? Math.max(0, Math.round(Number(options.delaySecs) || 0))
+      : getTimerDelaySecs();
+    const startFields = delaySecs > 0
+      ? createDelayedStartFields({ nowTs, delaySecs })
+      : {
+          startTs: nowTs,
+          startTime: options?.startTime || nowTime(),
+          date: options?.date || today(),
+          delaySecs: 0,
+        };
     const started = startAsyncTimerInList(state.activeAsyncTimers || [], {
       activity: cleanActivity,
       categoryId: resolvedCatId,
-      startTs: nowTs,
-      startTime: options?.startTime || nowTime(),
-      date: options?.date || today(),
+      startTs: startFields.startTs,
+      startTime: startFields.startTime,
+      date: startFields.date,
       targetMins,
       content: typedContent || resolved.content,
       startContent: typedStart || resolved.startContent,
@@ -9873,8 +10381,12 @@ export function createUI({
   function dashboardEntries() {
     const customRange = getDashboardCustomRange();
     const globalCategoryFilter = getDashboardCategoryFilter();
+    const globalActivityFilter = getDashboardActivityFilter();
     return filterEntriesByPeriod(
-      filterEntriesByCategorySubtree(state.entries, state.categories, globalCategoryFilter),
+      filterEntriesByActivity(
+        filterEntriesByCategorySubtree(state.entries, state.categories, globalCategoryFilter),
+        globalActivityFilter
+      ),
       state.period,
       today(),
       customRange
@@ -9905,6 +10417,7 @@ export function createUI({
         period: state.period,
         customRange: getDashboardCustomRange(),
         globalCategoryFilter: getDashboardCategoryFilter(),
+        globalActivityFilter: getDashboardActivityFilter(),
         categories: state.categories,
         activities: state.activities,
         initialCollapsedIds: state.uiState?.collapsedTreeIds ?? null,
@@ -9926,11 +10439,15 @@ export function createUI({
     const mapCanvas = root.querySelector('#activity-google-map');
     if (mapCanvas) {
       const globalCategoryFilter = getDashboardCategoryFilter();
+      const globalActivityFilter = getDashboardActivityFilter();
       const effectiveMapCat = mapCategoryFilter !== 'all'
         ? mapCategoryFilter
         : (globalCategoryFilter !== 'all' ? globalCategoryFilter : 'all');
+      const mapSourceEntries = globalActivityFilter !== 'all'
+        ? filterEntriesByActivity(state.entries, globalActivityFilter)
+        : state.entries;
       const mapModel = buildActivityMapModel({
-        entries: state.entries,
+        entries: mapSourceEntries,
         categories: state.categories,
         ...getMapPeriodProps(),
         categoryFilter: effectiveMapCat,
@@ -10109,10 +10626,13 @@ export function createUI({
     if (!cfg.enabled) return;
     const nowTs = Date.now();
     const wasIdlePaused = Boolean(state.appUsageSession?.idlePaused);
-    if (!wasIdlePaused && nowTs - lastAppUsageInteractionTs < 1000) return;
+    const wasConfirmed = Boolean(state.appUsageSession?.inputConfirmed);
+    if (!wasIdlePaused && nowTs - lastAppUsageInteractionTs < 500) return;
     lastAppUsageInteractionTs = nowTs;
-    state.appUsageSession = recordAppUsageInteraction(state.appUsageSession, nowTs);
-    if (wasIdlePaused) {
+    state.appUsageSession = recordAppUsageInteraction(state.appUsageSession, nowTs, {
+      idleTimeoutSecs: cfg.idleTimeoutSecs,
+    });
+    if (wasIdlePaused || (!wasConfirmed && state.appUsageSession?.inputConfirmed)) {
       syncAppUsageClockDom(nowTs);
     }
   };
@@ -10146,8 +10666,10 @@ export function createUI({
         state.appUsageSession = {
           ...state.appUsageSession,
           lastTickTs: nowTs,
-          lastActiveTs: nowTs,
           idlePaused: false,
+          inputStreakStartTs: null,
+          lastInputTs: null,
+          inputConfirmed: false,
         };
         syncAppUsageClockDom(nowTs);
       }
@@ -10159,7 +10681,6 @@ export function createUI({
     }
   };
   const handleFocusReconcile = () => {
-    handleAppUsageInteraction();
     reconcileFromNative().catch(() => {});
     refreshNativeCapabilitiesOnResume();
     if (state.geoTrackingEnabled) refreshGeoPermissionStateAsync();
@@ -10178,6 +10699,8 @@ export function createUI({
     window.addEventListener('pointerdown', handleAppUsageInteraction);
     window.addEventListener('input', handleAppUsageInteraction);
     window.addEventListener('scroll', handleAppUsageInteraction, { passive: true });
+    window.addEventListener('wheel', handleAppUsageInteraction, { passive: true });
+    window.addEventListener('mousemove', handleAppUsageInteraction, { passive: true });
     window.addEventListener('focus', handleFocusReconcile);
     window.addEventListener('pagehide', handleAppUsageLeave);
     window.addEventListener('beforeunload', handleAppUsageLeave);
@@ -10227,6 +10750,8 @@ export function createUI({
         window.removeEventListener('pointerdown', handleAppUsageInteraction);
         window.removeEventListener('input', handleAppUsageInteraction);
         window.removeEventListener('scroll', handleAppUsageInteraction);
+        window.removeEventListener('wheel', handleAppUsageInteraction);
+        window.removeEventListener('mousemove', handleAppUsageInteraction);
         window.removeEventListener('focus', handleFocusReconcile);
         window.removeEventListener('pagehide', handleAppUsageLeave);
         window.removeEventListener('beforeunload', handleAppUsageLeave);

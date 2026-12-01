@@ -32,9 +32,15 @@ export function buildTodaySummary({
   activeAsyncTimers = [],
   appUsageConfig = null,
   appUsageSession = null,
-  refDate = today(),
-  nowTs = Date.now(),
+  refDate,
+  todayDate,
+  nowTs,
+  nowMs,
 } = {}) {
+  const resolvedRefDate = refDate || todayDate || today();
+  const resolvedNowTs = Number.isFinite(Number(nowTs))
+    ? Number(nowTs)
+    : (Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now());
   const categoryList = Array.isArray(categories) ? categories : [];
   const activityList = Array.isArray(activities) ? activities : [];
   const categoryMap = new Map(categoryList.map(c => [c.id, c]));
@@ -42,7 +48,7 @@ export function buildTodaySummary({
   const todaySegments = filterEntriesByPeriod(
     Array.isArray(entries) ? entries : [],
     'today',
-    refDate
+    resolvedRefDate
   );
 
   let recordedMins = 0;
@@ -107,8 +113,8 @@ export function buildTodaySummary({
   }
 
   const liveItems = [];
-  if (activeTimer && (!activeTimer.date || activeTimer.date === refDate)) {
-    const secs = elapsedSeconds(activeTimer, nowTs);
+  if (activeTimer && (!activeTimer.date || activeTimer.date === resolvedRefDate)) {
+    const secs = elapsedSeconds(activeTimer, resolvedNowTs);
     const catInfo = resolveCategoryInfo(activeTimer.categoryId ?? activeTimer.cat ?? null, categoryMap);
     liveItems.push({
       kind: 'primary',
@@ -122,8 +128,8 @@ export function buildTodaySummary({
   }
 
   for (const asyncTimer of normalizeAsyncTimersList(activeAsyncTimers)) {
-    if (asyncTimer.date && asyncTimer.date !== refDate) continue;
-    const progress = computeAsyncTimerProgress(asyncTimer, nowTs);
+    if (asyncTimer.date && asyncTimer.date !== resolvedRefDate) continue;
+    const progress = computeAsyncTimerProgress(asyncTimer, resolvedNowTs);
     const catInfo = resolveCategoryInfo(asyncTimer.categoryId ?? asyncTimer.cat ?? null, categoryMap);
     liveItems.push({
       kind: 'async',
@@ -137,7 +143,7 @@ export function buildTodaySummary({
     });
   }
 
-  const appUsageActiveMs = appUsageConfig?.enabled && appUsageSession?.date === refDate
+  const appUsageActiveMs = appUsageConfig?.enabled && appUsageSession?.date === resolvedRefDate
     ? Math.max(0, Number(appUsageSession.activeMs) || 0)
     : 0;
   if (appUsageActiveMs >= 60_000) {
@@ -236,7 +242,7 @@ export function buildTodaySummary({
     });
 
   return {
-    refDate,
+    refDate: resolvedRefDate,
     recordedMins,
     formattedRecorded: formatDuration(recordedMins),
     sessionCount: todaySegments.length,

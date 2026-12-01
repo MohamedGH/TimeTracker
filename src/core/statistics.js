@@ -3,8 +3,9 @@
  * Calculates period metrics, recursive category breakdowns, and activity frequencies.
  */
 
-import { splitEntryByDay, today } from './time.js';
+import { addDays, splitEntryByDay, today } from './time.js';
 import { getDescendants } from './category-tree.js';
+import { normalizeSearchText } from './ui-state.js';
 
 export const PERIODS = Object.freeze({
   TODAY: 'today',
@@ -86,6 +87,25 @@ export function getDateRangeForPeriod(period, refDate = today(), customRange = n
   const min = start.toISOString().slice(0, 10);
 
   return { min, max };
+}
+
+/**
+ * Calculates the immediately preceding date range matching the span of `getDateRangeForPeriod`.
+ * Returns null for unbounded periods ('all').
+ */
+export function getPreviousDateRangeForPeriod(period, refDate = today(), customRange = null) {
+  const current = getDateRangeForPeriod(period, refDate, customRange);
+  if (!current || !current.min || !current.max) return null;
+  if (current.min === '0000-01-01' || current.max === '9999-12-31') return null;
+
+  const startMs = new Date(`${current.min}T12:00:00`).getTime();
+  const endMs = new Date(`${current.max}T12:00:00`).getTime();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return null;
+
+  const daysSpan = Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
+  const prevMax = addDays(current.min, -1);
+  const prevMin = addDays(current.min, -daysSpan);
+  return { min: prevMin, max: prevMax, daysSpan };
 }
 
 /**
@@ -243,6 +263,37 @@ export function filterEntriesByCategorySubtree(entries = [], categories = [], ca
   return entries.filter(e => allowedIds.has(e.categoryId));
 }
 
+export function filterEntriesByActivity(entries = [], activityFilter = 'all') {
+  if (!activityFilter || activityFilter === 'all' || activityFilter === 'global') {
+    return entries;
+  }
+  const target = normalizeSearchText(activityFilter);
+  if (!target) return entries;
+  return (Array.isArray(entries) ? entries : []).filter(
+    e => e && normalizeSearchText(e.activity) === target
+  );
+}
+
+/**
+ * Returns sorted unique canonical activity names across recorded entries and saved activities.
+ */
+export function collectAvailableActivities(entries = [], activities = []) {
+  const byKey = new Map();
+  for (const act of Array.isArray(activities) ? activities : []) {
+    const label = String(act?.label || act?.name || act?.activity || '').trim();
+    if (!label) continue;
+    const key = normalizeSearchText(label);
+    if (key && !byKey.has(key)) byKey.set(key, label);
+  }
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const label = String(entry?.activity || '').trim();
+    if (!label) continue;
+    const key = normalizeSearchText(label);
+    if (key && !byKey.has(key)) byKey.set(key, label);
+  }
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' }));
+}
+
 /**
  * Calculates complete dashboard metrics answering all key user questions:
  * - Où ai-je passé mon temps ?
@@ -259,8 +310,9 @@ export function calculateDashboardStats(
   refDate = today(),
   options = {}
 ) {
-  const { customRange = null, categoryFilter = 'all' } = options || {};
-  const scopedEntries = filterEntriesByCategorySubtree(allEntries, categories, categoryFilter);
+  const { customRange = null, categoryFilter = 'all', activityFilter = 'all' } = options || {};
+  const catScoped = filterEntriesByCategorySubtree(allEntries, categories, categoryFilter);
+  const scopedEntries = filterEntriesByActivity(catScoped, activityFilter);
   const periodEntries = filterEntriesByPeriod(scopedEntries, period, refDate, customRange);
   const todayEntries = filterEntriesByPeriod(scopedEntries, PERIODS.TODAY, refDate);
 
@@ -270,6 +322,29 @@ export function calculateDashboardStats(
   const activeDates = new Set(periodEntries.map(e => e.date).filter(Boolean));
   const activeDaysCount = activeDates.size;
   const dailyAverageMinutes = activeDaysCount > 0 ? Math.round(totalMinutes / activeDaysCount) : 0;
+  const averageSessionMinutes = periodEntries.length > 0 ? Math.round(totalMinutes / periodEntries.length) : 0;
+
+  const currentRange = getDateRangeForPeriod(period, refDate, customRange);
+  const periodDaysCount = currentRange && currentRange.min !== '0000-01-01' && currentRange.max !== '9999-12-31'
+    ? Math.max(1, Math.round((new Date(`${currentRange.max}T12:00:00`).getTime() - new Date(`${currentRange.min}T12:00:00`).getTime()) / 86400000) + 1)
+    : null;
+
+  const prevRange = getPreviousDateRangeForPeriod(period, refDate, customRange);
+  let previousTotalMinutes = null;
+  let previousEntryCount = null;
+  let deltaMinutes = null;
+  let deltaPct = null;
+  if (prevRange) {
+    const prevEntries = scopedEntries.flatMap(splitEntryByDay).filter(
+      e => e?.date && e.date >= prevRange.min && e.date <= prevRange.max
+    );
+    previousTotalMinutes = prevEntries.reduce((sum, e) => sum + (Math.max(0, Number(e.mins) || 0)), 0);
+    previousEntryCount = prevEntries.length;
+    deltaMinutes = totalMinutes - previousTotalMinutes;
+    deltaPct = previousTotalMinutes > 0
+      ? Math.round(((totalMinutes - previousTotalMinutes) / previousTotalMinutes) * 1000) / 10
+      : null;
+  }
 
   const categoryBreakdown = aggregateCategoryBreakdown(periodEntries, categories);
   const rootCategoryBreakdown = categoryBreakdown.filter(c => !c.parentId);
@@ -304,8 +379,15 @@ export function calculateDashboardStats(
     todayMinutes,
     formattedToday: formatDuration(todayMinutes),
     activeDaysCount,
+    periodDaysCount,
     dailyAverageMinutes,
     formattedDailyAverage: formatDuration(dailyAverageMinutes),
+    averageSessionMinutes,
+    formattedAverageSession: formatDuration(averageSessionMinutes),
+    previousTotalMinutes,
+    previousEntryCount,
+    deltaMinutes,
+    deltaPct,
     categoryBreakdown,
     rootCategoryBreakdown,
     topCategories: rootCategoryBreakdown.slice(0, 5),
@@ -403,11 +485,14 @@ export function buildCustomDashboardDataset({
   period = PERIODS.DAYS_7,
   customRange = null,
   categoryFilter = 'global',
+  activityFilter = 'global',
   timeGrain = 'day',
   refDate = today(),
 } = {}) {
+  const catFiltered = filterEntriesByCategorySubtree(entries, categories, categoryFilter);
+  const actFiltered = filterEntriesByActivity(catFiltered, activityFilter);
   const periodEntries = filterEntriesByPeriod(
-    filterEntriesByCategorySubtree(entries, categories, categoryFilter),
+    actFiltered,
     period,
     refDate,
     customRange

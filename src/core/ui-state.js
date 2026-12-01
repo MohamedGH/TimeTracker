@@ -45,6 +45,8 @@ export const DEFAULT_UI_STATE = Object.freeze({
   categoryFilter: 'all',
   categoryColorFilter: null,
   dashboardCategoryFilter: 'all',
+  dashboardActivityFilter: 'all',
+  timerDelaySecs: 0,
   dashboardConfig: createDefaultDashboardConfig(),
   exportFormat: 'json',
   exportDestination: null,
@@ -144,6 +146,13 @@ export function normalizeUiState(raw = null) {
   const dashboardCategoryFilter = typeof src.dashboardCategoryFilter === 'string' && src.dashboardCategoryFilter
     ? src.dashboardCategoryFilter
     : DEFAULT_UI_STATE.dashboardCategoryFilter;
+  const dashboardActivityFilter = typeof src.dashboardActivityFilter === 'string' && src.dashboardActivityFilter.trim()
+    ? src.dashboardActivityFilter.trim()
+    : DEFAULT_UI_STATE.dashboardActivityFilter;
+  const rawDelay = Number(src.timerDelaySecs);
+  const timerDelaySecs = Number.isFinite(rawDelay)
+    ? Math.max(0, Math.min(43200, Math.round(rawDelay)))
+    : DEFAULT_UI_STATE.timerDelaySecs;
   const dashboardConfig = normalizeDashboardConfig(src.dashboardConfig);
   const exportFormat = VALID_EXPORT_FORMATS.includes(src.exportFormat)
     ? src.exportFormat
@@ -178,6 +187,8 @@ export function normalizeUiState(raw = null) {
     categoryFilter,
     categoryColorFilter,
     dashboardCategoryFilter,
+    dashboardActivityFilter,
+    timerDelaySecs,
     dashboardConfig,
     exportFormat,
     exportDestination,

@@ -1,11 +1,13 @@
 import { createTimeEntry } from '../core/time-entry.js';
 
+export const MIN_INPUT_CONFIRM_MS = 5000;
+
 export const DEFAULT_APP_USAGE_CONFIG = Object.freeze({
   enabled: true,
   autoRecordOnLeave: true,
   activity: 'Temps actif sur l’application',
   categoryId: 'autre',
-  idleTimeoutSecs: 120,
+  idleTimeoutSecs: 15,
   minRecordMins: 1,
 });
 
@@ -47,7 +49,7 @@ export function normalizeAppUsageConfig(raw, categories = []) {
       : DEFAULT_APP_USAGE_CONFIG.autoRecordOnLeave,
     activity,
     categoryId,
-    idleTimeoutSecs: clampInt(src.idleTimeoutSecs, 30, 3600, DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs),
+    idleTimeoutSecs: clampInt(src.idleTimeoutSecs, 5, 3600, DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs),
     minRecordMins: clampInt(src.minRecordMins, 1, 60, DEFAULT_APP_USAGE_CONFIG.minRecordMins),
   };
 }
@@ -59,6 +61,12 @@ export function normalizeAppUsageSession(raw) {
   const lastTickTs = Number.isFinite(Number(raw.lastTickTs)) ? Number(raw.lastTickTs) : startTs;
   const lastActiveTs = Number.isFinite(Number(raw.lastActiveTs)) ? Number(raw.lastActiveTs) : startTs;
   const activeMs = Number.isFinite(Number(raw.activeMs)) ? Math.max(0, Number(raw.activeMs)) : 0;
+  const inputStreakStartTs = Number.isFinite(Number(raw.inputStreakStartTs)) && Number(raw.inputStreakStartTs) > 0
+    ? Number(raw.inputStreakStartTs)
+    : null;
+  const lastInputTs = Number.isFinite(Number(raw.lastInputTs)) && Number(raw.lastInputTs) > 0
+    ? Number(raw.lastInputTs)
+    : null;
 
   return {
     startTs,
@@ -69,6 +77,9 @@ export function normalizeAppUsageSession(raw) {
     startTime: typeof raw.startTime === 'string' && raw.startTime ? raw.startTime : formatClockHHMM(startTs),
     isPaused: Boolean(raw.isPaused),
     idlePaused: Boolean(raw.idlePaused),
+    inputStreakStartTs,
+    lastInputTs,
+    inputConfirmed: Boolean(raw.inputConfirmed) && inputStreakStartTs !== null && lastInputTs !== null,
   };
 }
 
@@ -87,14 +98,18 @@ export function startAppUsageSession({
     startTime,
     isPaused: Boolean(isPaused),
     idlePaused: false,
+    inputStreakStartTs: null,
+    lastInputTs: null,
+    inputConfirmed: false,
   };
 }
 
-export function recordAppUsageInteraction(session, nowTs = Date.now()) {
-  const normalized = normalizeAppUsageSession(session);
-  if (!normalized) {
-    return startAppUsageSession({ nowTs });
-  }
+export function recordAppUsageInteraction(
+  session,
+  nowTs = Date.now(),
+  { idleTimeoutSecs = DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs, minInputMs = MIN_INPUT_CONFIRM_MS } = {}
+) {
+  const normalized = normalizeAppUsageSession(session) || startAppUsageSession({ nowTs });
   if (normalized.isPaused) {
     return {
       ...normalized,
@@ -102,11 +117,39 @@ export function recordAppUsageInteraction(session, nowTs = Date.now()) {
       lastActiveTs: nowTs,
     };
   }
+
+  const idleLimitMs = clampInt(idleTimeoutSecs, 5, 3600, DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs) * 1000;
+  const requiredMs = Math.max(0, Number(minInputMs) || MIN_INPUT_CONFIRM_MS);
+  const gapSinceLastInput = normalized.lastInputTs !== null ? Math.max(0, nowTs - normalized.lastInputTs) : Infinity;
+  const streakExpired = normalized.idlePaused
+    || normalized.inputStreakStartTs === null
+    || normalized.lastInputTs === null
+    || gapSinceLastInput > idleLimitMs;
+
+  if (streakExpired) {
+    const confirmed = requiredMs === 0;
+    return {
+      ...normalized,
+      lastTickTs: nowTs,
+      lastActiveTs: nowTs,
+      idlePaused: false,
+      inputStreakStartTs: nowTs,
+      lastInputTs: nowTs,
+      inputConfirmed: confirmed,
+    };
+  }
+
+  const streakDuration = Math.max(0, nowTs - normalized.inputStreakStartTs);
+  const becameConfirmed = !normalized.inputConfirmed && streakDuration >= requiredMs;
+
   return {
     ...normalized,
-    lastTickTs: nowTs,
+    // Anchor lastTickTs to nowTs on the transition into confirmed so prior unconfirmed passive wait is not credited
+    lastTickTs: becameConfirmed ? nowTs : normalized.lastTickTs,
     lastActiveTs: nowTs,
     idlePaused: false,
+    lastInputTs: nowTs,
+    inputConfirmed: normalized.inputConfirmed || becameConfirmed,
   };
 }
 
@@ -130,18 +173,42 @@ export function tickAppUsageSession(
 
   if (!isVisible) {
     return {
-      session: { ...normalized, lastTickTs: nowTs },
+      session: {
+        ...normalized,
+        lastTickTs: nowTs,
+        inputStreakStartTs: null,
+        lastInputTs: null,
+        inputConfirmed: false,
+      },
       becameIdle: false,
       activeMs: normalized.activeMs,
     };
   }
 
-  const idleLimitMs = clampInt(idleTimeoutSecs, 30, 3600, DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs) * 1000;
-  const elapsedSinceActive = Math.max(0, nowTs - normalized.lastActiveTs);
+  const idleLimitMs = clampInt(idleTimeoutSecs, 5, 3600, DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs) * 1000;
 
-  if (elapsedSinceActive > idleLimitMs) {
-    // Credit only up to the idle boundary relative to lastTickTs, then mark idlePaused
-    const idleDeadlineTs = normalized.lastActiveTs + idleLimitMs;
+  if (!normalized.inputConfirmed || normalized.lastInputTs === null) {
+    const elapsedSinceInput = normalized.lastInputTs !== null ? Math.max(0, nowTs - normalized.lastInputTs) : 0;
+    const expired = normalized.lastInputTs !== null && elapsedSinceInput > idleLimitMs;
+    return {
+      session: {
+        ...normalized,
+        lastTickTs: nowTs,
+        idlePaused: expired ? true : normalized.idlePaused,
+        inputStreakStartTs: expired ? null : normalized.inputStreakStartTs,
+        lastInputTs: expired ? null : normalized.lastInputTs,
+        inputConfirmed: false,
+      },
+      becameIdle: false,
+      activeMs: normalized.activeMs,
+    };
+  }
+
+  const elapsedSinceInput = Math.max(0, nowTs - normalized.lastInputTs);
+
+  if (elapsedSinceInput > idleLimitMs) {
+    // Credit only up to the idle boundary relative to lastTickTs, then require fresh >= 5s inputs
+    const idleDeadlineTs = normalized.lastInputTs + idleLimitMs;
     const residualMs = Math.max(0, Math.min(idleLimitMs, idleDeadlineTs - normalized.lastTickTs));
     const nextActiveMs = normalized.activeMs + (normalized.idlePaused ? 0 : residualMs);
     return {
@@ -150,6 +217,9 @@ export function tickAppUsageSession(
         lastTickTs: nowTs,
         activeMs: nextActiveMs,
         idlePaused: true,
+        inputStreakStartTs: null,
+        lastInputTs: null,
+        inputConfirmed: false,
       },
       becameIdle: !normalized.idlePaused,
       activeMs: nextActiveMs,
@@ -182,6 +252,9 @@ export function toggleAppUsageSessionPause(session, pause, nowTs = Date.now()) {
     idlePaused: false,
     lastTickTs: nowTs,
     lastActiveTs: nowTs,
+    inputStreakStartTs: null,
+    lastInputTs: null,
+    inputConfirmed: false,
   };
 }
 

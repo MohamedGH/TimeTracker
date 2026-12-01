@@ -27,6 +27,7 @@ export async function renderCharts({
   period = '7',
   customRange = null,
   globalCategoryFilter = 'all',
+  globalActivityFilter = 'all',
   categories: suppliedCategories = null,
   activities: suppliedActivities = null,
   onStartActivity = null,
@@ -55,6 +56,9 @@ export async function renderCharts({
       const resolvedFilter = widget.categoryFilter && widget.categoryFilter !== 'global'
         ? widget.categoryFilter
         : globalCategoryFilter;
+      const resolvedActivityFilter = widget.activityFilter && widget.activityFilter !== 'global'
+        ? widget.activityFilter
+        : globalActivityFilter;
       const resolvedPeriod = widget.period && widget.period !== 'global'
         ? widget.period
         : period;
@@ -70,6 +74,7 @@ export async function renderCharts({
         period: resolvedPeriod,
         customRange: resolvedRange,
         categoryFilter: resolvedFilter,
+        activityFilter: resolvedActivityFilter,
         timeGrain: widget.timeGrain || 'day',
       });
       renderCustomChart(item.container, dataset, widget.chartType);

@@ -5,7 +5,7 @@
 
 import { DEFAULT_CATEGORIES } from './model.js';
 import { createTimeEntry } from './time-entry.js';
-import { createActiveTimer, createTimerState, elapsedMinutes } from './timer.js';
+import { createActiveTimer, createTimerState, elapsedMinutes, shiftActiveTimerStart } from './timer.js';
 import { today } from './time.js';
 import { createDefaultQuickTilesConfig } from './mobile/quick-tiles.js';
 import { normalizeLocation, stripEntryGeoLocations } from './geo/geo-location.js';
@@ -75,6 +75,8 @@ export const ACTION_TYPES = Object.freeze({
   SET_EDITING_ENTRY: 'SET_EDITING_ENTRY',
   START_TIMER: 'START_TIMER',
   STOP_TIMER: 'STOP_TIMER',
+  CANCEL_TIMER: 'CANCEL_TIMER',
+  SHIFT_ACTIVE_TIMER_START: 'SHIFT_ACTIVE_TIMER_START',
   START_ASYNC_TIMER: 'START_ASYNC_TIMER',
   STOP_ASYNC_TIMER: 'STOP_ASYNC_TIMER',
   DISCARD_ASYNC_TIMER: 'DISCARD_ASYNC_TIMER',
@@ -280,6 +282,35 @@ export function appReducer(state, action) {
           : Date.now(),
         entries: [entry, ...state.entries],
         activities: nextActivities,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.CANCEL_TIMER: {
+      if (!state.activeTimer) return state;
+      const nextRun = state.activeTemplateRun && state.activeTemplateRun.stepState === 'running'
+        ? { ...state.activeTemplateRun, stepState: 'ready' }
+        : state.activeTemplateRun;
+      return {
+        ...state,
+        activeTimer: null,
+        activeTemplateRun: nextRun,
+        timerUpdatedAt: Number.isFinite(Number(action.payload?.updatedAt))
+          ? Number(action.payload.updatedAt)
+          : Date.now(),
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.SHIFT_ACTIVE_TIMER_START: {
+      if (!state.activeTimer) return state;
+      const { deltaSecs = 0, nowTs = Date.now(), updatedAt } = action.payload || {};
+      const shifted = shiftActiveTimerStart(state.activeTimer, deltaSecs, nowTs);
+      if (!shifted) return state;
+      return {
+        ...state,
+        activeTimer: shifted,
+        timerUpdatedAt: Number.isFinite(Number(updatedAt)) ? Number(updatedAt) : nowTs,
         error: null,
       };
     }
@@ -1132,6 +1163,8 @@ function formatCurrentClock() {
 const UNDOABLE_ACTION_LABELS = Object.freeze({
   [ACTION_TYPES.START_TIMER]: 'Démarrage du chrono',
   [ACTION_TYPES.STOP_TIMER]: 'Arrêt du chrono',
+  [ACTION_TYPES.CANCEL_TIMER]: 'Annulation du chrono',
+  [ACTION_TYPES.SHIFT_ACTIVE_TIMER_START]: 'Ajustement du début du chrono',
   [ACTION_TYPES.START_ASYNC_TIMER]: 'Lancement activité parallèle',
   [ACTION_TYPES.STOP_ASYNC_TIMER]: 'Fin activité parallèle',
   [ACTION_TYPES.DISCARD_ASYNC_TIMER]: 'Annulation activité parallèle',
@@ -1355,6 +1388,12 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
       },
       stopTimer(payload) {
         return dispatch({ type: ACTION_TYPES.STOP_TIMER, payload });
+      },
+      cancelTimer(payload) {
+        return dispatch({ type: ACTION_TYPES.CANCEL_TIMER, payload });
+      },
+      shiftActiveTimerStart(payload) {
+        return dispatch({ type: ACTION_TYPES.SHIFT_ACTIVE_TIMER_START, payload });
       },
       startAsyncTimer(payload) {
         return dispatch({ type: ACTION_TYPES.START_ASYNC_TIMER, payload });

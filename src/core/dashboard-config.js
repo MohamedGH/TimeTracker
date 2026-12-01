@@ -531,6 +531,9 @@ function normalizeWidget(raw, idx) {
   const categoryFilter = typeof raw.categoryFilter === 'string' && raw.categoryFilter.trim()
     ? raw.categoryFilter.trim()
     : 'global';
+  const activityFilter = typeof raw.activityFilter === 'string' && raw.activityFilter.trim()
+    ? raw.activityFilter.trim()
+    : 'global';
   const title = typeof raw.title === 'string' && raw.title.trim()
     ? raw.title.trim()
     : getDefaultTitleForChart({ dataSource, chartType, metric, timeGrain });
@@ -545,6 +548,7 @@ function normalizeWidget(raw, idx) {
     period,
     timeGrain,
     categoryFilter,
+    activityFilter,
     width,
     visible,
   };
@@ -617,6 +621,9 @@ export function addChartWidget(config, widgetInput = {}) {
   const categoryFilter = typeof widgetInput.categoryFilter === 'string' && widgetInput.categoryFilter.trim()
     ? widgetInput.categoryFilter.trim()
     : 'global';
+  const activityFilter = typeof widgetInput.activityFilter === 'string' && widgetInput.activityFilter.trim()
+    ? widgetInput.activityFilter.trim()
+    : 'global';
 
   const newWidget = {
     id,
@@ -628,6 +635,7 @@ export function addChartWidget(config, widgetInput = {}) {
     period,
     timeGrain,
     categoryFilter,
+    activityFilter,
     width,
     visible: true,
   };
@@ -706,6 +714,9 @@ export function updateDashboardWidget(config, widgetId, patch = {}) {
       categoryFilter: typeof patch.categoryFilter === 'string' && patch.categoryFilter.trim()
         ? patch.categoryFilter.trim()
         : w.categoryFilter,
+      activityFilter: typeof patch.activityFilter === 'string' && patch.activityFilter.trim()
+        ? patch.activityFilter.trim()
+        : (w.activityFilter || 'global'),
       width: DASHBOARD_WIDGET_WIDTHS.includes(patch.width) ? patch.width : w.width,
       visible: typeof patch.visible === 'boolean' ? patch.visible : w.visible,
     };

@@ -70,6 +70,64 @@ export function elapsedSeconds(timer, now = Date.now()) {
   return Math.max(0, Math.floor((now - timer.startTs) / 1000));
 }
 
+export function formatLocalDateAndClock(ts = Date.now()) {
+  const safeTs = Number.isFinite(Number(ts)) ? Number(ts) : Date.now();
+  const d = new Date(safeTs);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hour = String(d.getHours()).padStart(2, '0');
+  const minute = String(d.getMinutes()).padStart(2, '0');
+  return {
+    date: `${year}-${month}-${day}`,
+    startTime: `${hour}:${minute}`,
+  };
+}
+
+export function formatDelayLabel(delaySecs = 0) {
+  const secs = Math.max(0, Math.round(Number(delaySecs) || 0));
+  if (secs <= 0) return 'Maintenant';
+  if (secs < 60) return `${secs} s`;
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (remMins === 0 && rem === 0) return `${hrs} h`;
+    if (rem === 0) return `${hrs} h ${String(remMins).padStart(2, '0')}`;
+  }
+  return rem === 0 ? `${mins} min` : `${mins} min ${rem} s`;
+}
+
+export function createDelayedStartFields({ nowTs = Date.now(), delaySecs = 0 } = {}) {
+  const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
+  const clampedDelay = Math.max(0, Math.min(43200, Math.round(Number(delaySecs) || 0)));
+  const startTs = safeNow - clampedDelay * 1000;
+  const { date, startTime } = formatLocalDateAndClock(startTs);
+  return {
+    startTs,
+    date,
+    startTime,
+    delaySecs: clampedDelay,
+  };
+}
+
+export function shiftActiveTimerStart(timer, deltaSecs = 0, nowTs = Date.now()) {
+  if (!timer || !Number.isFinite(Number(timer.startTs))) return null;
+  const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
+  const shiftMs = Math.round(Number(deltaSecs) || 0) * 1000;
+  if (shiftMs === 0) return createTimerState(timer);
+  // deltaSecs < 0 moves start earlier (more elapsed); deltaSecs > 0 moves start later (capped at nowTs)
+  const nextStartTs = Math.min(safeNow, Number(timer.startTs) + shiftMs);
+  const { date, startTime } = formatLocalDateAndClock(nextStartTs);
+  return createTimerState({
+    ...timer,
+    startTs: nextStartTs,
+    date,
+    startTime,
+  });
+}
+
 export function timerToEntry(timer, endTime, endDate, id = crypto.randomUUID(), endLocation = null) {
   if (!timer) throw new Error('Aucun timer actif.');
   const startLocation = normalizeLocation(timer.startLocation ?? timer.location);
@@ -94,3 +152,4 @@ export function timerToEntry(timer, endTime, endDate, id = crypto.randomUUID(), 
     ...(endContent ? { endContent } : {}),
   };
 }
+

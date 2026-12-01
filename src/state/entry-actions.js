@@ -473,6 +473,7 @@ export function filterEntriesForList({
   categories = [],
   dateFilter = 'all',
   categoryFilter = 'all',
+  activityFilter = 'all',
   searchQuery = '',
   todayDate = '',
 } = {}) {
@@ -487,6 +488,9 @@ export function filterEntriesForList({
     allowedCategoryIds = new Set([categoryFilter, ...descIds]);
   }
 
+  const normalizedActivityFilter = (activityFilter && activityFilter !== 'all' && activityFilter !== 'global')
+    ? normalizeSearchText(activityFilter)
+    : '';
   const normalizedQuery = normalizeSearchText(searchQuery);
 
   return safeEntries.filter((entry) => {
@@ -505,6 +509,10 @@ export function filterEntriesForList({
       if (entry.categoryId) return false;
     } else if (allowedCategoryIds) {
       if (!entry.categoryId || !allowedCategoryIds.has(entry.categoryId)) return false;
+    }
+
+    if (normalizedActivityFilter) {
+      if (normalizeSearchText(entry.activity) !== normalizedActivityFilter) return false;
     }
 
     if (normalizedQuery) {

@@ -435,6 +435,8 @@ describe('Customizable Dashboard UI Interaction & Session Persistence', () => {
     expect(app1.state.uiState.dashboardConfig.widgets.find(w => w.id === 'w-daily').period).toBe('30');
     expect(app1.state.uiState.dashboardConfig.widgets.find(w => w.id === 'w-daily').timeGrain).toBe('cumulative');
 
+    await app1.persist();
+
     // Clean up first instance
     ui1.destroy();
     root1.remove();
