@@ -9,6 +9,7 @@ export const DEFAULT_APP_USAGE_CONFIG = Object.freeze({
   activity: 'Temps actif sur l’application',
   categoryId: 'autre',
   idleTimeoutSecs: 5,
+  minInputSecs: 5,
   minRecordMins: 1,
 });
 
@@ -51,6 +52,7 @@ export function normalizeAppUsageConfig(raw, categories = []) {
     activity,
     categoryId,
     idleTimeoutSecs: clampInt(src.idleTimeoutSecs, 5, 3600, DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs),
+    minInputSecs: clampInt(src.minInputSecs, 1, 300, DEFAULT_APP_USAGE_CONFIG.minInputSecs),
     minRecordMins: clampInt(src.minRecordMins, 1, 60, DEFAULT_APP_USAGE_CONFIG.minRecordMins),
   };
 }
@@ -108,7 +110,7 @@ export function startAppUsageSession({
 export function recordAppUsageInteraction(
   session,
   nowTs = Date.now(),
-  { idleTimeoutSecs = DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs, minInputMs = MIN_INPUT_CONFIRM_MS } = {}
+  { idleTimeoutSecs = DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs, minInputSecs = DEFAULT_APP_USAGE_CONFIG.minInputSecs, minInputMs = undefined } = {}
 ) {
   const normalized = normalizeAppUsageSession(session) || startAppUsageSession({ nowTs });
   if (normalized.isPaused) {
@@ -121,9 +123,10 @@ export function recordAppUsageInteraction(
 
   const idleLimitMs = clampInt(idleTimeoutSecs, 5, 3600, DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs) * 1000;
   const maxStreakGapMs = Math.min(idleLimitMs, MAX_INACTIVITY_ACCRUAL_MS);
+  const effectiveMinInputSecs = clampInt(minInputSecs, 1, 300, DEFAULT_APP_USAGE_CONFIG.minInputSecs);
   const requiredMs = Number.isFinite(Number(minInputMs))
     ? Math.max(0, Number(minInputMs))
-    : MIN_INPUT_CONFIRM_MS;
+    : effectiveMinInputSecs * 1000;
   const gapSinceLastInput = normalized.lastInputTs !== null ? Math.max(0, nowTs - normalized.lastInputTs) : Infinity;
   const streakExpired = normalized.idlePaused
     || normalized.inputStreakStartTs === null

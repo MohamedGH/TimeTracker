@@ -4022,8 +4022,37 @@ export function createUI({
     }
     idleWrap.appendChild(idleSelect);
 
+    const minInputWrap = node('div', 'field');
+    minInputWrap.appendChild(label('Interactions continues requises'));
+    const minInputSelect = document.createElement('select');
+    minInputSelect.dataset.behaviorTarget = 'app-usage-min-input-select';
+    const minInputPresets = [
+      { secs: 1, label: '1 seconde' },
+      { secs: 2, label: '2 secondes' },
+      { secs: 3, label: '3 secondes' },
+      { secs: 5, label: '5 secondes' },
+      { secs: 10, label: '10 secondes' },
+      { secs: 15, label: '15 secondes' },
+      { secs: 30, label: '30 secondes' },
+    ];
+    minInputPresets.forEach((optItem) => {
+      const o = document.createElement('option');
+      o.value = String(optItem.secs);
+      o.textContent = optItem.label;
+      o.selected = cfg.minInputSecs === optItem.secs;
+      minInputSelect.appendChild(o);
+    });
+    if (!minInputPresets.some(p => p.secs === cfg.minInputSecs)) {
+      const customOpt = document.createElement('option');
+      customOpt.value = String(cfg.minInputSecs);
+      customOpt.textContent = `${cfg.minInputSecs} secondes`;
+      customOpt.selected = true;
+      minInputSelect.appendChild(customOpt);
+    }
+    minInputWrap.appendChild(minInputSelect);
+
     const gridRow = node('div', 'app-usage-config-grid');
-    gridRow.append(actField.wrap, catField.wrap, idleWrap);
+    gridRow.append(actField.wrap, catField.wrap, minInputWrap, idleWrap);
 
     const autoLeaveLabel = document.createElement('label');
     autoLeaveLabel.className = 'app-usage-checkbox-row';
@@ -4052,6 +4081,7 @@ export function createUI({
         activity: nextActivity,
         categoryId: catField.select.value || state.categories[0]?.id || 'autre',
         idleTimeoutSecs: Number(idleSelect.value) || DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs,
+        minInputSecs: Number(minInputSelect.value) || DEFAULT_APP_USAGE_CONFIG.minInputSecs,
         autoRecordOnLeave: autoLeaveCb.checked,
       });
     };
@@ -10633,6 +10663,7 @@ export function createUI({
     lastAppUsageInteractionTs = nowTs;
     state.appUsageSession = recordAppUsageInteraction(state.appUsageSession, nowTs, {
       idleTimeoutSecs: cfg.idleTimeoutSecs,
+      minInputSecs: cfg.minInputSecs,
     });
     if (wasIdlePaused || (!wasConfirmed && state.appUsageSession?.inputConfirmed)) {
       syncAppUsageClockDom(nowTs);
