@@ -1097,6 +1097,7 @@ export function createUI({
     if (!cfg.enabled) return;
     const isVisible = typeof document === 'undefined' ? true : document.visibilityState !== 'hidden';
     const prevIdlePaused = Boolean(state.appUsageSession?.idlePaused);
+    const prevConfirmed = Boolean(state.appUsageSession?.inputConfirmed);
     const tick = tickAppUsageSession(state.appUsageSession, {
       nowTs: nowMs,
       isVisible,
@@ -1113,7 +1114,8 @@ export function createUI({
     }
 
     const becameIdleNow = tick.session.idlePaused && !prevIdlePaused;
-    if (becameIdleNow || (!tick.session.isPaused && !tick.session.idlePaused && isVisible && nowMs - lastAppUsagePersistTs >= 15000)) {
+    const lostConfirmation = prevConfirmed && !tick.session.inputConfirmed;
+    if (becameIdleNow || lostConfirmation || (!tick.session.isPaused && !tick.session.idlePaused && isVisible && nowMs - lastAppUsagePersistTs >= 15000)) {
       lastAppUsagePersistTs = nowMs;
       persist().catch(() => {});
     }
@@ -3896,7 +3898,7 @@ export function createUI({
         'p',
         'muted app-usage-subtitle',
         cfg.enabled
-          ? 'Comptabilise automatiquement le temps actif passé dans l’app (pause si inactif ou onglet masqué).'
+          ? 'Comptabilise automatiquement le temps actif passé dans l’app (≥ 5 s d’inputs continus, arrêt après 5 s d’inactivité ou onglet masqué).'
           : 'Suivi automatique désactivé · activez pour enregistrer votre temps actif dans l’application.'
       )
     );

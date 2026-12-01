@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   DEFAULT_APP_USAGE_CONFIG,
   MIN_INPUT_CONFIRM_MS,
+  MAX_INACTIVITY_ACCRUAL_MS,
   normalizeAppUsageConfig,
   normalizeAppUsageSession,
   startAppUsageSession,
@@ -20,7 +21,7 @@ import { createAppState } from '../src/app-state.js';
 import { createUI } from '../src/ui.js';
 
 describe('app-usage-actions pure domain helpers', () => {
-  it('requires >= 5s of continuous user inputs and ignores passive ticks, hidden tabs, and idle periods', () => {
+  it('requires >= 5s of continuous user inputs (no >5s gaps) and stops incrementing after 5s of inactivity', () => {
     const t0 = 1_700_000_000_000;
     let session = startAppUsageSession({
       nowTs: t0,
@@ -34,21 +35,28 @@ describe('app-usage-actions pure domain helpers', () => {
     expect(passiveTick.session.inputConfirmed).toBe(false);
     session = passiveTick.session;
 
-    // Single input + another input 3s later (< 5s streak) is not yet confirmed
+    // A >5s gap between inputs resets the ramp-up streak even when idleTimeoutSecs is 60s
     session = recordAppUsageInteraction(session, t0 + 10_000, { idleTimeoutSecs: 60 });
-    session = recordAppUsageInteraction(session, t0 + 13_000, { idleTimeoutSecs: 60 });
+    session = recordAppUsageInteraction(session, t0 + 16_000, { idleTimeoutSecs: 60 });
     expect(session.inputConfirmed).toBe(false);
-    const unconfirmedTick = tickAppUsageSession(session, { nowTs: t0 + 14_000, isVisible: true, idleTimeoutSecs: 60 });
+    expect(session.inputStreakStartTs).toBe(t0 + 16_000);
+
+    // Continuous inputs (<5s gaps) spanning >= 5s confirm tracking
+    session = recordAppUsageInteraction(session, t0 + 19_000, { idleTimeoutSecs: 60 });
+    expect(session.inputConfirmed).toBe(false);
+    const unconfirmedTick = tickAppUsageSession(session, { nowTs: t0 + 20_000, isVisible: true, idleTimeoutSecs: 60 });
     expect(unconfirmedTick.activeMs).toBe(0);
     session = unconfirmedTick.session;
 
-    // Input at t0 + 15_000 reaches MIN_INPUT_CONFIRM_MS (5s streak from t0 + 10_000)
-    session = recordAppUsageInteraction(session, t0 + 10_000 + MIN_INPUT_CONFIRM_MS, { idleTimeoutSecs: 60 });
+    session = recordAppUsageInteraction(session, t0 + 16_000 + MIN_INPUT_CONFIRM_MS, { idleTimeoutSecs: 60 });
     expect(session.inputConfirmed).toBe(true);
-    expect(session.lastTickTs).toBe(t0 + 15_000);
+    expect(session.lastTickTs).toBe(t0 + 21_000);
 
-    // Next 10s tick credits exactly 10_000ms (does not retroactively pad the 5s ramp-up)
-    const tick1 = tickAppUsageSession(session, { nowTs: t0 + 25_000, isVisible: true, idleTimeoutSecs: 60 });
+    // While inputs remain continuous, ticks accrue active time
+    session = recordAppUsageInteraction(session, t0 + 24_000, { idleTimeoutSecs: 60 });
+    session = recordAppUsageInteraction(session, t0 + 28_000, { idleTimeoutSecs: 60 });
+    session = recordAppUsageInteraction(session, t0 + 31_000, { idleTimeoutSecs: 60 });
+    const tick1 = tickAppUsageSession(session, { nowTs: t0 + 31_000, isVisible: true, idleTimeoutSecs: 60 });
     expect(tick1.activeMs).toBe(10_000);
     expect(tick1.becameIdle).toBe(false);
     session = tick1.session;
@@ -61,29 +69,43 @@ describe('app-usage-actions pure domain helpers', () => {
 
     // Fresh >= 5s input streak after returning
     session = recordAppUsageInteraction(session, t0 + 55_000, { idleTimeoutSecs: 60 });
+    session = recordAppUsageInteraction(session, t0 + 58_000, { idleTimeoutSecs: 60 });
     session = recordAppUsageInteraction(session, t0 + 60_000, { idleTimeoutSecs: 60 });
     expect(session.inputConfirmed).toBe(true);
 
-    // Idle for 90s (timeout = 60s -> idle deadline at t0 + 120_000) credits 60s and clears confirmation
-    const tickIdle = tickAppUsageSession(session, { nowTs: t0 + 150_000, isVisible: true, idleTimeoutSecs: 60 });
+    // Stop interacting at t0 + 60_000; ticks during <=5s accrue up to 5s max, then STOP at >5s inactivity
+    session = tickAppUsageSession(session, { nowTs: t0 + 63_000, isVisible: true, idleTimeoutSecs: 60 }).session;
+    expect(session.activeMs).toBe(13_000);
+    expect(session.inputConfirmed).toBe(true);
+
+    const tickPast5s = tickAppUsageSession(session, { nowTs: t0 + 66_000, isVisible: true, idleTimeoutSecs: 60 });
+    expect(tickPast5s.activeMs).toBe(10_000 + MAX_INACTIVITY_ACCRUAL_MS);
+    expect(tickPast5s.session.inputConfirmed).toBe(false);
+    expect(tickPast5s.session.idlePaused).toBe(false);
+
+    // Later ticks during prolonged silence add 0 ms, and transition idlePaused when idleTimeoutSecs (60s) expires
+    const tickIdle = tickAppUsageSession(tickPast5s.session, { nowTs: t0 + 150_000, isVisible: true, idleTimeoutSecs: 60 });
     expect(tickIdle.becameIdle).toBe(true);
     expect(tickIdle.session.idlePaused).toBe(true);
     expect(tickIdle.session.inputConfirmed).toBe(false);
-    expect(tickIdle.activeMs).toBe(70_000);
+    expect(tickIdle.activeMs).toBe(15_000);
 
     // Subsequent ticks while idle do not add extra ms
     const tickStillIdle = tickAppUsageSession(tickIdle.session, { nowTs: t0 + 180_000, isVisible: true, idleTimeoutSecs: 60 });
     expect(tickStillIdle.becameIdle).toBe(false);
-    expect(tickStillIdle.activeMs).toBe(70_000);
+    expect(tickStillIdle.activeMs).toBe(15_000);
 
     // Waking up requires a fresh >= 5s input streak before time accrues
     let woke = recordAppUsageInteraction(tickStillIdle.session, t0 + 181_000, { idleTimeoutSecs: 60 });
     expect(woke.idlePaused).toBe(false);
     expect(woke.inputConfirmed).toBe(false);
+    woke = recordAppUsageInteraction(woke, t0 + 184_000, { idleTimeoutSecs: 60 });
+    expect(woke.inputConfirmed).toBe(false);
     woke = recordAppUsageInteraction(woke, t0 + 186_000, { idleTimeoutSecs: 60 });
     expect(woke.inputConfirmed).toBe(true);
+    woke = recordAppUsageInteraction(woke, t0 + 190_000, { idleTimeoutSecs: 60 });
     const tickResumed = tickAppUsageSession(woke, { nowTs: t0 + 191_000, isVisible: true, idleTimeoutSecs: 60 });
-    expect(tickResumed.activeMs).toBe(75_000);
+    expect(tickResumed.activeMs).toBe(20_000);
   });
 
   it('pauses and resumes cleanly without accruing paused duration and requires fresh inputs on resume', () => {
@@ -157,7 +179,7 @@ describe('app-usage-actions pure domain helpers', () => {
   });
 
   it('computes total today seconds and normalizes configs safely', () => {
-    expect(DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs).toBe(15);
+    expect(DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs).toBe(5);
     const cfg = normalizeAppUsageConfig({ activity: '  Pilotage app  ', categoryId: 'unknown-id', idleTimeoutSecs: 2 }, DEFAULT_CATEGORIES);
     expect(cfg.activity).toBe('Pilotage app');
     expect(cfg.categoryId).toBe('autre');
@@ -333,7 +355,61 @@ describe('App usage tracking UI integration', () => {
       expect(root.querySelector('.app-usage-toggle-text')?.textContent).toBe('Désactivé');
     });
 
+    await app.persist();
     ui.destroy();
     root.remove();
+  });
+
+  it('requires 5s of continuous interactions in UI and stops incrementing after 5s of inactivity', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+
+    const app = await createAppState();
+    vi.useFakeTimers();
+    try {
+      const startTs = new Date('2026-11-28T10:00:00Z').getTime();
+      vi.setSystemTime(startTs);
+
+      const ui = createUI({
+        root,
+        state: app.state,
+        stateManager: app.stateManager,
+        persist: app.persist,
+      });
+
+      expect(root.querySelector('[data-app-usage-card]')).toBeTruthy();
+      expect(app.state.appUsageConfig.enabled).toBe(true);
+      expect(app.state.appUsageSession).toBeTruthy();
+
+      // Idle ticks without input must keep activeMs at 0
+      vi.advanceTimersByTime(4000);
+      expect(app.state.appUsageSession).toBeTruthy();
+      expect(app.state.appUsageSession.activeMs).toBe(0);
+      expect(root.querySelector('[data-app-usage-status]')?.textContent).toContain('En attente d’inputs');
+
+      // Continuous interactions every 1s for 5s activate counting
+      for (let i = 0; i < 6; i += 1) {
+        window.dispatchEvent(new Event('pointerdown'));
+        vi.advanceTimersByTime(1000);
+      }
+      expect(app.state.appUsageSession.inputConfirmed).toBe(true);
+      expect(app.state.appUsageSession.activeMs).toBe(1000);
+      expect(root.querySelector('[data-app-usage-status]')?.textContent).toBe('Actif');
+
+      // Stop interacting: increments up to 5s after last input, then freezes completely
+      vi.advanceTimersByTime(10_000);
+      const frozenMs = app.state.appUsageSession.activeMs;
+      expect(frozenMs).toBeLessThanOrEqual(6000);
+      expect(app.state.appUsageSession.inputConfirmed).toBe(false);
+      expect(app.state.appUsageSession.idlePaused).toBe(true);
+
+      vi.advanceTimersByTime(10_000);
+      expect(app.state.appUsageSession.activeMs).toBe(frozenMs);
+
+      ui.destroy();
+      root.remove();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -1,13 +1,14 @@
 import { createTimeEntry } from '../core/time-entry.js';
 
 export const MIN_INPUT_CONFIRM_MS = 5000;
+export const MAX_INACTIVITY_ACCRUAL_MS = 5000;
 
 export const DEFAULT_APP_USAGE_CONFIG = Object.freeze({
   enabled: true,
   autoRecordOnLeave: true,
   activity: 'Temps actif sur l’application',
   categoryId: 'autre',
-  idleTimeoutSecs: 15,
+  idleTimeoutSecs: 5,
   minRecordMins: 1,
 });
 
@@ -119,12 +120,15 @@ export function recordAppUsageInteraction(
   }
 
   const idleLimitMs = clampInt(idleTimeoutSecs, 5, 3600, DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs) * 1000;
-  const requiredMs = Math.max(0, Number(minInputMs) || MIN_INPUT_CONFIRM_MS);
+  const maxStreakGapMs = Math.min(idleLimitMs, MAX_INACTIVITY_ACCRUAL_MS);
+  const requiredMs = Number.isFinite(Number(minInputMs))
+    ? Math.max(0, Number(minInputMs))
+    : MIN_INPUT_CONFIRM_MS;
   const gapSinceLastInput = normalized.lastInputTs !== null ? Math.max(0, nowTs - normalized.lastInputTs) : Infinity;
   const streakExpired = normalized.idlePaused
     || normalized.inputStreakStartTs === null
     || normalized.lastInputTs === null
-    || gapSinceLastInput > idleLimitMs;
+    || gapSinceLastInput > maxStreakGapMs;
 
   if (streakExpired) {
     const confirmed = requiredMs === 0;
@@ -186,49 +190,55 @@ export function tickAppUsageSession(
   }
 
   const idleLimitMs = clampInt(idleTimeoutSecs, 5, 3600, DEFAULT_APP_USAGE_CONFIG.idleTimeoutSecs) * 1000;
+  const accrualLimitMs = Math.min(idleLimitMs, MAX_INACTIVITY_ACCRUAL_MS);
 
   if (!normalized.inputConfirmed || normalized.lastInputTs === null) {
     const elapsedSinceInput = normalized.lastInputTs !== null ? Math.max(0, nowTs - normalized.lastInputTs) : 0;
-    const expired = normalized.lastInputTs !== null && elapsedSinceInput > idleLimitMs;
+    const streakTimedOut = normalized.lastInputTs !== null && elapsedSinceInput > accrualLimitMs;
+    const elapsedSinceActive = Math.max(0, nowTs - normalized.lastActiveTs);
+    const hasActivityReference = normalized.lastInputTs !== null || normalized.activeMs > 0;
+    const shouldIdlePause = hasActivityReference && elapsedSinceActive > idleLimitMs;
+    const becameIdle = shouldIdlePause && !normalized.idlePaused && normalized.activeMs > 0;
+
     return {
       session: {
         ...normalized,
         lastTickTs: nowTs,
-        idlePaused: expired ? true : normalized.idlePaused,
-        inputStreakStartTs: expired ? null : normalized.inputStreakStartTs,
-        lastInputTs: expired ? null : normalized.lastInputTs,
+        idlePaused: shouldIdlePause ? true : normalized.idlePaused,
+        inputStreakStartTs: streakTimedOut ? null : normalized.inputStreakStartTs,
+        lastInputTs: streakTimedOut ? null : normalized.lastInputTs,
         inputConfirmed: false,
       },
-      becameIdle: false,
+      becameIdle,
       activeMs: normalized.activeMs,
     };
   }
 
   const elapsedSinceInput = Math.max(0, nowTs - normalized.lastInputTs);
 
-  if (elapsedSinceInput > idleLimitMs) {
-    // Credit only up to the idle boundary relative to lastTickTs, then require fresh >= 5s inputs
-    const idleDeadlineTs = normalized.lastInputTs + idleLimitMs;
-    const residualMs = Math.max(0, Math.min(idleLimitMs, idleDeadlineTs - normalized.lastTickTs));
+  if (elapsedSinceInput > accrualLimitMs) {
+    // Stop accruing after 5s of inactivity relative to lastInputTs, then require fresh >= 5s continuous inputs
+    const accrualDeadlineTs = normalized.lastInputTs + accrualLimitMs;
+    const residualMs = Math.max(0, Math.min(accrualLimitMs, accrualDeadlineTs - normalized.lastTickTs));
     const nextActiveMs = normalized.activeMs + (normalized.idlePaused ? 0 : residualMs);
+    const shouldIdlePause = elapsedSinceInput > idleLimitMs;
     return {
       session: {
         ...normalized,
         lastTickTs: nowTs,
         activeMs: nextActiveMs,
-        idlePaused: true,
+        idlePaused: shouldIdlePause ? true : normalized.idlePaused,
         inputStreakStartTs: null,
         lastInputTs: null,
         inputConfirmed: false,
       },
-      becameIdle: !normalized.idlePaused,
+      becameIdle: shouldIdlePause && !normalized.idlePaused,
       activeMs: nextActiveMs,
     };
   }
 
   const rawDelta = Math.max(0, nowTs - normalized.lastTickTs);
-  // Guard against system sleep jumps exceeding idleLimitMs
-  const safeDelta = Math.min(rawDelta, idleLimitMs);
+  const safeDelta = Math.min(rawDelta, Math.max(idleLimitMs, 60_000));
   const nextActiveMs = normalized.activeMs + safeDelta;
 
   return {
