@@ -10923,8 +10923,8 @@ export function createUI({
           drawCharts();
         },
         onAgendaSelectEntry: (entryId) => {
+          state.tab = 'entry';
           state.editingEntryId = entryId;
-          routeManager.navigate('entry');
           rerender();
           root.querySelector('.entry-form')?.scrollIntoView?.({ behavior: 'smooth' });
         },
