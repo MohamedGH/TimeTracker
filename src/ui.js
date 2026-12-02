@@ -19,6 +19,7 @@ import {
   executeExport,
 } from './core/import-export.js';
 import { renderCharts, destroyCharts } from './charts/dashboard.js';
+import { renderCustomChart } from './charts/custom-charts.js';
 import { clearAllData } from './core/storage.js';
 import { DEFAULT_CATEGORIES } from './core/model.js';
 import { trackEvent, trackPageView, initAnalytics } from './core/analytics/analytics.js';
@@ -74,6 +75,7 @@ import { createRouteManager } from './core/route-manager.js';
 import { createErrorManager } from './core/error-manager.js';
 import {
   calculateDashboardStats,
+  buildDailyAgendaDataset,
   filterEntriesByPeriod,
   filterEntriesByCategorySubtree,
   filterEntriesByActivity,
@@ -409,8 +411,11 @@ export function createUI({
   let manualDurationMins = 30;
   let manualDurationAnchorSide = 'start'; // 'start' | 'end'
   let manualDurationEditingId = null;
-  let todaySummaryView = 'grouped'; // 'grouped' | 'timeline'
+  let todaySummaryView = 'grouped'; // 'grouped' | 'timeline' | 'agenda'
   let todaySummaryExpanded = false;
+  let todayAgendaFullDay = false;
+  let dashboardAgendaDate = null;
+  let dashboardAgendaFullDay = false;
   let entriesDateFilter = 'all'; // 'all' | 'today' | '7d'
   let entriesCategoryFilter = 'all';
   let entriesActivityFilter = 'all';
@@ -3743,7 +3748,7 @@ export function createUI({
       c.appendChild(barWrap);
     }
 
-    if (summary.sessionCount > 0) {
+    if (summary.sessionCount > 0 || summary.liveItems.length > 0) {
       const toolbar = node('div', 'today-summary-toolbar');
       const viewToggle = node('div', 'entry-mode-toggle today-view-tabs');
       const groupedBtn = document.createElement('button');
@@ -3765,7 +3770,18 @@ export function createUI({
         todaySummaryView = 'timeline';
         rerender();
       };
-      viewToggle.append(groupedBtn, timelineBtn);
+
+      const agendaBtn = document.createElement('button');
+      agendaBtn.type = 'button';
+      agendaBtn.className = `mode-toggle-btn ${todaySummaryView === 'agenda' ? 'active' : ''}`.trim();
+      agendaBtn.dataset.behaviorTarget = 'today-view-agenda';
+      agendaBtn.textContent = 'Agenda';
+      agendaBtn.onclick = () => {
+        todaySummaryView = 'agenda';
+        rerender();
+      };
+
+      viewToggle.append(groupedBtn, timelineBtn, agendaBtn);
 
       const quickLinks = node('div', 'today-summary-links');
       const openEntriesBtn = button('Entrées du jour →', 'small secondary', 'today-open-entries');
@@ -3883,6 +3899,33 @@ export function createUI({
           }
           listEl.appendChild(rollupBlock);
         }
+      } else if (todaySummaryView === 'agenda') {
+        const agendaWrap = node('div', 'today-agenda-host');
+        const agendaDataset = buildDailyAgendaDataset({
+          entries: state.entries,
+          categories: state.categories,
+          targetDate: todayStr,
+          period: 'today',
+          activeTimer: state.activeTimer,
+          activeAsyncTimers: state.activeAsyncTimers,
+          refDate: todayStr,
+          nowTs: Date.now(),
+          fullDay: todayAgendaFullDay,
+        });
+        renderCustomChart(agendaWrap, agendaDataset, 'agenda', {
+          showDateNav: false,
+          compact: true,
+          onToggleFullDay: (nextFull) => {
+            todayAgendaFullDay = Boolean(nextFull);
+            rerender();
+          },
+          onSelectEntry: (entryId) => {
+            state.editingEntryId = entryId;
+            rerender();
+            root.querySelector('.entry-form')?.scrollIntoView?.({ behavior: 'smooth' });
+          },
+        });
+        listEl.appendChild(agendaWrap);
       } else {
         const limit = todaySummaryExpanded ? summary.timeline.length : 8;
         const visibleTimeline = summary.timeline.slice(0, limit);
@@ -3940,7 +3983,7 @@ export function createUI({
       }
 
       c.appendChild(listEl);
-    } else if (summary.liveItems.length === 0) {
+    } else {
       c.appendChild(
         node(
           'p',
@@ -10192,6 +10235,9 @@ export function createUI({
       syncPanelTab = 'drive';
       todaySummaryView = 'grouped';
       todaySummaryExpanded = false;
+      todayAgendaFullDay = false;
+      dashboardAgendaDate = null;
+      dashboardAgendaFullDay = false;
       entriesDateFilter = 'all';
       mapCategoryFilter = 'all';
       mapPeriodFilter = 'global';
@@ -10864,6 +10910,24 @@ export function createUI({
         globalActivityFilter: getDashboardActivityFilter(),
         categories: state.categories,
         activities: state.activities,
+        activeTimer: state.activeTimer,
+        activeAsyncTimers: state.activeAsyncTimers,
+        agendaDate: dashboardAgendaDate,
+        agendaFullDay: dashboardAgendaFullDay,
+        onAgendaDateChange: (nextDate) => {
+          dashboardAgendaDate = nextDate || null;
+          drawCharts();
+        },
+        onAgendaToggleFullDay: (nextFull) => {
+          dashboardAgendaFullDay = Boolean(nextFull);
+          drawCharts();
+        },
+        onAgendaSelectEntry: (entryId) => {
+          state.editingEntryId = entryId;
+          routeManager.navigate('entry');
+          rerender();
+          root.querySelector('.entry-form')?.scrollIntoView?.({ behavior: 'smooth' });
+        },
         initialCollapsedIds: state.uiState?.collapsedTreeIds ?? null,
         initialSearchQuery: state.uiState?.treeSearchQuery || '',
         onCollapsedChange: (ids) => updateUiState({ collapsedTreeIds: ids }),

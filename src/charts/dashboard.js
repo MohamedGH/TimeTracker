@@ -1,6 +1,6 @@
 import { getValue, STORAGE_KEYS } from '../core/storage.js';
 import { DEFAULT_CATEGORIES } from '../core/model.js';
-import { buildCustomDashboardDataset } from '../core/statistics.js';
+import { buildCustomDashboardDataset, buildDailyAgendaDataset } from '../core/statistics.js';
 import { renderCustomChart } from './custom-charts.js';
 
 let dayChart;
@@ -30,6 +30,13 @@ export async function renderCharts({
   globalActivityFilter = 'all',
   categories: suppliedCategories = null,
   activities: suppliedActivities = null,
+  activeTimer = null,
+  activeAsyncTimers = [],
+  agendaDate = null,
+  agendaFullDay = false,
+  onAgendaDateChange = null,
+  onAgendaToggleFullDay = null,
+  onAgendaSelectEntry = null,
   onStartActivity = null,
   onAddCategory = null,
   onAddActivity = null,
@@ -65,6 +72,30 @@ export async function renderCharts({
       const resolvedRange = (widget.period && widget.period !== 'global')
         ? null
         : customRange;
+
+      if (widget.dataSource === 'agenda' || widget.chartType === 'agenda') {
+        const dataset = buildDailyAgendaDataset({
+          entries: sourceEntries,
+          categories,
+          targetDate: agendaDate,
+          period: resolvedPeriod,
+          customRange: resolvedRange,
+          categoryFilter: resolvedFilter,
+          activityFilter: resolvedActivityFilter,
+          metric: widget.metric,
+          activeTimer,
+          activeAsyncTimers,
+          fullDay: agendaFullDay,
+        });
+        renderCustomChart(item.container, dataset, widget.chartType, {
+          showDateNav: true,
+          onDateChange: onAgendaDateChange,
+          onToggleFullDay: onAgendaToggleFullDay,
+          onSelectEntry: onAgendaSelectEntry,
+        });
+        continue;
+      }
+
       const dataset = buildCustomDashboardDataset({
         entries: sourceEntries,
         categories,

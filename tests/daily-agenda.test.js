@@ -1,0 +1,249 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import {
+  assignAgendaOverlapLanes,
+  buildDailyAgendaDataset,
+  buildCustomDashboardDataset,
+  PERIODS,
+} from '../src/core/statistics.js';
+import {
+  DASHBOARD_CHART_TYPES,
+  DASHBOARD_DATA_SOURCES,
+  createDefaultDashboardConfig,
+} from '../src/core/dashboard-config.js';
+import { renderCustomChart } from '../src/charts/custom-charts.js';
+import { DEFAULT_CATEGORIES } from '../src/core/model.js';
+import { today } from '../src/core/time.js';
+import { clearAllData } from '../src/core/storage.js';
+import { createAppState } from '../src/app-state.js';
+import { createUI } from '../src/ui.js';
+
+describe('Daily Agenda dataset & overlap layout', () => {
+  it('assigns parallel horizontal lanes only to overlapping blocks', () => {
+    const laidOut = assignAgendaOverlapLanes([
+      { id: 'morning', activity: 'Lecture', startMinutes: 8 * 60, endMinutes: 9 * 60, mins: 60 },
+      { id: 'main', activity: 'Développement', startMinutes: 10 * 60, endMinutes: 12 * 60, mins: 120 },
+      { id: 'async', activity: 'Lessive', startMinutes: 10 * 60 + 30, endMinutes: 11 * 60 + 15, mins: 45, isAsync: true },
+      { id: 'evening', activity: 'Sport', startMinutes: 18 * 60, endMinutes: 19 * 60, mins: 60 },
+    ]);
+
+    const byId = new Map(laidOut.map(item => [item.id, item]));
+    expect(byId.get('morning').laneCount).toBe(1);
+    expect(byId.get('morning').laneIndex).toBe(0);
+
+    expect(byId.get('main').laneCount).toBe(2);
+    expect(byId.get('async').laneCount).toBe(2);
+    expect(byId.get('main').laneIndex).not.toBe(byId.get('async').laneIndex);
+
+    expect(byId.get('evening').laneCount).toBe(1);
+    expect(byId.get('evening').laneIndex).toBe(0);
+  });
+
+  it('builds daily agenda dataset with cross-midnight splits, live timers, filters, and fullDay toggle', () => {
+    const refDate = '2026-12-02';
+    const nowTs = new Date(`${refDate}T14:30:00`).getTime();
+    const entries = [
+      { id: 'cross', activity: 'Veille tardive', categoryId: 'etude', date: '2026-12-01', start: '23:15', end: '00:45', mins: 90 },
+      { id: 'e1', activity: 'Travail matin', categoryId: 'travail', date: refDate, start: '09:00', end: '11:00', mins: 120 },
+      { id: 'e2', activity: 'Course', categoryId: 'sport', date: refDate, start: '12:15', end: '12:45', mins: 30, isAsync: true },
+    ];
+
+    const dsFocused = buildDailyAgendaDataset({
+      entries,
+      categories: DEFAULT_CATEGORIES,
+      targetDate: refDate,
+      period: PERIODS.DAYS_7,
+      refDate,
+      nowTs,
+      activeTimer: {
+        activity: 'Code',
+        categoryId: 'travail',
+        date: refDate,
+        startTime: '14:00',
+        startTs: nowTs - 30 * 60 * 1000,
+      },
+      fullDay: false,
+    });
+
+    expect(dsFocused.selectedDate).toBe(refDate);
+    expect(dsFocused.sessionCount).toBe(3);
+    expect(dsFocused.totalMinutes).toBe(195); // 45 + 120 + 30
+    expect(dsFocused.liveCount).toBe(1);
+    expect(dsFocused.items.map(i => i.activity)).toEqual(['Veille tardive', 'Travail matin', 'Course', 'Code']);
+    expect(dsFocused.startHour).toBe(0);
+    expect(dsFocused.endHour).toBeGreaterThanOrEqual(16);
+
+    const dsFull = buildDailyAgendaDataset({
+      entries,
+      categories: DEFAULT_CATEGORIES,
+      targetDate: refDate,
+      period: PERIODS.DAYS_7,
+      refDate,
+      nowTs,
+      fullDay: true,
+    });
+    expect(dsFull.startHour).toBe(0);
+    expect(dsFull.endHour).toBe(24);
+
+    // Filtering by category limits blocks to matching subtree
+    const dsSport = buildCustomDashboardDataset({
+      entries,
+      categories: DEFAULT_CATEGORIES,
+      dataSource: DASHBOARD_DATA_SOURCES.AGENDA,
+      chartType: DASHBOARD_CHART_TYPES.AGENDA,
+      period: PERIODS.DAYS_7,
+      categoryFilter: 'sport',
+      refDate,
+    });
+    expect(dsSport.items.map(i => i.activity)).toEqual(['Course']);
+    expect(dsSport.totalMinutes).toBe(30);
+  });
+
+  it('includes Agenda de la journée in the default dashboard preset', () => {
+    const config = createDefaultDashboardConfig();
+    const agendaWidget = config.widgets.find(w => w.dataSource === 'agenda' && w.chartType === 'agenda');
+    expect(agendaWidget).toBeTruthy();
+    expect(agendaWidget.visible).toBe(true);
+    expect(agendaWidget.period).toBe('today');
+  });
+});
+
+describe('renderCustomChart agenda rendering & interactions', () => {
+  it('renders hour grid, overlapping blocks, now line, and fires day/edit callbacks', () => {
+    const container = document.createElement('div');
+    const onDateChange = vi.fn();
+    const onToggleFullDay = vi.fn();
+    const onSelectEntry = vi.fn();
+
+    const dataset = buildDailyAgendaDataset({
+      entries: [
+        { id: 'a1', activity: 'Réunion', categoryId: 'travail', date: '2026-12-02', start: '09:00', end: '10:30', mins: 90, notes: 'Point sprint' },
+        { id: 'a2', activity: 'Lessive', categoryId: 'autre', date: '2026-12-02', start: '09:30', end: '10:00', mins: 30, isAsync: true },
+      ],
+      categories: DEFAULT_CATEGORIES,
+      targetDate: '2026-12-02',
+      period: PERIODS.TODAY,
+      refDate: '2026-12-02',
+      nowTs: new Date('2026-12-02T11:15:00').getTime(),
+    });
+
+    renderCustomChart(container, dataset, 'agenda', {
+      showDateNav: true,
+      onDateChange,
+      onToggleFullDay,
+      onSelectEntry,
+    });
+
+    expect(container.querySelector('[data-agenda-chart="true"]')).toBeTruthy();
+    expect(container.querySelector('[data-agenda-now-line="true"]')).toBeTruthy();
+    expect(container.querySelectorAll('.agenda-hour-label').length).toBeGreaterThanOrEqual(6);
+
+    const blockA1 = container.querySelector('[data-agenda-event-id="a1"]');
+    expect(blockA1).toBeTruthy();
+    expect(blockA1.textContent).toContain('Réunion');
+    expect(blockA1.textContent).toContain('09:00–10:30');
+    blockA1.click();
+    expect(onSelectEntry).toHaveBeenCalledWith('a1');
+
+    container.querySelector('[data-behavior-target="agenda-prev-day"]').click();
+    expect(onDateChange).toHaveBeenCalledWith('2026-12-01');
+
+    container.querySelector('[data-behavior-target="agenda-toggle-fullday"]').click();
+    expect(onToggleFullDay).toHaveBeenCalledWith(true);
+  });
+
+  it('renders empty state with jump-to-latest-day shortcut when selected day has no recordings', () => {
+    const container = document.createElement('div');
+    const onDateChange = vi.fn();
+
+    const dataset = buildDailyAgendaDataset({
+      entries: [
+        { id: 'old1', activity: 'Lecture', categoryId: 'loisirs', date: '2026-12-01', start: '19:00', end: '20:00', mins: 60 },
+      ],
+      categories: DEFAULT_CATEGORIES,
+      targetDate: '2026-12-02',
+      period: PERIODS.DAYS_7,
+      refDate: '2026-12-02',
+    });
+
+    renderCustomChart(container, dataset, 'agenda', {
+      showDateNav: true,
+      onDateChange,
+    });
+
+    const jumpBtn = container.querySelector('[data-behavior-target="agenda-jump-latest"]');
+    expect(jumpBtn).toBeTruthy();
+    jumpBtn.click();
+    expect(onDateChange).toHaveBeenCalledWith('2026-12-01');
+  });
+});
+
+describe('UI integration: Agenda view in Activités du jour & Dashboard', () => {
+  beforeEach(async () => {
+    await clearAllData();
+    document.body.innerHTML = '';
+    window.localStorage.setItem('time-analytics-consent', 'false');
+    window.location.hash = '';
+  });
+
+  it('displays day agenda in Activités du jour (Agenda tab) and in Dashboard', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+
+    const app = await createAppState();
+    const todayStr = today();
+    app.state.entries = [
+      { id: 'td-1', activity: 'Deep Work', categoryId: 'travail', date: todayStr, start: '09:00', end: '11:00', mins: 120 },
+      { id: 'td-2', activity: 'Sport MIDI', categoryId: 'sport', date: todayStr, start: '12:00', end: '12:45', mins: 45 },
+    ];
+    await app.persist();
+
+    const ui = createUI({
+      root,
+      state: app.state,
+      stateManager: app.stateManager,
+      persist: app.persist,
+      authClient: { isConfigured: () => false, signOut: async () => {} },
+    });
+
+    // 1. Switch Activités du jour to Agenda tab
+    const agendaTabBtn = root.querySelector('[data-behavior-target="today-view-agenda"]');
+    expect(agendaTabBtn).toBeTruthy();
+    agendaTabBtn.click();
+
+    await vi.waitFor(() => {
+      const agendaEl = root.querySelector('[data-today-summary-list="agenda"] [data-agenda-chart="true"]');
+      expect(agendaEl).toBeTruthy();
+      expect(agendaEl.querySelector('[data-agenda-event-id="td-1"]')).toBeTruthy();
+      expect(agendaEl.querySelector('[data-agenda-event-id="td-2"]')).toBeTruthy();
+      expect(agendaEl.textContent).toContain('09:00–11:00');
+    });
+
+    // Toggle 00h-24h inside today's agenda
+    root.querySelector('[data-behavior-target="agenda-toggle-fullday"]').click();
+    await vi.waitFor(() => {
+      const hours = [...root.querySelectorAll('[data-agenda-hour]')].map(el => el.dataset.agendaHour);
+      expect(hours).toHaveLength(24);
+    });
+
+    // 2. Navigate to Dashboard and verify built-in Agenda de la journée widget renders
+    root.querySelector('#nav-dashboard').click();
+    await vi.waitFor(() => {
+      const widget = root.querySelector('[data-dashboard-widget-id="w-agenda"]');
+      expect(widget).toBeTruthy();
+      const dashAgenda = widget.querySelector('[data-agenda-chart="true"]');
+      expect(dashAgenda).toBeTruthy();
+      expect(dashAgenda.querySelector('[data-agenda-event-id="td-1"]')).toBeTruthy();
+      expect(dashAgenda.querySelector('[data-agenda-event-id="td-2"]')).toBeTruthy();
+    });
+
+    // Click block in dashboard agenda -> opens edit form for that entry
+    root.querySelector('[data-dashboard-widget-id="w-agenda"] [data-agenda-event-id="td-2"]').click();
+    await vi.waitFor(() => {
+      expect(app.state.tab).toBe('entry');
+      expect(app.state.editingEntryId).toBe('td-2');
+    });
+
+    ui.destroy();
+    root.remove();
+  });
+});

@@ -1,5 +1,6 @@
 import * as d3 from 'd3';
 import { formatDuration } from '../core/statistics.js';
+import { addDays, formatTime, today } from '../core/time.js';
 
 const FALLBACK_COLORS = [
   '#3F7068',
@@ -794,13 +795,343 @@ function renderDataTable(container, dataset) {
   container.appendChild(wrap);
 }
 
+function formatAgendaDateLabel(ymd) {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return String(ymd || '');
+  const d = new Date(`${ymd}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return ymd;
+  try {
+    return new Intl.DateTimeFormat('fr-FR', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).format(d);
+  } catch {
+    return ymd;
+  }
+}
+
+function hexToRgba(hex, alpha = 0.16) {
+  const clean = String(hex || '').replace('#', '').trim();
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return `rgba(63, 112, 104, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function renderAgenda(container, dataset, tooltip, options = {}) {
+  const {
+    selectedDate = today(),
+    refDate = today(),
+    availableDates = [],
+    startHour = 7,
+    endHour = 21,
+    fullDay = false,
+    nowMinutes = null,
+    totalMinutes = 0,
+    formattedTotal = formatDuration(totalMinutes),
+    sessionCount = 0,
+    liveCount = 0,
+    items = [],
+  } = dataset || {};
+
+  const showDateNav = options.showDateNav !== false;
+  const hourHeight = fullDay ? 34 : (options.compact ? 42 : 48);
+  const totalHours = Math.max(1, endHour - startHour);
+  const trackHeight = totalHours * hourHeight;
+
+  const wrap = document.createElement('div');
+  wrap.className = `agenda-chart${options.compact ? ' is-compact' : ''}`;
+  wrap.dataset.agendaChart = 'true';
+  wrap.dataset.agendaDate = selectedDate;
+
+  const headerBar = document.createElement('div');
+  headerBar.className = 'agenda-header-bar';
+
+  if (showDateNav) {
+    const navGroup = document.createElement('div');
+    navGroup.className = 'agenda-date-nav';
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'btn small secondary agenda-nav-btn';
+    prevBtn.dataset.behaviorTarget = 'agenda-prev-day';
+    prevBtn.setAttribute('aria-label', 'Jour précédent');
+    prevBtn.textContent = '‹';
+    prevBtn.onclick = () => options.onDateChange?.(addDays(selectedDate, -1));
+
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.className = 'agenda-date-input';
+    dateInput.value = selectedDate;
+    dateInput.dataset.behaviorTarget = 'agenda-date-input';
+    dateInput.setAttribute('aria-label', 'Choisir la date de l’agenda');
+    dateInput.onchange = () => {
+      if (dateInput.value) options.onDateChange?.(dateInput.value);
+    };
+
+    const dateReadable = document.createElement('span');
+    dateReadable.className = 'agenda-date-readable';
+    dateReadable.textContent = selectedDate === refDate
+      ? `Aujourd’hui · ${formatAgendaDateLabel(selectedDate)}`
+      : formatAgendaDateLabel(selectedDate);
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'btn small secondary agenda-nav-btn';
+    nextBtn.dataset.behaviorTarget = 'agenda-next-day';
+    nextBtn.setAttribute('aria-label', 'Jour suivant');
+    nextBtn.textContent = '›';
+    nextBtn.onclick = () => options.onDateChange?.(addDays(selectedDate, 1));
+
+    navGroup.append(prevBtn, dateInput, nextBtn, dateReadable);
+
+    if (selectedDate !== refDate) {
+      const todayBtn = document.createElement('button');
+      todayBtn.type = 'button';
+      todayBtn.className = 'btn small secondary agenda-today-btn';
+      todayBtn.dataset.behaviorTarget = 'agenda-today-btn';
+      todayBtn.textContent = 'Aujourd’hui';
+      todayBtn.onclick = () => options.onDateChange?.(refDate);
+      navGroup.appendChild(todayBtn);
+    }
+
+    headerBar.appendChild(navGroup);
+  }
+
+  const toolsGroup = document.createElement('div');
+  toolsGroup.className = 'agenda-tools-group';
+
+  const summaryTextParts = [
+    formattedTotal,
+    `${sessionCount} session${sessionCount > 1 ? 's' : ''}`,
+  ];
+  if (liveCount > 0) {
+    summaryTextParts.push(`${liveCount} en cours`);
+  }
+  const summaryEl = document.createElement('span');
+  summaryEl.className = 'agenda-day-summary';
+  summaryEl.dataset.agendaSummary = 'true';
+  summaryEl.textContent = summaryTextParts.join(' · ');
+
+  const rangeBtn = document.createElement('button');
+  rangeBtn.type = 'button';
+  rangeBtn.className = `btn small secondary agenda-range-toggle${fullDay ? ' active' : ''}`;
+  rangeBtn.dataset.behaviorTarget = 'agenda-toggle-fullday';
+  rangeBtn.setAttribute('aria-pressed', String(Boolean(fullDay)));
+  rangeBtn.textContent = fullDay ? 'Plage active' : '00h–24h';
+  rangeBtn.title = fullDay ? 'Recentrer sur les heures actives' : 'Afficher les 24 heures (00h–24h)';
+  rangeBtn.onclick = () => options.onToggleFullDay?.(!fullDay);
+
+  toolsGroup.append(summaryEl, rangeBtn);
+  headerBar.appendChild(toolsGroup);
+  wrap.appendChild(headerBar);
+
+  if (!items.length) {
+    const emptyBox = document.createElement('div');
+    emptyBox.className = 'custom-chart-empty agenda-empty-state';
+    const msg = document.createElement('p');
+    msg.className = 'agenda-empty-msg';
+    msg.textContent = `Aucun enregistrement pour le ${formatAgendaDateLabel(selectedDate)}.`;
+    emptyBox.appendChild(msg);
+
+    if (showDateNav && availableDates.length > 0) {
+      const latest = availableDates[availableDates.length - 1];
+      if (latest?.date && latest.date !== selectedDate) {
+        const jumpBtn = document.createElement('button');
+        jumpBtn.type = 'button';
+        jumpBtn.className = 'btn small secondary agenda-jump-btn';
+        jumpBtn.dataset.behaviorTarget = 'agenda-jump-latest';
+        jumpBtn.textContent = `Voir le ${formatAgendaDateLabel(latest.date)} (${latest.formattedMinutes})`;
+        jumpBtn.onclick = () => options.onDateChange?.(latest.date);
+        emptyBox.appendChild(jumpBtn);
+      }
+    }
+
+    wrap.appendChild(emptyBox);
+    container.appendChild(wrap);
+    return;
+  }
+
+  const viewport = document.createElement('div');
+  viewport.className = 'agenda-scroll-viewport';
+
+  const grid = document.createElement('div');
+  grid.className = 'agenda-grid';
+  grid.style.height = `${trackHeight}px`;
+
+  const hoursCol = document.createElement('div');
+  hoursCol.className = 'agenda-hours-col';
+  hoursCol.setAttribute('aria-hidden', 'true');
+
+  const trackCol = document.createElement('div');
+  trackCol.className = 'agenda-track-col';
+  trackCol.dataset.agendaTrack = 'true';
+
+  for (let h = startHour; h < endHour; h += 1) {
+    const hourTop = (h - startHour) * hourHeight;
+
+    const label = document.createElement('div');
+    label.className = 'agenda-hour-label';
+    label.style.top = `${hourTop}px`;
+    label.textContent = `${String(h).padStart(2, '0')}:00`;
+    hoursCol.appendChild(label);
+
+    const row = document.createElement('div');
+    row.className = 'agenda-hour-row';
+    row.style.top = `${hourTop}px`;
+    row.style.height = `${hourHeight}px`;
+    row.dataset.agendaHour = String(h);
+
+    const halfLine = document.createElement('div');
+    halfLine.className = 'agenda-half-hour-line';
+    row.appendChild(halfLine);
+
+    trackCol.appendChild(row);
+  }
+
+  const endLabel = document.createElement('div');
+  endLabel.className = 'agenda-hour-label is-end-hour';
+  endLabel.style.top = `${trackHeight}px`;
+  endLabel.textContent = `${String(endHour).padStart(2, '0')}:00`;
+  hoursCol.appendChild(endLabel);
+
+  const startMinBound = startHour * 60;
+  const endMinBound = endHour * 60;
+
+  if (Number.isFinite(nowMinutes) && nowMinutes >= startMinBound && nowMinutes <= endMinBound) {
+    const nowTop = ((nowMinutes - startMinBound) / 60) * hourHeight;
+    const nowLine = document.createElement('div');
+    nowLine.className = 'agenda-now-line';
+    nowLine.style.top = `${nowTop}px`;
+    nowLine.dataset.agendaNowLine = 'true';
+
+    const nowTag = document.createElement('span');
+    nowTag.className = 'agenda-now-tag';
+    nowTag.textContent = formatTime(nowMinutes);
+    nowLine.appendChild(nowTag);
+    trackCol.appendChild(nowLine);
+  }
+
+  for (const item of items) {
+    const clampedStart = Math.max(startMinBound, Math.min(endMinBound - 1, item.startMinutes));
+    const rawEnd = Math.max(clampedStart + 1, item.endMinutes);
+    const clampedEnd = Math.min(endMinBound, rawEnd);
+    const durationPx = ((clampedEnd - clampedStart) / 60) * hourHeight;
+    const heightPx = Math.max(18, durationPx);
+    const topPx = Math.min(trackHeight - heightPx, ((clampedStart - startMinBound) / 60) * hourHeight);
+
+    const laneCount = Math.max(1, item.laneCount || 1);
+    const laneIndex = Math.max(0, Math.min(laneCount - 1, item.laneIndex || 0));
+    const leftPct = (laneIndex / laneCount) * 100;
+    const widthPct = (1 / laneCount) * 100;
+
+    const block = document.createElement(item.isLive || !options.onSelectEntry ? 'div' : 'button');
+    if (block.tagName === 'BUTTON') {
+      block.type = 'button';
+    }
+    block.className = `agenda-event-block${item.isLive ? ' is-live' : ''}${item.isAsync ? ' is-async' : ''}${heightPx < 30 ? ' is-compact-block' : ''}`;
+    block.dataset.agendaEventId = item.id;
+    block.dataset.agendaActivity = item.activity;
+    block.style.top = `${Math.round(topPx * 10) / 10}px`;
+    block.style.height = `${Math.round(heightPx * 10) / 10}px`;
+    block.style.left = `calc(${leftPct}% + 2px)`;
+    block.style.width = `calc(${widthPct}% - 4px)`;
+    block.style.backgroundColor = hexToRgba(item.categoryColor, item.isLive ? 0.2 : 0.14);
+    block.style.borderColor = hexToRgba(item.categoryColor, item.isLive ? 0.85 : 0.55);
+
+    const swatch = document.createElement('span');
+    swatch.className = 'agenda-event-swatch';
+    swatch.style.backgroundColor = item.categoryColor || '#3F7068';
+    swatch.setAttribute('aria-hidden', 'true');
+
+    const body = document.createElement('div');
+    body.className = 'agenda-event-body';
+
+    const titleLine = document.createElement('div');
+    titleLine.className = 'agenda-event-title-line';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'agenda-event-title';
+    titleEl.textContent = item.activity;
+    titleLine.append(swatch, titleEl);
+
+    const metaParts = [
+      `${item.start}–${item.end}`,
+      item.formattedDuration,
+    ];
+    if (item.isLive) metaParts.push('En cours');
+    if (item.isAsync) metaParts.push('Parallèle');
+
+    if (heightPx < 30) {
+      const inlineMeta = document.createElement('span');
+      inlineMeta.className = 'agenda-event-inline-meta';
+      inlineMeta.textContent = `${item.start}–${item.end} · ${item.formattedDuration}`;
+      titleLine.appendChild(inlineMeta);
+      body.appendChild(titleLine);
+    } else {
+      body.appendChild(titleLine);
+      const subParts = [...metaParts];
+      if (heightPx >= 50 && item.categoryLabel) {
+        subParts.push(item.categoryLabel);
+      }
+      const metaEl = document.createElement('div');
+      metaEl.className = 'agenda-event-meta';
+      metaEl.textContent = subParts.join(' · ');
+      body.appendChild(metaEl);
+
+      if (heightPx >= 72 && item.notes) {
+        const noteEl = document.createElement('div');
+        noteEl.className = 'agenda-event-note';
+        noteEl.textContent = truncateText(item.notes, 70);
+        body.appendChild(noteEl);
+      }
+    }
+
+    block.appendChild(body);
+
+    const tipParts = [
+      `${item.activity} (${item.categoryLabel})`,
+      `${item.start}–${item.end} · ${item.formattedDuration}`,
+    ];
+    if (item.isLive) tipParts.push('En cours');
+    if (item.isAsync) tipParts.push('En parallèle');
+    if (item.notes) tipParts.push(item.notes);
+    const tipText = tipParts.join(' · ');
+    block.title = tipText;
+    block.setAttribute('aria-label', tipText);
+
+    block.addEventListener('mouseenter', (event) => {
+      tooltip.show(`${item.activity} · ${item.start}–${item.end} (${item.formattedDuration})`, event);
+    });
+    block.addEventListener('mouseleave', () => tooltip.hide());
+
+    if (!item.isLive && typeof options.onSelectEntry === 'function') {
+      block.onclick = () => options.onSelectEntry(item.id);
+    }
+
+    trackCol.appendChild(block);
+  }
+
+  grid.append(hoursCol, trackCol);
+  viewport.appendChild(grid);
+  wrap.appendChild(viewport);
+  container.appendChild(wrap);
+}
+
 /**
  * Renders any customizable dashboard chart widget into `container`.
  */
-export function renderCustomChart(container, dataset, chartType = 'bar') {
+export function renderCustomChart(container, dataset, chartType = 'bar', options = {}) {
   if (!container) return;
   container.replaceChildren();
   container.classList.add('custom-chart-host');
+
+  if (chartType === 'agenda') {
+    const tooltip = createTooltip(container);
+    renderAgenda(container, dataset || {}, tooltip, options);
+    return;
+  }
 
   if (!dataset || dataset.empty) {
     renderEmpty(container);

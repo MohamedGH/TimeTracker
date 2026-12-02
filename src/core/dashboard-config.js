@@ -21,6 +21,7 @@ export const DASHBOARD_CHART_TYPES = Object.freeze({
   RADAR: 'radar',
   HEATMAP: 'heatmap',
   TREEMAP: 'treemap',
+  AGENDA: 'agenda',
   TABLE: 'table',
 });
 
@@ -34,6 +35,7 @@ export const DASHBOARD_CHART_TYPE_DEFS = Object.freeze([
   { id: 'radar', label: 'Radar' },
   { id: 'heatmap', label: 'Carte thermique' },
   { id: 'treemap', label: 'Treemap' },
+  { id: 'agenda', label: 'Agenda horaire' },
   { id: 'table', label: 'Tableau chiffré' },
 ]);
 
@@ -43,6 +45,7 @@ export const DASHBOARD_DATA_SOURCES = Object.freeze({
   SUBCATEGORIES: 'subcategories',
   ACTIVITIES: 'activities',
   HOURLY: 'hourly',
+  AGENDA: 'agenda',
   WEEKDAY: 'weekday',
   HEATMAP: 'heatmap',
   MODE: 'mode',
@@ -89,6 +92,14 @@ export const DASHBOARD_DATA_SOURCE_DEFS = Object.freeze([
     defaultChartType: 'area',
     compatibleCharts: ['area', 'line', 'bar', 'radar', 'table'],
     compatibleMetrics: ['minutes', 'count', 'max'],
+  },
+  {
+    id: 'agenda',
+    label: 'Agenda de la journée',
+    description: 'Visualisation horaire des sessions sur une frise agenda',
+    defaultChartType: 'agenda',
+    compatibleCharts: ['agenda', 'table'],
+    compatibleMetrics: ['minutes', 'count'],
   },
   {
     id: 'weekday',
@@ -179,6 +190,18 @@ export const DASHBOARD_PRESETS = Object.freeze([
     widgets: [
       { id: 'w-kpi', kind: 'kpi', width: 'full', visible: true },
       {
+        id: 'w-agenda',
+        kind: 'chart',
+        title: 'Agenda de la journée',
+        dataSource: 'agenda',
+        chartType: 'agenda',
+        metric: 'minutes',
+        period: 'today',
+        categoryFilter: 'global',
+        width: 'full',
+        visible: true,
+      },
+      {
         id: 'w-daily',
         kind: 'chart',
         title: 'Temps par jour',
@@ -232,6 +255,18 @@ export const DASHBOARD_PRESETS = Object.freeze([
     label: 'Analyse approfondie',
     widgets: [
       { id: 'w-kpi', kind: 'kpi', width: 'full', visible: true },
+      {
+        id: 'w-agenda',
+        kind: 'chart',
+        title: 'Agenda de la journée',
+        dataSource: 'agenda',
+        chartType: 'agenda',
+        metric: 'minutes',
+        period: 'today',
+        categoryFilter: 'global',
+        width: 'full',
+        visible: true,
+      },
       {
         id: 'w-daily',
         kind: 'chart',
@@ -355,6 +390,15 @@ export const DASHBOARD_PRESETS = Object.freeze([
 ]);
 
 export const QUICK_CHART_TEMPLATES = Object.freeze([
+  {
+    id: 'tpl-daily-agenda',
+    label: 'Agenda horaire du jour',
+    dataSource: 'agenda',
+    chartType: 'agenda',
+    metric: 'minutes',
+    period: 'today',
+    width: 'full',
+  },
   {
     id: 'tpl-daily-cumulative',
     label: 'Progression cumulée (Courbe)',
@@ -495,6 +539,9 @@ export function getDefaultTitleForChart({ dataSource, chartType: _chartType, met
     if (metric === 'avg') return 'Moyenne par jour';
     if (metric === 'max') return 'Session max par jour';
     return 'Temps par jour';
+  }
+  if (dataSource === 'agenda') {
+    return 'Agenda de la journée';
   }
   if (metric === 'count') return `${srcDef.label} (sessions)`;
   if (metric === 'avg') return `${srcDef.label} (moyenne)`;
