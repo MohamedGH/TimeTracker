@@ -132,9 +132,8 @@ describe('UI integration: manual & estimated duration with start/end bidirection
     });
 
     await vi.waitFor(() => {
-      expect(root.querySelector('[data-behavior-target="entry-mode-manual"]')).toBeTruthy();
+      expect(root.querySelector('form.entry-form [data-behavior-target="manual-duration-mode-manual"]')).toBeTruthy();
     });
-    root.querySelector('[data-behavior-target="entry-mode-manual"]').click();
 
     const form = root.querySelector('form.entry-form');
     const dateInput = form.querySelector('[data-behavior-field="date"]');
@@ -202,9 +201,8 @@ describe('UI integration: manual & estimated duration with start/end bidirection
     });
 
     await vi.waitFor(() => {
-      expect(root.querySelector('[data-behavior-target="entry-mode-manual"]')).toBeTruthy();
+      expect(root.querySelector('form.entry-form [data-behavior-target="manual-duration-mode-estimated"]')).toBeTruthy();
     });
-    root.querySelector('[data-behavior-target="entry-mode-manual"]').click();
 
     const form = root.querySelector('form.entry-form');
     const activityInput = form.querySelector('[data-behavior-field="activity"]');

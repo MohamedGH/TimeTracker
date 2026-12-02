@@ -122,7 +122,7 @@ describe('stateManager shortcut category filter & UI integration', () => {
     expect(sm.getState().shortcutCategoryFilter).toBe('travail');
   });
 
-  it('renders shortcuts grouped by category, filters by category, and launches timer in 1 click', async () => {
+  it('renders category-filtered 1-click shortcuts inside Lancer un chrono par recherche without redundant card', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
 
@@ -156,28 +156,25 @@ describe('stateManager shortcut category filter & UI integration', () => {
       authClient: { isConfigured: () => true, signOut: vi.fn() },
     });
 
-    const card = root.querySelector('[data-shortcuts-by-category="true"]');
-    expect(card).toBeTruthy();
+    expect(root.querySelector('[data-shortcuts-by-category="true"]')).toBeNull();
+    const searchCard = root.querySelector('[data-activity-chrono-search="true"]');
+    expect(searchCard).toBeTruthy();
 
-    const groups = card.querySelectorAll('.shortcut-category-group');
-    expect(groups).toHaveLength(2);
-    expect(card.querySelector('[data-shortcut-category="travail"]')).toBeTruthy();
-    expect(card.querySelector('[data-shortcut-category="sport"]')).toBeTruthy();
+    const allChips = [...searchCard.querySelectorAll('[data-behavior-target="search-quick-chip"]')];
+    expect(allChips.map(c => c.dataset.activityName)).toEqual(
+      expect.arrayContaining(['Réunion', 'Codage', 'Course'])
+    );
 
-    // Filter to Sport only
-    const sportFilterBtn = card.querySelector('[data-behavior-target="shortcut-filter-category"][data-shortcut-filter="sport"]');
-    expect(sportFilterBtn).toBeTruthy();
-    sportFilterBtn.click();
+    // Filter to Sport only via unified category filter
+    const catFilter = searchCard.querySelector('[data-behavior-target="search-category-filter"]');
+    catFilter.value = 'sport';
+    catFilter.dispatchEvent(new Event('change', { bubbles: true }));
 
-    expect(state.shortcutCategoryFilter).toBe('sport');
-    const filteredGroups = root.querySelectorAll('.shortcut-category-group');
-    expect(filteredGroups).toHaveLength(1);
-    expect(filteredGroups[0].dataset.shortcutCategory).toBe('sport');
+    const filteredChips = [...searchCard.querySelectorAll('[data-behavior-target="search-quick-chip"]')];
+    expect(filteredChips.map(c => c.dataset.activityName)).toEqual(['Course']);
 
     // Launch shortcut in 1 click
-    const courseBtn = filteredGroups[0].querySelector('[data-behavior-target="quick-shortcut-start"]');
-    expect(courseBtn.textContent).toContain('Course');
-    courseBtn.click();
+    filteredChips[0].click();
 
     await vi.waitFor(() => {
       expect(state.activeTimer).toBeTruthy();

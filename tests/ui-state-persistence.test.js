@@ -87,8 +87,8 @@ describe('UI session state persistence across app reopenings', () => {
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
-    // 1. Switch entry form mode to manual
-    root1.querySelector('[data-behavior-target="entry-mode-manual"]')?.click();
+    // 1. Set timer delay preset to 60s
+    root1.querySelector('[data-delay-bar] [data-behavior-target="timer-delay-preset"][data-delay-secs="60"]')?.click();
     await new Promise(r => setTimeout(r, 30));
 
     // 2. Navigate to Dashboard and switch period to '30'
@@ -126,7 +126,7 @@ describe('UI session state persistence across app reopenings', () => {
 
     expect(app2.state.tab).toBe('categories');
     expect(app2.state.period).toBe('30');
-    expect(app2.state.uiState.entryFormMode).toBe('manual');
+    expect(app2.state.uiState.timerDelaySecs).toBe(60);
     // Expanded tree state preserved across reopen!
     expect(root2.querySelector('g.tree-node[data-node-id="category:dev-sub"]')).toBeTruthy();
 

@@ -247,14 +247,15 @@ describe('UI integration: cancel timer, shared delay shortcuts, and dashboard/en
     });
     expect(uiStateRef.entries).toHaveLength(0);
 
-    // Start via Chrono form with 30s preset, navigate to Entries to verify floating-timer-cancel works
+    // Start via Lancer un chrono par recherche with 30s preset, navigate to Entries to verify floating-timer-cancel works
     const chrono30s = root.querySelector('[data-delay-bar] [data-behavior-target="timer-delay-preset"][data-delay-secs="30"]');
     chrono30s.click();
     expect(uiStateRef.uiState.timerDelaySecs).toBe(30);
 
-    const actInput = root.querySelector('[data-behavior-field="activity"]');
-    actInput.value = 'Rédaction';
-    root.querySelector('[data-behavior-target="timer-start"]').click();
+    const searchInput = root.querySelector('[data-behavior-target="activity-chrono-search"]');
+    searchInput.value = 'Rédaction';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('[data-behavior-target="search-launch-chrono-new"]').click();
 
     await vi.waitFor(() => {
       expect(uiStateRef.activeTimer).toBeTruthy();

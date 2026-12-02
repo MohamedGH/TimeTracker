@@ -107,8 +107,7 @@ describe('UI undo & redo buttons and keyboard shortcuts', () => {
     expect(undoBtn().disabled).toBe(true);
     expect(redoBtn().disabled).toBe(true);
 
-    // Switch to manual entry and submit a session
-    root.querySelector('[data-behavior-target="entry-mode-manual"]').click();
+    // Submit a manual session
     const form = root.querySelector('[data-behavior-form="entry-form"]');
     form.querySelector('[data-behavior-field="activity"]').value = 'Lecture Doha';
     form.querySelector('[data-behavior-field="start"]').value = '09:00';

@@ -6437,6 +6437,121 @@ canvas {
   flex-shrink: 0;
 }
 
+.activity-search-mode-bar {
+  margin-bottom: 0;
+}
+
+.activity-search-cat-select {
+  flex: 0 1 175px;
+  min-width: 130px;
+  max-width: 210px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font: 13.5px Inter, sans-serif;
+}
+
+.activity-search-cat-select:focus {
+  outline: none;
+  border-color: var(--brass-deep);
+  box-shadow: 0 0 0 3px rgba(179, 131, 60, 0.16);
+}
+
+.activity-search-subbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.activity-search-subbar [hidden] {
+  display: none !important;
+}
+
+.activity-search-async-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  border: 1px solid var(--line-subtle);
+}
+
+.activity-search-mins-input {
+  width: 74px;
+  min-height: 34px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-card);
+  color: var(--ink);
+  font: 13.5px Inter, sans-serif;
+}
+
+.activity-search-async-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.activity-search-quick-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-search-quick-chips:empty {
+  display: none;
+}
+
+.activity-search-chips-label,
+.activity-search-empty-chips {
+  font-size: 12px;
+  margin-right: 2px;
+}
+
+.activity-search-quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.timer-async-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-subtle);
+  text-align: left;
+}
+
+.entry-manual-subtitle {
+  margin: -4px 0 12px;
+  font-size: 12.5px;
+}
+
+@media (max-width: 560px) {
+  .activity-search-input-row {
+    flex-wrap: wrap;
+  }
+
+  .activity-chrono-search-input {
+    flex: 1 1 200px;
+  }
+
+  .activity-search-cat-select {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+}
+
 .timer-content-block,
 .timer-end-prompt-card {
   text-align: left;

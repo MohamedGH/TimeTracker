@@ -205,7 +205,7 @@ describe('UI integration: pause active timer when launching another & auto-resum
     document.body.innerHTML = '';
   });
 
-  it('pauses running timer from entry form, shows paused stack, and auto-resumes on stop and cancel', async () => {
+  it('pauses running timer from Lancer un chrono par recherche, shows paused stack, and auto-resumes on stop', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const app = await createAppState();
@@ -215,23 +215,25 @@ describe('UI integration: pause active timer when launching another & auto-resum
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
-    // 1. Start first timer "Code Backend"
-    const actInput = root.querySelector('[data-behavior-field="activity"]');
-    actInput.value = 'Code Backend';
-    actInput.dispatchEvent(new Event('input', { bubbles: true }));
-    root.querySelector('[data-behavior-target="timer-start"]').click();
+    // 1. Start first timer "Code Backend" from Lancer un chrono par recherche
+    const searchInput = root.querySelector('[data-behavior-target="activity-chrono-search"]');
+    searchInput.value = 'Code Backend';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('[data-behavior-target="search-launch-chrono-new"]').click();
 
     await vi.waitFor(() => {
       expect(app.state.activeTimer?.activity).toBe('Code Backend');
       expect(root.querySelector('[data-behavior-target="timer-pause"]')).toBeTruthy();
-      expect(root.querySelector('[data-behavior-target="timer-pause-and-start"]')).toBeTruthy();
+      expect(root.querySelector('[data-behavior-target="search-mode-pause"]').disabled).toBe(false);
     });
 
-    // 2. Type "Revue PR" and click "⏸ Mettre en pause et démarrer"
-    const actInput2 = root.querySelector('[data-behavior-field="activity"]');
-    actInput2.value = 'Revue PR';
-    actInput2.dispatchEvent(new Event('input', { bubbles: true }));
-    root.querySelector('[data-behavior-target="timer-pause-and-start"]').click();
+    // 2. Switch search card to "⏸ Pause & lancer", type "Revue PR", and press Enter to pause & launch
+    root.querySelector('[data-behavior-target="search-mode-pause"]').click();
+    const searchInput2 = root.querySelector('[data-behavior-target="activity-chrono-search"]');
+    searchInput2.value = 'Revue PR';
+    searchInput2.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(root.querySelector('[data-behavior-target="search-pause-and-start-new"]')).toBeTruthy();
+    searchInput2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 
     await vi.waitFor(() => {
       expect(app.state.activeTimer?.activity).toBe('Revue PR');

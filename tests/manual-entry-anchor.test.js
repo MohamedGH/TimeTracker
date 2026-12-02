@@ -120,9 +120,7 @@ describe('Manual entry chronological anchoring & auto-chain option', () => {
       authClient: { isConfigured: () => true, signOut: vi.fn() },
     });
 
-    // Switch to manual entry mode
-    root1.querySelector('[data-behavior-target="entry-mode-manual"]').click();
-
+    // Manual entry form is directly visible on entry page
     const anchorSelect = root1.querySelector('[data-behavior-field="manual-anchor-entry"]');
     expect(anchorSelect).toBeTruthy();
     // Default selected reference entry is the chronological last one ('e-afternoon', 14:00-15:30)

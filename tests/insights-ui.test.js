@@ -54,8 +54,7 @@ describe('Insights & viaTimer UI integration', () => {
       authClient: { isConfigured: () => true, signOut: vi.fn() },
     });
 
-    // 1. Switch to manual mode and create a manual entry
-    root.querySelector('[data-behavior-target="entry-mode-manual"]').click();
+    // 1. Create a manual entry via Saisie manuelle
     const form = root.querySelector('form.entry-form');
     const activityInput = form.querySelector('[data-behavior-field="activity"]');
     const dateInput = form.querySelector('[data-behavior-field="date"]');
@@ -73,11 +72,11 @@ describe('Insights & viaTimer UI integration', () => {
     });
     expect(state.entries[0].viaTimer).toBe(false);
 
-    // 2. Start & stop a timer -> viaTimer: true
-    root.querySelector('[data-behavior-target="entry-mode-timer"]').click();
-    const timerForm = root.querySelector('form.entry-form');
-    timerForm.querySelector('[data-behavior-field="activity"]').value = 'Chrono direct';
-    timerForm.querySelector('[data-behavior-target="timer-start"]').click();
+    // 2. Start & stop a timer from Lancer un chrono par recherche -> viaTimer: true
+    const searchInput = root.querySelector('[data-behavior-target="activity-chrono-search"]');
+    searchInput.value = 'Chrono direct';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('[data-behavior-target="search-launch-chrono-new"]').click();
 
     await vi.waitFor(() => {
       expect(root.querySelector('[data-behavior-target="timer-stop"]')).toBeTruthy();

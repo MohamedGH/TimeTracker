@@ -255,27 +255,28 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
-    // 1. Launch parallel activity from the "Activités en parallèle" card
-    const asyncForm = root.querySelector('[data-behavior-form="async-launch-form"]');
-    expect(asyncForm).toBeTruthy();
+    // 1. Launch parallel activity from unified "Lancer un chrono par recherche"
+    expect(root.querySelector('[data-async-timers-card="true"]')).toBeNull();
+    const searchCard = root.querySelector('[data-activity-chrono-search="true"]');
+    expect(searchCard).toBeTruthy();
 
-    const asyncInput = asyncForm.querySelector('[data-behavior-target="async-launch-activity"]');
-    asyncInput.value = 'Faire à manger (réchauffer le plat)';
-    asyncInput.dispatchEvent(new Event('input', { bubbles: true }));
-
-    const preset15 = [...asyncForm.querySelectorAll('[data-behavior-target="async-launch-preset"]')]
-      .find(btn => btn.textContent.trim() === '15 min');
+    searchCard.querySelector('[data-behavior-target="search-mode-parallel"]').click();
+    const preset15 = [...searchCard.querySelectorAll('[data-behavior-target="search-async-preset"]')]
+      .find(btn => btn.dataset.presetMins === '15');
     expect(preset15).toBeTruthy();
     preset15.click();
-    expect(asyncForm.querySelector('[data-behavior-target="async-launch-mins"]').value).toBe('15');
+    expect(searchCard.querySelector('[data-behavior-target="search-async-mins"]').value).toBe('15');
 
-    asyncForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const asyncInput = searchCard.querySelector('[data-behavior-target="activity-chrono-search"]');
+    asyncInput.value = 'Faire à manger (réchauffer le plat)';
+    asyncInput.dispatchEvent(new Event('input', { bubbles: true }));
+    searchCard.querySelector('[data-behavior-target="search-launch-async-new"]').click();
 
     await vi.waitFor(() => {
       expect(app.state.activeAsyncTimers).toHaveLength(1);
       expect(app.state.activeAsyncTimers[0].activity).toBe('Faire à manger (réchauffer le plat)');
       expect(app.state.activeAsyncTimers[0].targetMins).toBe(15);
-      expect(root.querySelector('[data-async-timers-list]')).toBeTruthy();
+      expect(root.querySelector('[data-timer-async-section="true"] [data-async-timers-list]')).toBeTruthy();
     });
 
     const asyncRow = root.querySelector(`[data-async-timer-id="${app.state.activeAsyncTimers[0].id}"]`);
@@ -292,15 +293,16 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
     });
     root.querySelector('#nav-entry').click();
     await vi.waitFor(() => {
-      expect(root.querySelector('[data-behavior-form="entry-form"]')).toBeTruthy();
+      expect(root.querySelector('[data-behavior-target="activity-chrono-search"]')).toBeTruthy();
     });
 
-    // 2. While cooking runs in parallel, start a foreground chronometer for "Lecture"
-    const entryForm = root.querySelector('[data-behavior-form="entry-form"]');
-    const actInput = entryForm.querySelector('[data-behavior-field="activity"]');
-    actInput.value = 'Lecture';
-    actInput.dispatchEvent(new Event('input', { bubbles: true }));
-    root.querySelector('[data-behavior-target="timer-start"]').click();
+    // 2. While cooking runs in parallel, start a foreground chronometer for "Lecture" from unified search
+    const searchCard2 = root.querySelector('[data-activity-chrono-search="true"]');
+    searchCard2.querySelector('[data-behavior-target="search-mode-normal"]').click();
+    const searchInput2 = searchCard2.querySelector('[data-behavior-target="activity-chrono-search"]');
+    searchInput2.value = 'Lecture';
+    searchInput2.dispatchEvent(new Event('input', { bubbles: true }));
+    searchCard2.querySelector('[data-behavior-target="search-launch-chrono-new"]').click();
 
     await vi.waitFor(() => {
       expect(app.state.activeTimer?.activity).toBe('Lecture');

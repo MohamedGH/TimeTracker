@@ -314,6 +314,8 @@ export function searchLaunchableActivities({
   entries = [],
   activities = [],
   categories = [],
+  allowedCategoryIds = null,
+  prioritizeAsync = false,
   limit = 12,
 } = {}) {
   const safeCategories = Array.isArray(categories) ? categories : [];
@@ -321,6 +323,9 @@ export function searchLaunchableActivities({
   const safeEntries = Array.isArray(entries) ? entries : [];
   const categoryMap = new Map(safeCategories.map(c => [c.id, c]));
   const cleanQuery = normalizeSearchText(query);
+  const allowedSet = allowedCategoryIds instanceof Set
+    ? allowedCategoryIds
+    : (Array.isArray(allowedCategoryIds) ? new Set(allowedCategoryIds) : null);
 
   const byKey = new Map();
 
@@ -333,12 +338,15 @@ export function searchLaunchableActivities({
     const content = typeof act?.content === 'string' ? act.content.trim() : '';
     const startContent = typeof act?.startContent === 'string' ? act.startContent.trim() : '';
     const endContent = typeof act?.endContent === 'string' ? act.endContent.trim() : '';
+    const parsedTarget = Number(act?.defaultTargetMins);
     byKey.set(key, {
       name,
       activityId: act.id || null,
       categoryId,
       count: Math.max(0, Number(act.useCount) || 0),
       avgDurationMins: Number.isFinite(Number(act.avgDurationMins)) ? Number(act.avgDurationMins) : null,
+      defaultTargetMins: Number.isFinite(parsedTarget) && parsedTarget > 0 ? Math.round(parsedTarget) : null,
+      isAsync: Boolean(act?.isAsync),
       lastDate: act.lastUsedAt ? String(act.lastUsedAt).slice(0, 10) : null,
       content,
       startContent,
@@ -372,6 +380,8 @@ export function searchLaunchableActivities({
         categoryId,
         count: 1,
         avgDurationMins: Number.isFinite(Number(entry.mins)) ? Number(entry.mins) : null,
+        defaultTargetMins: null,
+        isAsync: Boolean(entry?.isAsync),
         lastDate: entry.date || null,
         content: entryContent,
         startContent: entryStart,
@@ -383,6 +393,9 @@ export function searchLaunchableActivities({
 
   const results = [];
   for (const item of byKey.values()) {
+    if (allowedSet && (!item.categoryId || !allowedSet.has(item.categoryId))) {
+      continue;
+    }
     const cat = item.categoryId ? categoryMap.get(item.categoryId) : null;
     const categoryPath = item.categoryId
       ? (formatCategoryPath(safeCategories, item.categoryId) || cat?.label || 'Catégorie')
@@ -426,6 +439,7 @@ export function searchLaunchableActivities({
   return results
     .sort((a, b) => (
       b._matchScore - a._matchScore
+      || (prioritizeAsync ? ((b.isAsync ? 1 : 0) - (a.isAsync ? 1 : 0)) : 0)
       || (b.isSaved ? 1 : 0) - (a.isSaved ? 1 : 0)
       || b.count - a.count
       || (b.lastDate || '').localeCompare(a.lastDate || '')

@@ -35,8 +35,7 @@ describe('Modifier GPS en utilisant la carte (GeoPickerModal)', () => {
       persist,
     });
 
-    // Switch to manual entry mode
-    root.querySelector('[data-behavior-target="entry-mode-manual"]').click();
+    // Manual entry form is directly available
     await Promise.resolve();
 
     // Click map picker button for start location

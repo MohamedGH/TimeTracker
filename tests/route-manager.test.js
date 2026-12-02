@@ -126,8 +126,9 @@ describe('route-manager', () => {
 
       // #entry has Chrono & Saisie widgets, NOT the 8 extracted widgets
       const cardTitlesOnEntry = Array.from(root.querySelectorAll('.card-title')).map(el => el.textContent);
+      expect(cardTitlesOnEntry).toContain('Lancer un chrono par recherche');
       expect(cardTitlesOnEntry).toContain('Chronomètre');
-      expect(cardTitlesOnEntry).toContain('Nouvelle session');
+      expect(cardTitlesOnEntry).toContain('Saisie manuelle');
       for (const item of EXPECTED_PAGES) {
         expect(cardTitlesOnEntry).not.toContain(item.heading);
       }

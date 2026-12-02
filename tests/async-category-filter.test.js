@@ -38,53 +38,55 @@ describe('Parallel activity creation filtered by selected category', () => {
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
-    const asyncForm = root.querySelector('[data-behavior-form="async-launch-form"]');
-    expect(asyncForm).toBeTruthy();
+    const searchCard = root.querySelector('[data-activity-chrono-search="true"]');
+    expect(searchCard).toBeTruthy();
+    // Redundant cards must be removed
+    expect(root.querySelector('[data-async-timers-card="true"]')).toBeNull();
+    expect(root.querySelector('[data-shortcuts-by-category="true"]')).toBeNull();
+
+    // Switch unified control to Parallel mode
+    searchCard.querySelector('[data-behavior-target="search-mode-parallel"]').click();
 
     const getDatalistValues = () =>
-      [...asyncForm.querySelectorAll('datalist option')].map(opt => opt.value);
+      [...searchCard.querySelectorAll('datalist option')].map(opt => opt.value);
     const getChipLabels = () =>
-      [...asyncForm.querySelectorAll('[data-behavior-target="async-activity-suggestion"]')].map(btn => btn.textContent);
+      [...searchCard.querySelectorAll('[data-behavior-target="search-quick-chip"]')].map(btn => btn.textContent);
 
-    // 1. Default selected category ("Sport", first category): includes "Course à pied" (child cardio) & "Étirements" (sport), excludes "Compilation CI" & "Lessive"
-    const catSelect = asyncForm.querySelector('select[data-behavior-field="category"]');
-    expect(catSelect).toBeTruthy();
-    expect(catSelect.value).toBe('sport');
+    // 1. Default filter ("all"): lists all activities with parallel prioritized first
+    const catFilter = searchCard.querySelector('[data-behavior-target="search-category-filter"]');
+    expect(catFilter).toBeTruthy();
+    expect(catFilter.value).toBe('all');
+
+    // 2. Select "Sport" -> includes "Course à pied" (child cardio) & "Étirements" (sport), excludes "Compilation CI" & "Lessive"
+    catFilter.value = 'sport';
+    catFilter.dispatchEvent(new Event('change', { bubbles: true }));
     expect(getDatalistValues()).toEqual(['Course à pied', 'Étirements']);
-    expect(getChipLabels()).toEqual(['Course à pied (30m)', 'Étirements']);
+    expect(getChipLabels().some(t => t.includes('Course à pied (30m)'))).toBe(true);
+    expect(getChipLabels().some(t => t.includes('Étirements'))).toBe(true);
+    expect(getChipLabels().some(t => t.includes('Lessive'))).toBe(false);
 
-    // 2. Select "Travail" via the visible cascading category selector -> ONLY "Compilation CI"
-    const visibleSelect = asyncForm.querySelector('select[data-category-selector-generated="1"]');
-    expect(visibleSelect).toBeTruthy();
-    visibleSelect.value = 'Travail';
-    visibleSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    expect(catSelect.value).toBe('travail');
+    // 3. Select "Travail" -> ONLY "Compilation CI"
+    catFilter.value = 'travail';
+    catFilter.dispatchEvent(new Event('change', { bubbles: true }));
     expect(getDatalistValues()).toEqual(['Compilation CI']);
-    expect(getChipLabels()).toEqual(['Compilation CI (15m)']);
+    expect(getChipLabels().some(t => t.includes('Compilation CI (15m)'))).toBe(true);
 
-    // 3. Select child category "Cardio" -> ONLY "Course à pied"
-    catSelect.value = 'cardio';
-    catSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    // 4. Select child category "Cardio" -> ONLY "Course à pied"
+    catFilter.value = 'cardio';
+    catFilter.dispatchEvent(new Event('change', { bubbles: true }));
     expect(getDatalistValues()).toEqual(['Course à pied']);
-    expect(getChipLabels()).toEqual(['Course à pied (30m)']);
 
-    // 4. Select "Maison" -> includes saved activity "Lessive" and entry-derived "Vaisselle", excludes others
-    catSelect.value = 'maison';
-    catSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    // 5. Select "Maison" -> includes saved activity "Lessive" and entry-derived "Vaisselle", excludes others
+    catFilter.value = 'maison';
+    catFilter.dispatchEvent(new Event('change', { bubbles: true }));
     expect(getDatalistValues()).toEqual(['Lessive', 'Vaisselle']);
 
-    // 5. Clicking the "Lessive (45m)" suggestion chip fills input + default target duration and launches cleanly
-    const lessiveChip = [...asyncForm.querySelectorAll('[data-behavior-target="async-activity-suggestion"]')]
+    // 6. Clicking the "Lessive (45m)" suggestion chip in parallel mode launches it immediately in parallel with default targetMins=45
+    const lessiveChip = [...searchCard.querySelectorAll('[data-behavior-target="search-quick-chip"]')]
       .find(btn => btn.textContent.includes('Lessive'));
     expect(lessiveChip).toBeTruthy();
     lessiveChip.click();
 
-    const actInput = asyncForm.querySelector('[data-behavior-target="async-launch-activity"]');
-    const minsInput = asyncForm.querySelector('[data-behavior-target="async-launch-mins"]');
-    expect(actInput.value).toBe('Lessive');
-    expect(minsInput.value).toBe('45');
-
-    asyncForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await vi.waitFor(() => {
       expect(app.state.activeAsyncTimers).toHaveLength(1);
       expect(app.state.activeAsyncTimers[0].activity).toBe('Lessive');

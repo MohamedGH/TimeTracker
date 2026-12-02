@@ -288,10 +288,11 @@ describe('UI activity content, permanent content & launch-from-search workflow',
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
-    // Start a plain chronometer for "Lecture Coran" without any pre-defined content
-    const entryForm = root.querySelector('[data-behavior-form="entry-form"]');
-    entryForm.querySelector('[data-behavior-field="activity"]').value = 'Lecture Coran';
-    root.querySelector('[data-behavior-target="timer-start"]').click();
+    // Start a plain chronometer for "Lecture Coran" from Lancer un chrono par recherche
+    const search0 = root.querySelector('[data-behavior-target="activity-chrono-search"]');
+    search0.value = 'Lecture Coran';
+    search0.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('[data-behavior-target="search-launch-chrono-new"]').click();
 
     await vi.waitFor(() => {
       expect(app.state.activeTimer?.activity).toBe('Lecture Coran');
@@ -331,16 +332,16 @@ describe('UI activity content, permanent content & launch-from-search workflow',
       expect(root.querySelector('[data-timer-content-kind="always"]')?.textContent).toContain('Lire 2 pages avec tajwid');
     });
 
-    // Stop again and launch via quick shortcut chip -> permanent content is STILL shown automatically
+    // Stop again and launch via 1-click quick chip in search card -> permanent content is STILL shown automatically
     root.querySelector('[data-behavior-target="timer-stop"]').click();
     await vi.waitFor(() => {
       expect(app.state.activeTimer).toBeNull();
       expect(root.querySelector('.timer-active')).toBeNull();
-      expect(root.querySelector('[data-behavior-target="quick-shortcut-start"]')).toBeTruthy();
+      expect(root.querySelector('[data-behavior-target="search-quick-chip"]')).toBeTruthy();
     });
 
-    const shortcutBtn = [...root.querySelectorAll('[data-behavior-target="quick-shortcut-start"]')]
-      .find(btn => btn.textContent.includes('Lecture Coran'));
+    const shortcutBtn = [...root.querySelectorAll('[data-behavior-target="search-quick-chip"]')]
+      .find(btn => btn.dataset.activityName === 'Lecture Coran');
     expect(shortcutBtn).toBeTruthy();
     shortcutBtn.click();
 
@@ -379,22 +380,17 @@ describe('UI activity content, permanent content & launch-from-search workflow',
     const rememberCb = entryForm.querySelector('[data-behavior-field="remember-activity-content"]');
     expect(rememberCb.checked).toBe(true);
     entryForm.querySelector('[data-behavior-field="always-content"]').value = 'Relire les fiches clés';
+    entryForm.querySelector('[data-behavior-field="start"]').value = '08:00';
+    entryForm.querySelector('[data-behavior-field="end"]').value = '08:25';
 
-    root.querySelector('[data-behavior-target="timer-start"]').click();
+    entryForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
     await vi.waitFor(() => {
-      expect(app.state.activeTimer?.activity).toBe('Révision');
-      expect(root.querySelector('[data-timer-content-kind="always"]')?.textContent).toContain('Relire les fiches clés');
-    });
-    expect(app.state.activities.some(a => a.label === 'Révision' && a.content === 'Relire les fiches clés')).toBe(true);
-
-    // Stop and type the activity name again without re-entering content -> hint shows associated content & new chrono shows it
-    root.querySelector('[data-behavior-target="timer-stop"]').click();
-    await vi.waitFor(() => {
-      expect(app.state.activeTimer).toBeNull();
-      expect(root.querySelector('.timer-active')).toBeNull();
+      expect(app.state.activities.some(a => a.label === 'Révision' && a.content === 'Relire les fiches clés')).toBe(true);
+      expect(app.state.entries.some(e => e.activity === 'Révision')).toBe(true);
     });
 
+    // Type the activity name again -> hint shows associated content & launching from search displays it on the chrono
     const nextForm = root.querySelector('[data-behavior-form="entry-form"]');
     const nextActInput = nextForm.querySelector('[data-behavior-field="activity"]');
     nextActInput.value = 'Révision';
@@ -404,7 +400,11 @@ describe('UI activity content, permanent content & launch-from-search workflow',
     expect(hint.hidden).toBe(false);
     expect(hint.textContent).toContain('Relire les fiches clés');
 
-    root.querySelector('[data-behavior-target="timer-start"]').click();
+    const searchInput = root.querySelector('[data-behavior-target="activity-chrono-search"]');
+    searchInput.value = 'Révision';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('[data-behavior-target="search-launch-chrono"]').click();
+
     await vi.waitFor(() => {
       expect(app.state.activeTimer?.activity).toBe('Révision');
       expect(root.querySelector('[data-timer-content-kind="always"]')?.textContent).toContain('Relire les fiches clés');
@@ -451,17 +451,12 @@ describe('UI activity content, permanent content & launch-from-search workflow',
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
-    // 1. Typing a non-existing activity shows the inline new-activity creation row; starting timer auto-creates it
-    const entryForm = root.querySelector('[data-behavior-form="entry-form"]');
-    const actInput = entryForm.querySelector('[data-behavior-field="activity"]');
-    actInput.value = 'Méditation matin';
-    actInput.dispatchEvent(new Event('input', { bubbles: true }));
+    // 1. Launching a non-existing activity from search auto-creates it
+    const searchInputNew = root.querySelector('[data-behavior-target="activity-chrono-search"]');
+    searchInputNew.value = 'Méditation matin';
+    searchInputNew.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('[data-behavior-target="search-launch-chrono-new"]').click();
 
-    const newRow = entryForm.querySelector('[data-entry-new-activity="true"]');
-    expect(newRow.hidden).toBe(false);
-    expect(entryForm.querySelector('[data-behavior-field="create-missing-activity"]').checked).toBe(true);
-
-    root.querySelector('[data-behavior-target="timer-start"]').click();
     await vi.waitFor(() => {
       expect(app.state.activeTimer?.activity).toBe('Méditation matin');
       expect(app.state.activities.some(a => a.label === 'Méditation matin')).toBe(true);
@@ -474,15 +469,14 @@ describe('UI activity content, permanent content & launch-from-search workflow',
       expect(root.querySelector('.timer-active')).toBeNull();
     });
 
-    // 2. Typing the now-existing activity hides the new-activity notice
+    // 2. Typing the now-existing activity in manual entry hides the new-activity notice
     const formAfterStop = root.querySelector('[data-behavior-form="entry-form"]');
     const inputAfterStop = formAfterStop.querySelector('[data-behavior-field="activity"]');
     inputAfterStop.value = 'Méditation matin';
     inputAfterStop.dispatchEvent(new Event('input', { bubbles: true }));
     expect(formAfterStop.querySelector('[data-entry-new-activity="true"]').hidden).toBe(true);
 
-    // 3. Switch to manual mode: clicking + Créer creates immediately without clearing form inputs
-    root.querySelector('[data-behavior-target="entry-mode-manual"]').click();
+    // 3. Clicking + Créer in manual entry creates immediately without clearing form inputs
     const manualForm = root.querySelector('[data-behavior-form="entry-form"]');
     const manualAct = manualForm.querySelector('[data-behavior-field="activity"]');
     manualAct.value = 'Gainage';
@@ -525,6 +519,86 @@ describe('UI activity content, permanent content & launch-from-search workflow',
       expect(root.textContent).toContain('Course ponctuelle');
     });
     expect(app.state.activities.some(a => a.label === 'Course ponctuelle')).toBe(false);
+
+    ui.destroy();
+    root.remove();
+  });
+
+  it('unifies normal, pause-and-start, and parallel launches in Lancer un chrono par recherche without redundant cards', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+
+    const app = await createAppState();
+    const ui = createUI({
+      root,
+      ...app,
+      authClient: { isConfigured: () => false, signOut: async () => {} },
+    });
+
+    // Redundant cards and entry-card timer toggles must be absent
+    expect(root.querySelector('[data-async-timers-card="true"]')).toBeNull();
+    expect(root.querySelector('[data-shortcuts-by-category="true"]')).toBeNull();
+    expect(root.querySelector('[data-behavior-target="entry-mode-timer"]')).toBeNull();
+    expect(root.querySelector('[data-behavior-target="entry-mode-manual"]')).toBeNull();
+    expect(root.querySelector('[data-behavior-target="timer-start"]')).toBeNull();
+    expect(root.querySelector('[data-behavior-target="entry-save"]')).toBeTruthy();
+
+    const searchCard = root.querySelector('[data-activity-chrono-search="true"]');
+    expect(searchCard).toBeTruthy();
+
+    // 1. Select category "sport" and launch a new normal timer -> inherits "sport"
+    const catSelect = searchCard.querySelector('[data-behavior-target="search-category-filter"]');
+    catSelect.value = 'sport';
+    catSelect.dispatchEvent(new Event('change', { bubbles: true }));
+
+    const searchInput = searchCard.querySelector('[data-behavior-target="activity-chrono-search"]');
+    searchInput.value = 'Natation libre';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(app.state.activeTimer?.activity).toBe('Natation libre');
+      expect(app.state.activeTimer?.categoryId).toBe('sport');
+      const pauseBtn = root.querySelector('[data-behavior-target="search-mode-pause"]');
+      expect(pauseBtn?.disabled).toBe(false);
+    });
+
+    // 2. Switch to "⏸ Pause & lancer" and launch "Étude ciblée" via Enter -> pauses "Natation libre"
+    const card2 = root.querySelector('[data-activity-chrono-search="true"]');
+    card2.querySelector('[data-behavior-target="search-mode-pause"]').click();
+    const cat2 = card2.querySelector('[data-behavior-target="search-category-filter"]');
+    cat2.value = 'etude';
+    cat2.dispatchEvent(new Event('change', { bubbles: true }));
+    const input2 = card2.querySelector('[data-behavior-target="activity-chrono-search"]');
+    input2.value = 'Étude ciblée';
+    input2.dispatchEvent(new Event('input', { bubbles: true }));
+    input2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(app.state.activeTimer?.activity).toBe('Étude ciblée');
+      expect(app.state.activeTimer?.categoryId).toBe('etude');
+      expect(app.state.pausedTimers.map(t => t.activity)).toEqual(['Natation libre']);
+      expect(root.querySelector('[data-paused-timers-section="true"]')).toBeTruthy();
+    });
+
+    // 3. Switch to "⏳ En parallèle", set 20m preset, launch "Cuisine" -> runs in parallel inside Chronomètre card
+    const card3 = root.querySelector('[data-activity-chrono-search="true"]');
+    card3.querySelector('[data-behavior-target="search-mode-parallel"]').click();
+    const preset20 = [...card3.querySelectorAll('[data-behavior-target="search-async-preset"]')]
+      .find(b => b.dataset.presetMins === '20');
+    preset20.click();
+    const input3 = card3.querySelector('[data-behavior-target="activity-chrono-search"]');
+    input3.value = 'Cuisine';
+    input3.dispatchEvent(new Event('input', { bubbles: true }));
+    input3.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(app.state.activeTimer?.activity).toBe('Étude ciblée');
+      expect(app.state.activeAsyncTimers).toHaveLength(1);
+      expect(app.state.activeAsyncTimers[0].activity).toBe('Cuisine');
+      expect(app.state.activeAsyncTimers[0].targetMins).toBe(20);
+      expect(root.querySelector('[data-timer-async-section="true"] [data-async-timers-list]')).toBeTruthy();
+    });
 
     ui.destroy();
     root.remove();

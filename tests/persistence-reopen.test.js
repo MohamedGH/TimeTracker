@@ -53,7 +53,6 @@ describe('Persistence across app reopenings', () => {
 
     // 2. Navigate to Chrono & Saisie and record a manual time entry
     root.querySelector('#nav-entry')?.click();
-    root.querySelector('[data-behavior-target="entry-mode-manual"]')?.click();
     const entryForm = root.querySelector('[data-behavior-form="entry-form"]');
     expect(entryForm).not.toBeNull();
     entryForm.querySelector('[data-behavior-field="activity"]').value = 'Lecture technique';
@@ -63,11 +62,11 @@ describe('Persistence across app reopenings', () => {
     entryForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise(r => setTimeout(r, 40));
 
-    // 3. Start and stop the timer to record a second entry
-    root.querySelector('[data-behavior-target="entry-mode-timer"]')?.click();
-    const timerForm = root.querySelector('[data-behavior-form="entry-form"]');
-    timerForm.querySelector('[data-behavior-field="activity"]').value = 'Révision';
-    timerForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    // 3. Start and stop the timer via Lancer un chrono par recherche to record a second entry
+    const searchInput = root.querySelector('[data-behavior-target="activity-chrono-search"]');
+    searchInput.value = 'Révision';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('[data-behavior-target="search-launch-chrono"]')?.click();
     await new Promise(r => setTimeout(r, 40));
     root.querySelector('[data-behavior-target="timer-stop"]')?.click();
     await new Promise(r => setTimeout(r, 40));

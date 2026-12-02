@@ -109,8 +109,6 @@ import {
   generatePersonalizedSuggestions,
 } from './core/suggestions-engine.js';
 import {
-  collectCategoryShortcuts,
-  filterShortcutGroups,
   searchLaunchableActivities,
 } from './core/shortcuts-by-category.js';
 import { installCategorySelectors } from './category-selector.js';
@@ -374,7 +372,6 @@ export function createUI({
     lastSignature: null,
     hasCompletedInitialRun: false,
   };
-  let entryFormMode = state.editingEntryId ? 'manual' : (state.uiState.entryFormMode || 'timer'); // 'timer' | 'manual'
   let authBusy = false;
   let driveSyncBusy = false;
   let syncPanelTab = state.uiState.syncPanelTab || 'drive'; // 'drive' | 'p2p'
@@ -425,6 +422,9 @@ export function createUI({
   let trashKindFilter = 'all';
   const selectedTrashIds = new Set();
   let activitySearchQuery = '';
+  let searchLaunchMode = 'normal'; // 'normal' | 'pause' | 'parallel'
+  let searchCategoryFilter = 'all';
+  let searchTargetMins = '';
   let savedActivitiesFilterQuery = '';
   const collapsedActivityIds = new Set();
   let exportDirectoryHandle = null;
@@ -2242,6 +2242,16 @@ export function createUI({
     destroyActivityMap();
     categoryManager.destroy();
 
+    if (searchLaunchMode === 'pause' && !state.activeTimer) {
+      searchLaunchMode = 'normal';
+    }
+    if (
+      searchCategoryFilter !== 'all'
+      && !(state.categories || []).some(c => c.id === searchCategoryFilter)
+    ) {
+      searchCategoryFilter = 'all';
+    }
+
     const navProfile = deviceNavController.getProfile();
     state.deviceType = navProfile.deviceType;
     root.dataset.deviceType = navProfile.deviceType;
@@ -2875,9 +2885,7 @@ export function createUI({
       activitySearchCard(),
       timerCard(),
       todaySummaryCard(),
-      asyncTimersCard(),
       appUsageCard(),
-      quickStartCard(),
       entryCard()
     );
     return f;
@@ -3175,10 +3183,115 @@ export function createUI({
     return section;
   }
 
+  function renderRunningAsyncTimersSection() {
+    const asyncList = normalizeAsyncTimersList(state.activeAsyncTimers);
+    if (!asyncList.length) return null;
+
+    const section = node('div', 'timer-async-section');
+    section.dataset.timerAsyncSection = 'true';
+
+    const header = node('div', 'paused-timers-header');
+    header.append(
+      node('strong', 'paused-timers-title', `Activités en parallèle (${asyncList.length})`),
+      node('span', 'muted paused-timers-subtitle', 'Le chronomètre principal reste libre')
+    );
+    section.appendChild(header);
+
+    const listEl = node('div', 'async-timers-list');
+    listEl.dataset.asyncTimersList = 'true';
+    const nowMs = Date.now();
+
+    for (const item of asyncList) {
+      const progress = computeAsyncTimerProgress(item, nowMs);
+      const row = node('div', `async-timer-row ${progress.isOverdue ? 'is-overdue' : ''}`.trim());
+      row.dataset.asyncTimerId = item.id;
+
+      const topRow = node('div', 'async-timer-row-top');
+      const infoCol = node('div', 'async-timer-info');
+      const titleLine = node('div', 'async-timer-title-line');
+      titleLine.appendChild(node('strong', 'async-timer-name', item.activity));
+      titleLine.appendChild(createCategoryBadge(item.categoryId ?? item.cat, state.categories, { showPath: false, size: 'small' }));
+
+      const metaParts = [`Début ${item.startTime}`];
+      if (item.targetMins) {
+        metaParts.push(`Cible ${item.targetMins} min`);
+      }
+      const metaLine = node('div', 'async-timer-meta', metaParts.join(' · '));
+      if (progress.targetSecs) {
+        metaLine.appendChild(document.createTextNode(' · '));
+        const remSpan = node(
+          'span',
+          'async-timer-remaining',
+          progress.isOverdue
+            ? `Durée atteinte (+${clock(progress.overdueSecs)})`
+            : `Reste ${clock(progress.remainingSecs)}`
+        );
+        remSpan.dataset.asyncTimerRemaining = item.id;
+        metaLine.appendChild(remSpan);
+      }
+      infoCol.append(titleLine, metaLine);
+
+      const clockEl = node('div', 'async-timer-clock', clock(progress.elapsedSecs));
+      clockEl.dataset.asyncTimerClock = item.id;
+
+      topRow.append(infoCol, clockEl);
+      row.appendChild(topRow);
+
+      if (progress.targetSecs) {
+        const track = node('div', 'async-timer-progress-track');
+        const fill = node('div', 'async-timer-progress-fill');
+        fill.dataset.asyncTimerBar = item.id;
+        fill.style.width = `${Math.round(progress.progressRatio * 100)}%`;
+        track.appendChild(fill);
+        row.appendChild(track);
+      }
+
+      const resolvedContents = resolveActivityContentPair(item.activity, item.categoryId ?? item.cat);
+      const noteParts = [
+        (item.content || resolvedContents.content) ? `Contenu : ${item.content || resolvedContents.content}` : null,
+        (item.startContent || resolvedContents.startContent) ? `Début : ${item.startContent || resolvedContents.startContent}` : null,
+        (item.endContent || resolvedContents.endContent) ? `Fin : ${item.endContent || resolvedContents.endContent}` : null,
+      ].filter(Boolean);
+      if (noteParts.length) {
+        row.appendChild(node('div', 'async-timer-content-note muted', noteParts.join(' · ')));
+      }
+
+      const actionsRow = node('div', 'async-timer-actions');
+      const finishBtn = button('✓ Terminer', 'small primary', 'async-timer-stop');
+      finishBtn.onclick = () => handleStopAsyncTimer(item.id);
+
+      const promoteBtn = button('⇄ Principal', 'small secondary', 'async-timer-promote');
+      promoteBtn.title = state.activeTimer
+        ? 'Basculer au chrono principal (et mettre le chrono actuel en parallèle)'
+        : 'Passer au chronomètre principal';
+      promoteBtn.onclick = () => handlePromoteAsyncTimerToActive(item.id);
+
+      const add5Btn = button('+5 min', 'small secondary', 'async-timer-add-5');
+      add5Btn.title = 'Ajouter 5 minutes à la durée cible';
+      add5Btn.onclick = () => {
+        const nextMins = (Number(item.targetMins) || Math.max(5, progress.elapsedMins)) + 5;
+        handleUpdateAsyncTimerTarget(item.id, nextMins);
+      };
+
+      const cancelBtn = button('×', 'small danger', 'async-timer-discard');
+      cancelBtn.title = 'Annuler sans enregistrer';
+      cancelBtn.setAttribute('aria-label', `Annuler ${item.activity}`);
+      cancelBtn.onclick = () => handleDiscardAsyncTimer(item.id);
+
+      actionsRow.append(finishBtn, promoteBtn, add5Btn, cancelBtn);
+      row.appendChild(actionsRow);
+      listEl.appendChild(row);
+    }
+
+    section.appendChild(listEl);
+    return section;
+  }
+
   function timerCard() {
     const c = card('Chronomètre');
     const runProgress = computeTemplateRunProgress(state.activeTemplateRun);
     const pausedSection = renderPausedTimersSection();
+    const asyncSection = renderRunningAsyncTimersSection();
 
     if (!state.activeTimer) {
       if (lastCompletedEndPrompt?.endContent) {
@@ -3283,12 +3396,16 @@ export function createUI({
 
         c.appendChild(readyBox);
         if (pausedSection) c.appendChild(pausedSection);
+        if (asyncSection) c.appendChild(asyncSection);
         c.appendChild(renderGeoOptInControl());
         return c;
       }
 
-      c.appendChild(node('p', 'muted', 'Aucun chronomètre actif. Lancez une activité ou un gabarit en 1 clic ci-dessous.'));
+      if (!pausedSection && !asyncSection) {
+        c.appendChild(node('p', 'muted', 'Aucun chronomètre actif. Utilisez « Lancer un chrono par recherche » ci-dessus.'));
+      }
       if (pausedSection) c.appendChild(pausedSection);
+      if (asyncSection) c.appendChild(asyncSection);
       c.appendChild(renderGeoOptInControl());
       return c;
     }
@@ -3505,6 +3622,7 @@ export function createUI({
 
     c.appendChild(box);
     if (pausedSection) c.appendChild(pausedSection);
+    if (asyncSection) c.appendChild(asyncSection);
     c.appendChild(renderGeoOptInControl());
     return c;
   }
@@ -3796,7 +3914,6 @@ export function createUI({
           editBtn.setAttribute('aria-label', `Modifier ${item.activity}`);
           editBtn.onclick = () => {
             state.editingEntryId = item.id;
-            entryFormMode = 'manual';
             rerender();
             root.querySelector('.entry-form')?.scrollIntoView?.({ behavior: 'smooth' });
           };
@@ -3833,307 +3950,6 @@ export function createUI({
       );
     }
 
-    return c;
-  }
-
-  function asyncTimersCard() {
-    const asyncList = normalizeAsyncTimersList(state.activeAsyncTimers);
-    const c = node('section', 'card async-timers-card');
-    c.dataset.asyncTimersCard = 'true';
-
-    const head = node('div', 'async-card-header');
-    const titleWrap = node('div', 'async-card-title-wrap');
-    titleWrap.appendChild(node('h2', 'card-title', 'Activités en parallèle'));
-    const subtitleText = asyncList.length > 0
-      ? `${asyncList.length} tâche${asyncList.length > 1 ? 's' : ''} en cours en arrière-plan · le chronomètre principal reste libre`
-      : 'Ex : faire à manger ou réchauffer un plat pendant que vous faites autre chose.';
-    titleWrap.appendChild(node('p', 'muted async-card-subtitle', subtitleText));
-    head.appendChild(titleWrap);
-    c.appendChild(head);
-
-    if (asyncList.length > 0) {
-      const listEl = node('div', 'async-timers-list');
-      listEl.dataset.asyncTimersList = 'true';
-      const nowMs = Date.now();
-
-      for (const item of asyncList) {
-        const progress = computeAsyncTimerProgress(item, nowMs);
-        const row = node('div', `async-timer-row ${progress.isOverdue ? 'is-overdue' : ''}`.trim());
-        row.dataset.asyncTimerId = item.id;
-
-        const topRow = node('div', 'async-timer-row-top');
-        const infoCol = node('div', 'async-timer-info');
-        const titleLine = node('div', 'async-timer-title-line');
-        titleLine.appendChild(node('strong', 'async-timer-name', item.activity));
-        titleLine.appendChild(createCategoryBadge(item.categoryId ?? item.cat, state.categories, { showPath: false, size: 'small' }));
-
-        const metaParts = [`Début ${item.startTime}`];
-        if (item.targetMins) {
-          metaParts.push(`Cible ${item.targetMins} min`);
-        }
-        const metaLine = node('div', 'async-timer-meta', metaParts.join(' · '));
-        if (progress.targetSecs) {
-          metaLine.appendChild(document.createTextNode(' · '));
-          const remSpan = node(
-            'span',
-            'async-timer-remaining',
-            progress.isOverdue
-              ? `Durée atteinte (+${clock(progress.overdueSecs)})`
-              : `Reste ${clock(progress.remainingSecs)}`
-          );
-          remSpan.dataset.asyncTimerRemaining = item.id;
-          metaLine.appendChild(remSpan);
-        }
-        infoCol.append(titleLine, metaLine);
-
-        const clockEl = node('div', 'async-timer-clock', clock(progress.elapsedSecs));
-        clockEl.dataset.asyncTimerClock = item.id;
-
-        topRow.append(infoCol, clockEl);
-        row.appendChild(topRow);
-
-        if (progress.targetSecs) {
-          const track = node('div', 'async-timer-progress-track');
-          const fill = node('div', 'async-timer-progress-fill');
-          fill.dataset.asyncTimerBar = item.id;
-          fill.style.width = `${Math.round(progress.progressRatio * 100)}%`;
-          track.appendChild(fill);
-          row.appendChild(track);
-        }
-
-        const resolvedContents = resolveActivityContentPair(item.activity, item.categoryId ?? item.cat);
-        const noteParts = [
-          (item.content || resolvedContents.content) ? `Contenu : ${item.content || resolvedContents.content}` : null,
-          (item.startContent || resolvedContents.startContent) ? `Début : ${item.startContent || resolvedContents.startContent}` : null,
-          (item.endContent || resolvedContents.endContent) ? `Fin : ${item.endContent || resolvedContents.endContent}` : null,
-        ].filter(Boolean);
-        if (noteParts.length) {
-          row.appendChild(node('div', 'async-timer-content-note muted', noteParts.join(' · ')));
-        }
-
-        const actionsRow = node('div', 'async-timer-actions');
-        const finishBtn = button('✓ Terminer', 'small primary', 'async-timer-stop');
-        finishBtn.onclick = () => handleStopAsyncTimer(item.id);
-
-        const promoteBtn = button('⇄ Principal', 'small secondary', 'async-timer-promote');
-        promoteBtn.title = state.activeTimer
-          ? 'Basculer au chrono principal (et mettre le chrono actuel en parallèle)'
-          : 'Passer au chronomètre principal';
-        promoteBtn.onclick = () => handlePromoteAsyncTimerToActive(item.id);
-
-        const add5Btn = button('+5 min', 'small secondary', 'async-timer-add-5');
-        add5Btn.title = 'Ajouter 5 minutes à la durée cible';
-        add5Btn.onclick = () => {
-          const nextMins = (Number(item.targetMins) || Math.max(5, progress.elapsedMins)) + 5;
-          handleUpdateAsyncTimerTarget(item.id, nextMins);
-        };
-
-        const cancelBtn = button('×', 'small danger', 'async-timer-discard');
-        cancelBtn.title = 'Annuler sans enregistrer';
-        cancelBtn.setAttribute('aria-label', `Annuler ${item.activity}`);
-        cancelBtn.onclick = () => handleDiscardAsyncTimer(item.id);
-
-        actionsRow.append(finishBtn, promoteBtn, add5Btn, cancelBtn);
-        row.appendChild(actionsRow);
-        listEl.appendChild(row);
-      }
-
-      c.appendChild(listEl);
-    }
-
-    const launchForm = node('form', 'async-launch-form');
-    launchForm.dataset.behaviorForm = 'async-launch-form';
-
-    const actWrap = node('div', 'async-launch-field async-launch-field--activity');
-    const actInput = document.createElement('input');
-    actInput.type = 'text';
-    actInput.required = true;
-    actInput.placeholder = 'Ex : Faire à manger (réchauffer le plat)…';
-    actInput.setAttribute('aria-label', 'Nom de l’activité en parallèle');
-    actInput.dataset.behaviorTarget = 'async-launch-activity';
-    const asyncListId = `async-suggestions-${crypto.randomUUID()}`;
-    const datalist = document.createElement('datalist');
-    datalist.id = asyncListId;
-    actInput.setAttribute('list', asyncListId);
-    actWrap.append(actInput, datalist);
-
-    const catWrap = node('div', 'async-launch-field async-launch-field--cat');
-    const catSelect = selectCategory(state.categories[0]?.id);
-    catSelect.wrap.className = 'async-cat-wrap';
-    const catLabel = catSelect.wrap.querySelector('label');
-    if (catLabel) catLabel.remove();
-    catWrap.appendChild(catSelect.wrap);
-
-    const minsWrap = node('div', 'async-launch-field async-launch-field--mins');
-    const minsInput = document.createElement('input');
-    minsInput.type = 'number';
-    minsInput.min = '1';
-    minsInput.max = '720';
-    minsInput.step = '1';
-    minsInput.placeholder = 'Min (opt.)';
-    minsInput.setAttribute('aria-label', 'Durée cible en minutes (optionnel)');
-    minsInput.dataset.behaviorTarget = 'async-launch-mins';
-    minsWrap.appendChild(minsInput);
-
-    const asyncSuggestionsWrap = node('div', 'async-activity-suggestions');
-    asyncSuggestionsWrap.dataset.asyncActivitySuggestions = 'true';
-
-    let catSelectedManually = false;
-    let isAutoSyncingCat = false;
-
-    const refreshAsyncActivitySuggestions = () => {
-      const selectedCatId = catSelect.select.value || null;
-      const allowedCatIds = selectedCatId
-        ? new Set([selectedCatId, ...getDescendants(state.categories, selectedCatId).map(x => x.id)])
-        : null;
-      const query = normalizeSearchText(actInput.value || '');
-      datalist.replaceChildren();
-      asyncSuggestionsWrap.replaceChildren();
-
-      const seen = new Set();
-      const matched = [];
-
-      const orderedActivities = [...(state.activities || [])].sort(
-        (a, b) => Number(Boolean(b?.isAsync)) - Number(Boolean(a?.isAsync))
-      );
-
-      for (const a of orderedActivities) {
-        const lbl = String(a.label || a.name || a.activity || '').trim();
-        const catId = a.categoryId ?? a.cat ?? null;
-        if (!lbl || seen.has(lbl.toLowerCase())) continue;
-        if (allowedCatIds && (!catId || !allowedCatIds.has(catId))) continue;
-        if (query && !normalizeSearchText(lbl).includes(query)) continue;
-        seen.add(lbl.toLowerCase());
-        matched.push({
-          label: lbl,
-          categoryId: catId,
-          defaultTargetMins: a.defaultTargetMins ?? null,
-          isAsync: Boolean(a.isAsync),
-        });
-      }
-
-      for (const e of (state.entries || [])) {
-        const lbl = String(e.activity || '').trim();
-        const catId = e.categoryId ?? null;
-        if (!lbl || seen.has(lbl.toLowerCase())) continue;
-        if (allowedCatIds && (!catId || !allowedCatIds.has(catId))) continue;
-        if (query && !normalizeSearchText(lbl).includes(query)) continue;
-        seen.add(lbl.toLowerCase());
-        matched.push({
-          label: lbl,
-          categoryId: catId,
-          defaultTargetMins: null,
-          isAsync: false,
-        });
-      }
-
-      for (const item of matched) {
-        const opt = document.createElement('option');
-        opt.value = item.label;
-        datalist.appendChild(opt);
-      }
-
-      if (!matched.length) {
-        const catName = selectedCatId ? formatCategoryPath(state.categories, selectedCatId) : 'cette catégorie';
-        asyncSuggestionsWrap.appendChild(
-          node(
-            'span',
-            'muted async-suggestions-empty',
-            query
-              ? `Aucune activité « ${actInput.value.trim()} » dans ${catName} — validez pour créer.`
-              : `Aucune activité enregistrée dans ${catName}.`
-          )
-        );
-        return;
-      }
-
-      asyncSuggestionsWrap.appendChild(
-        node('span', 'muted async-suggestions-label', 'Activités de la catégorie :')
-      );
-      for (const item of matched.slice(0, 8)) {
-        const chipLabel = item.defaultTargetMins ? `${item.label} (${item.defaultTargetMins}m)` : item.label;
-        const chip = button(chipLabel, 'small secondary async-suggestion-chip', 'async-activity-suggestion');
-        chip.dataset.activityName = item.label;
-        chip.onclick = () => {
-          actInput.value = item.label;
-          if (item.defaultTargetMins) {
-            minsInput.value = String(item.defaultTargetMins);
-          }
-          actInput.focus();
-          refreshAsyncActivitySuggestions();
-        };
-        asyncSuggestionsWrap.appendChild(chip);
-      }
-    };
-
-    catSelect.select.addEventListener('change', () => {
-      if (!isAutoSyncingCat) {
-        catSelectedManually = true;
-      }
-      refreshAsyncActivitySuggestions();
-    });
-
-    actInput.addEventListener('input', () => {
-      const val = actInput.value.trim();
-      if (val && !catSelectedManually) {
-        const usualCatId = getUsualCategoryForActivity(val, state.entries, state.activities);
-        if (usualCatId && catSelect.select.value !== usualCatId) {
-          isAutoSyncingCat = true;
-          catSelect.select.value = usualCatId;
-          catSelect.select.dispatchEvent(new Event('change', { bubbles: false }));
-          isAutoSyncingCat = false;
-        }
-      }
-      if (val) {
-        const matchedSaved = findSavedActivityMatch(state.activities, {
-          label: val,
-          categoryId: catSelect.select.value || null,
-        });
-        if (matchedSaved?.defaultTargetMins && !minsInput.value) {
-          minsInput.value = String(matchedSaved.defaultTargetMins);
-        }
-      }
-      refreshAsyncActivitySuggestions();
-    });
-
-    refreshAsyncActivitySuggestions();
-
-    const launchBtn = button('⏳ Lancer en parallèle', 'small primary async-launch-submit', 'async-timer-start');
-    launchBtn.type = 'submit';
-
-    const formRow = node('div', 'async-launch-row');
-    formRow.append(actWrap, catWrap, minsWrap, launchBtn);
-
-    const presetsRow = node('div', 'async-launch-presets');
-    presetsRow.appendChild(node('span', 'muted async-presets-label', 'Durée cible rapide :'));
-    [5, 10, 15, 20, 30, 45].forEach((m) => {
-      const pBtn = button(`${m} min`, 'small secondary async-preset-btn', 'async-launch-preset');
-      pBtn.onclick = () => {
-        minsInput.value = String(m);
-      };
-      presetsRow.appendChild(pBtn);
-    });
-
-    launchForm.onsubmit = (e) => {
-      e.preventDefault();
-      const label = actInput.value.trim();
-      if (!label) {
-        errorManager.handleError(new Error('Veuillez saisir une activité en parallèle.'), 'timer');
-        return;
-      }
-      const targetMins = normalizeTargetMins(minsInput.value);
-      const catId = catSelect.select.value || state.categories[0]?.id;
-      actInput.value = '';
-      minsInput.value = '';
-      catSelectedManually = false;
-      handleStartAsyncTimer(label, catId, {
-        targetMins,
-        createIfMissing: true,
-      });
-    };
-
-    launchForm.append(formRow, asyncSuggestionsWrap, presetsRow);
-    c.appendChild(launchForm);
     return c;
   }
 
@@ -4354,30 +4170,146 @@ export function createUI({
 
     const headerRow = node('div', 'activity-search-card-header');
     headerRow.appendChild(node('h2', 'card-title', 'Lancer un chrono par recherche'));
-    headerRow.appendChild(node('span', 'muted activity-search-subtitle', 'Tapez une activité ou catégorie pour démarrer immédiatement'));
+    headerRow.appendChild(
+      node(
+        'span',
+        'muted activity-search-subtitle',
+        'Chrono normal, pause & reprise, ou activité en parallèle — depuis un seul endroit'
+      )
+    );
     c.appendChild(headerRow);
+
+    if (searchLaunchMode === 'pause' && !state.activeTimer) {
+      searchLaunchMode = 'normal';
+    }
+
+    const modeBar = node('div', 'entry-mode-toggle activity-search-mode-bar');
+    modeBar.dataset.searchModeBar = 'true';
+
+    const normalModeBtn = document.createElement('button');
+    normalModeBtn.type = 'button';
+    normalModeBtn.className = 'mode-toggle-btn';
+    normalModeBtn.dataset.behaviorTarget = 'search-mode-normal';
+    normalModeBtn.textContent = '⏱️ Chrono normal';
+
+    const pauseModeBtn = document.createElement('button');
+    pauseModeBtn.type = 'button';
+    pauseModeBtn.className = 'mode-toggle-btn';
+    pauseModeBtn.dataset.behaviorTarget = 'search-mode-pause';
+    pauseModeBtn.textContent = '⏸ Pause & lancer';
+    pauseModeBtn.disabled = !state.activeTimer;
+    pauseModeBtn.title = state.activeTimer
+      ? `Mettre « ${state.activeTimer.activity} » en pause et lancer la nouvelle activité`
+      : 'Aucun chrono principal actif à mettre en pause';
+
+    const parallelModeBtn = document.createElement('button');
+    parallelModeBtn.type = 'button';
+    parallelModeBtn.className = 'mode-toggle-btn';
+    parallelModeBtn.dataset.behaviorTarget = 'search-mode-parallel';
+    parallelModeBtn.textContent = '⏳ En parallèle';
+
+    modeBar.append(normalModeBtn, pauseModeBtn, parallelModeBtn);
+    c.appendChild(modeBar);
 
     const inputRow = node('div', 'activity-search-input-row');
     const searchInput = document.createElement('input');
     searchInput.type = 'search';
     searchInput.className = 'activity-chrono-search-input';
     searchInput.value = activitySearchQuery;
-    searchInput.placeholder = 'Rechercher une activité (ex : Lecture, Prière, Sport…)';
     searchInput.setAttribute('aria-label', 'Rechercher une activité pour lancer le chronomètre');
     searchInput.dataset.behaviorTarget = 'activity-chrono-search';
+
+    const searchListId = `search-chrono-suggestions-${crypto.randomUUID()}`;
+    const datalist = document.createElement('datalist');
+    datalist.id = searchListId;
+    searchInput.setAttribute('list', searchListId);
 
     const clearBtn = button('×', 'small secondary activity-search-clear-btn', 'activity-chrono-search-clear');
     clearBtn.setAttribute('aria-label', 'Effacer la recherche');
     clearBtn.hidden = !activitySearchQuery.trim();
-    inputRow.append(searchInput, clearBtn);
+
+    const catFilterSelect = document.createElement('select');
+    catFilterSelect.className = 'activity-search-cat-select';
+    catFilterSelect.dataset.behaviorTarget = 'search-category-filter';
+    catFilterSelect.dataset.categorySelector = 'false';
+    catFilterSelect.setAttribute('aria-label', 'Filtrer par catégorie');
+
+    const allCatOpt = document.createElement('option');
+    allCatOpt.value = 'all';
+    allCatOpt.textContent = 'Toutes catégories';
+    catFilterSelect.appendChild(allCatOpt);
+
+    for (const cat of (state.categories || [])) {
+      const opt = document.createElement('option');
+      opt.value = cat.id;
+      opt.textContent = formatCategoryPath(state.categories, cat.id) || cat.label;
+      catFilterSelect.appendChild(opt);
+    }
+    catFilterSelect.value = (state.categories || []).some(cat => cat.id === searchCategoryFilter)
+      ? searchCategoryFilter
+      : 'all';
+
+    inputRow.append(searchInput, clearBtn, catFilterSelect, datalist);
     c.appendChild(inputRow);
+
+    // Conditional sub-bar: delay bar in normal/pause mode, target duration presets in parallel mode
+    const subBar = node('div', 'activity-search-subbar');
+    const delayBarWrap = renderDelayShortcutBar({ title: 'Retard :', compact: true });
+
+    const asyncOptionsWrap = node('div', 'activity-search-async-bar');
+    asyncOptionsWrap.dataset.searchAsyncOptions = 'true';
+    const minsLabel = node('span', 'muted async-presets-label', 'Durée cible (opt.) :');
+    const minsInput = document.createElement('input');
+    minsInput.type = 'number';
+    minsInput.min = '1';
+    minsInput.max = '720';
+    minsInput.step = '1';
+    minsInput.placeholder = 'Min';
+    minsInput.value = searchTargetMins;
+    minsInput.className = 'activity-search-mins-input';
+    minsInput.setAttribute('aria-label', 'Durée cible en minutes (optionnel)');
+    minsInput.dataset.behaviorTarget = 'search-async-mins';
+    minsInput.addEventListener('input', () => {
+      searchTargetMins = minsInput.value;
+    });
+
+    const presetsGroup = node('div', 'activity-search-async-presets');
+    [5, 10, 15, 20, 30, 45].forEach((m) => {
+      const pBtn = button(`${m}m`, 'small secondary async-preset-btn', 'search-async-preset');
+      pBtn.dataset.presetMins = String(m);
+      pBtn.onclick = () => {
+        searchTargetMins = String(m);
+        minsInput.value = String(m);
+      };
+      presetsGroup.appendChild(pBtn);
+    });
+    asyncOptionsWrap.append(minsLabel, minsInput, presetsGroup);
+
+    subBar.append(delayBarWrap, asyncOptionsWrap);
+    c.appendChild(subBar);
+
+    const quickChipsWrap = node('div', 'activity-search-quick-chips');
+    quickChipsWrap.dataset.searchQuickChips = 'true';
+    c.appendChild(quickChipsWrap);
 
     const resultsList = node('div', 'activity-search-results');
     resultsList.dataset.activitySearchResults = 'true';
     c.appendChild(resultsList);
 
+    const getAllowedCategoryIds = () => {
+      const selectedCat = catFilterSelect.value || 'all';
+      if (selectedCat === 'all') return null;
+      return new Set([selectedCat, ...getDescendants(state.categories, selectedCat).map(x => x.id)]);
+    };
+
+    const getDefaultCreateCategoryId = () => {
+      const selectedCat = catFilterSelect.value || 'all';
+      if (selectedCat !== 'all') return selectedCat;
+      return state.categories[0]?.id || null;
+    };
+
     const launchSearchResult = (item, { pauseCurrent = false } = {}) => {
-      const targetCatId = item.categoryId || state.categories[0]?.id;
+      const targetCatId = item.categoryId || getDefaultCreateCategoryId();
       trackEvent('saved_activity_started');
       activitySearchQuery = '';
       startTimer(item.name, targetCatId, today(), nowTime(), {
@@ -4389,23 +4321,126 @@ export function createUI({
       });
     };
 
+    const launchSearchParallel = (item, { createIfMissing = false } = {}) => {
+      const targetCatId = item.categoryId || getDefaultCreateCategoryId();
+      const chosenMins = normalizeTargetMins(minsInput.value) ?? normalizeTargetMins(item.defaultTargetMins);
+      trackEvent('saved_activity_started');
+      activitySearchQuery = '';
+      searchTargetMins = '';
+      handleStartAsyncTimer(item.name, targetCatId, {
+        activityId: item.activityId || null,
+        targetMins: chosenMins,
+        content: item.content || '',
+        startContent: item.startContent || '',
+        endContent: item.endContent || '',
+        createIfMissing,
+      });
+    };
+
+    const syncModeUi = () => {
+      if (searchLaunchMode === 'pause' && !state.activeTimer) {
+        searchLaunchMode = 'normal';
+      }
+      normalModeBtn.classList.toggle('active', searchLaunchMode === 'normal');
+      pauseModeBtn.classList.toggle('active', searchLaunchMode === 'pause');
+      parallelModeBtn.classList.toggle('active', searchLaunchMode === 'parallel');
+      normalModeBtn.setAttribute('aria-pressed', String(searchLaunchMode === 'normal'));
+      pauseModeBtn.setAttribute('aria-pressed', String(searchLaunchMode === 'pause'));
+      parallelModeBtn.setAttribute('aria-pressed', String(searchLaunchMode === 'parallel'));
+
+      delayBarWrap.hidden = searchLaunchMode === 'parallel';
+      asyncOptionsWrap.hidden = searchLaunchMode !== 'parallel';
+
+      if (searchLaunchMode === 'parallel') {
+        searchInput.placeholder = 'Activité en parallèle (ex : Faire à manger, Lessive…)';
+      } else if (searchLaunchMode === 'pause' && state.activeTimer) {
+        searchInput.placeholder = `Activité pour mettre « ${state.activeTimer.activity} » en pause…`;
+      } else {
+        searchInput.placeholder = 'Rechercher une activité (ex : Lecture, Prière, Sport…)';
+      }
+    };
+
     const renderResults = () => {
       const raw = String(activitySearchQuery || '');
       const trimmed = raw.trim();
+      const allowedCategoryIds = getAllowedCategoryIds();
       clearBtn.hidden = !trimmed;
       resultsList.replaceChildren();
+      quickChipsWrap.replaceChildren();
+      datalist.replaceChildren();
 
-      if (!trimmed) {
-        return [];
-      }
-
-      const matches = searchLaunchableActivities({
+      const allFiltered = searchLaunchableActivities({
         query: trimmed,
         entries: state.entries,
         activities: state.activities,
         categories: state.categories,
-        limit: 8,
+        allowedCategoryIds,
+        prioritizeAsync: searchLaunchMode === 'parallel',
+        limit: 50,
       });
+
+      for (const item of allFiltered) {
+        const opt = document.createElement('option');
+        opt.value = item.name;
+        datalist.appendChild(opt);
+      }
+
+      if (!trimmed) {
+        const quickMatches = allFiltered.slice(0, 10);
+        if (!quickMatches.length) {
+          const catName = searchCategoryFilter !== 'all'
+            ? (formatCategoryPath(state.categories, searchCategoryFilter) || 'cette catégorie')
+            : null;
+          if (catName) {
+            quickChipsWrap.appendChild(
+              node('span', 'muted activity-search-empty-chips', `Aucune activité dans ${catName} — tapez un nom ci-dessus pour la créer.`)
+            );
+          }
+          return [];
+        }
+
+        const prefixLabel = searchLaunchMode === 'parallel'
+          ? 'En parallèle (1 clic) :'
+          : (searchLaunchMode === 'pause' && state.activeTimer
+            ? 'Pause & lancer (1 clic) :'
+            : 'Raccourcis (1 clic) :');
+        quickChipsWrap.appendChild(node('span', 'muted activity-search-chips-label', prefixLabel));
+
+        for (const item of quickMatches) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'quick-chip activity-search-quick-chip';
+          chip.dataset.behaviorTarget = 'search-quick-chip';
+          chip.dataset.activityName = item.name;
+          if (item.categoryId) chip.dataset.categoryId = item.categoryId;
+
+          const dot = node('span', 'activity-search-result-dot');
+          dot.style.backgroundColor = item.color;
+          chip.appendChild(dot);
+
+          const labelText = (searchLaunchMode === 'parallel' && item.defaultTargetMins)
+            ? `${item.name} (${item.defaultTargetMins}m)`
+            : item.name;
+          chip.appendChild(node('span', 'quick-chip-name', labelText));
+          if (item.count > 0) {
+            chip.appendChild(node('span', 'quick-chip-count', `${item.count}×`));
+          }
+
+          chip.onclick = () => {
+            if (searchLaunchMode === 'parallel') {
+              launchSearchParallel(item);
+            } else {
+              launchSearchResult(item, {
+                pauseCurrent: searchLaunchMode === 'pause' && Boolean(state.activeTimer),
+              });
+            }
+          };
+          quickChipsWrap.appendChild(chip);
+        }
+        return quickMatches;
+      }
+
+      const matches = allFiltered.slice(0, 8);
 
       for (const item of matches) {
         const row = node('div', 'activity-search-result-row');
@@ -4419,6 +4454,7 @@ export function createUI({
         titleRow.append(dot, nameEl);
 
         const metaParts = [item.categoryPath];
+        if (item.defaultTargetMins) metaParts.push(`${item.defaultTargetMins} min`);
         if (item.count > 0) metaParts.push(`${item.count}×`);
         if (item.avgDurationMins) metaParts.push(`~${formatDuration(item.avgDurationMins)}`);
         if (item.content || item.startContent || item.endContent) {
@@ -4433,8 +4469,16 @@ export function createUI({
         main.append(titleRow, metaEl);
 
         const btnCluster = node('div', 'activity-search-row-actions');
+        const isParallelPrimary = searchLaunchMode === 'parallel';
+        const isPausePrimary = searchLaunchMode === 'pause' && Boolean(state.activeTimer);
+        const isNormalPrimary = !isParallelPrimary && !isPausePrimary;
+
         if (state.activeTimer) {
-          const pauseAndLaunchBtn = button('⏸ Pause & démarrer', 'small primary activity-search-launch-btn', 'search-pause-and-start');
+          const pauseAndLaunchBtn = button(
+            '⏸ Pause & démarrer',
+            `small ${isPausePrimary ? 'primary' : 'secondary'} activity-search-launch-btn`,
+            'search-pause-and-start'
+          );
           pauseAndLaunchBtn.title = `Mettre « ${state.activeTimer.activity} » en pause et démarrer « ${item.name} »`;
           pauseAndLaunchBtn.onclick = () => launchSearchResult(item, { pauseCurrent: true });
           btnCluster.appendChild(pauseAndLaunchBtn);
@@ -4442,27 +4486,27 @@ export function createUI({
 
         const launchBtn = button(
           state.activeTimer ? '▶ Remplacer' : '▶ Démarrer',
-          `small ${state.activeTimer ? 'secondary' : 'primary'} activity-search-launch-btn`,
+          `small ${isNormalPrimary ? 'primary' : 'secondary'} activity-search-launch-btn`,
           'search-launch-chrono'
         );
         launchBtn.setAttribute('aria-label', `Démarrer le chronomètre pour ${item.name}`);
-        launchBtn.onclick = () => launchSearchResult(item);
+        launchBtn.onclick = () => launchSearchResult(item, { pauseCurrent: false });
 
-        const asyncBtn = button('⏳ Parallèle', 'small secondary activity-search-async-btn', 'search-launch-async');
+        const asyncBtn = button(
+          '⏳ Parallèle',
+          `small ${isParallelPrimary ? 'primary' : 'secondary'} activity-search-async-btn`,
+          'search-launch-async'
+        );
         asyncBtn.title = 'Lancer en tâche parallèle sans couper le chrono principal';
         asyncBtn.setAttribute('aria-label', `Lancer ${item.name} en parallèle`);
-        asyncBtn.onclick = () => {
-          const targetCatId = item.categoryId || state.categories[0]?.id;
-          activitySearchQuery = '';
-          handleStartAsyncTimer(item.name, targetCatId, {
-            activityId: item.activityId || null,
-            content: item.content || '',
-            startContent: item.startContent || '',
-            endContent: item.endContent || '',
-          });
-        };
+        asyncBtn.onclick = () => launchSearchParallel(item);
 
-        btnCluster.append(launchBtn, asyncBtn);
+        if (isParallelPrimary) {
+          btnCluster.prepend(asyncBtn);
+          btnCluster.append(launchBtn);
+        } else {
+          btnCluster.append(launchBtn, asyncBtn);
+        }
         row.append(main, btnCluster);
         resultsList.appendChild(row);
       }
@@ -4471,32 +4515,64 @@ export function createUI({
         m => normalizeSearchText(m.name) === normalizeSearchText(trimmed)
       );
       if (!hasExactMatch) {
+        const createCatId = getDefaultCreateCategoryId();
+        const createCatLabel = createCatId
+          ? (formatCategoryPath(state.categories, createCatId) || 'Autre')
+          : 'Autre';
         const customRow = node('div', 'activity-search-result-row is-create-new');
         const main = node('div', 'activity-search-result-main');
         main.append(
           node('strong', 'activity-search-result-name', trimmed),
-          node('div', 'activity-search-result-meta', `Nouvelle activité · ${state.categories[0]?.label || 'Autre'}`)
+          node('div', 'activity-search-result-meta', `Nouvelle activité · ${createCatLabel}`)
         );
         const btnCluster = node('div', 'activity-search-row-actions');
+        const isParallelPrimary = searchLaunchMode === 'parallel';
+        const isPausePrimary = searchLaunchMode === 'pause' && Boolean(state.activeTimer);
+        const isNormalPrimary = !isParallelPrimary && !isPausePrimary;
+
         if (state.activeTimer) {
-          const pauseAndNewBtn = button('⏸ Pause & démarrer', 'small primary activity-search-launch-btn', 'search-pause-and-start-new');
+          const pauseAndNewBtn = button(
+            '⏸ Pause & démarrer',
+            `small ${isPausePrimary ? 'primary' : 'secondary'} activity-search-launch-btn`,
+            'search-pause-and-start-new'
+          );
           pauseAndNewBtn.onclick = () => {
             activitySearchQuery = '';
-            startTimer(trimmed, state.categories[0]?.id, today(), nowTime(), { pauseCurrent: true });
+            startTimer(trimmed, createCatId, today(), nowTime(), {
+              pauseCurrent: true,
+              createIfMissing: true,
+            });
           };
           btnCluster.appendChild(pauseAndNewBtn);
         }
-        const startNewBtn = button(`▶ Démarrer`, 'small secondary activity-search-launch-btn', 'search-launch-chrono-new');
+        const startNewBtn = button(
+          state.activeTimer ? '▶ Remplacer' : '▶ Démarrer',
+          `small ${isNormalPrimary ? 'primary' : 'secondary'} activity-search-launch-btn`,
+          'search-launch-chrono-new'
+        );
         startNewBtn.onclick = () => {
           activitySearchQuery = '';
-          startTimer(trimmed, state.categories[0]?.id, today(), nowTime());
+          startTimer(trimmed, createCatId, today(), nowTime(), {
+            createIfMissing: true,
+          });
         };
-        const startNewAsyncBtn = button('⏳ Parallèle', 'small secondary activity-search-async-btn', 'search-launch-async-new');
+        const startNewAsyncBtn = button(
+          '⏳ Parallèle',
+          `small ${isParallelPrimary ? 'primary' : 'secondary'} activity-search-async-btn`,
+          'search-launch-async-new'
+        );
         startNewAsyncBtn.onclick = () => {
-          activitySearchQuery = '';
-          handleStartAsyncTimer(trimmed, state.categories[0]?.id, { createIfMissing: true });
+          launchSearchParallel(
+            { name: trimmed, categoryId: createCatId },
+            { createIfMissing: true }
+          );
         };
-        btnCluster.append(startNewBtn, startNewAsyncBtn);
+        if (isParallelPrimary) {
+          btnCluster.prepend(startNewAsyncBtn);
+          btnCluster.append(startNewBtn);
+        } else {
+          btnCluster.append(startNewBtn, startNewAsyncBtn);
+        }
         customRow.append(main, btnCluster);
         resultsList.appendChild(customRow);
       }
@@ -4504,8 +4580,35 @@ export function createUI({
       return matches;
     };
 
+    const setSearchMode = (nextMode) => {
+      if (nextMode === 'pause' && !state.activeTimer) return;
+      searchLaunchMode = nextMode;
+      syncModeUi();
+      renderResults();
+    };
+
+    normalModeBtn.onclick = () => setSearchMode('normal');
+    pauseModeBtn.onclick = () => setSearchMode('pause');
+    parallelModeBtn.onclick = () => setSearchMode('parallel');
+
+    catFilterSelect.addEventListener('change', () => {
+      searchCategoryFilter = catFilterSelect.value || 'all';
+      renderResults();
+    });
+
     searchInput.addEventListener('input', () => {
       activitySearchQuery = searchInput.value;
+      const trimmed = activitySearchQuery.trim();
+      if (trimmed) {
+        const matchedSaved = findSavedActivityMatch(state.activities, {
+          label: trimmed,
+          categoryId: catFilterSelect.value !== 'all' ? catFilterSelect.value : null,
+        });
+        if (matchedSaved?.defaultTargetMins && !minsInput.value) {
+          searchTargetMins = String(matchedSaved.defaultTargetMins);
+          minsInput.value = searchTargetMins;
+        }
+      }
       renderResults();
     });
 
@@ -4519,14 +4622,29 @@ export function createUI({
           entries: state.entries,
           activities: state.activities,
           categories: state.categories,
+          allowedCategoryIds: getAllowedCategoryIds(),
+          prioritizeAsync: searchLaunchMode === 'parallel',
           limit: 1,
         });
+        if (searchLaunchMode === 'parallel') {
+          if (matches.length > 0) {
+            launchSearchParallel(matches[0]);
+          } else {
+            launchSearchParallel(
+              { name: trimmed, categoryId: getDefaultCreateCategoryId() },
+              { createIfMissing: true }
+            );
+          }
+          return;
+        }
+        const pauseCurrent = searchLaunchMode === 'pause' && Boolean(state.activeTimer);
         if (matches.length > 0) {
-          launchSearchResult(matches[0], { pauseCurrent: Boolean(state.activeTimer) });
+          launchSearchResult(matches[0], { pauseCurrent });
         } else {
           activitySearchQuery = '';
-          startTimer(trimmed, state.categories[0]?.id, today(), nowTime(), {
-            pauseCurrent: Boolean(state.activeTimer),
+          startTimer(trimmed, getDefaultCreateCategoryId(), today(), nowTime(), {
+            pauseCurrent,
+            createIfMissing: true,
           });
         }
       } else if (e.key === 'Escape') {
@@ -4543,6 +4661,7 @@ export function createUI({
       searchInput.focus();
     };
 
+    syncModeUi();
     renderResults();
     return c;
   }
@@ -4648,135 +4767,7 @@ export function createUI({
     return c;
   }
 
-  /**
-   * Priorité UX 1 & 2: Raccourcis de démarrage rapide classés selon la catégorie.
-   */
-  let quickShortcutPauseActive = true;
-  function quickStartCard() {
-    const { groups, totalShortcuts } = collectCategoryShortcuts({
-      entries: state.entries,
-      activities: state.activities,
-      categories: state.categories,
-    });
 
-    if (!groups.length) return document.createDocumentFragment();
-
-    const rawFilter = state.shortcutCategoryFilter || 'all';
-    const visibleGroups = filterShortcutGroups(groups, rawFilter);
-    const activeFilter = visibleGroups.length === groups.length && rawFilter !== 'all'
-      ? 'all'
-      : rawFilter;
-
-    const applyShortcutFilter = (filterKey) => {
-      state.shortcutCategoryFilter = filterKey;
-      updateUiState({ shortcutCategoryFilter: filterKey });
-      rerender();
-    };
-
-    const c = node('section', 'quick-start-card');
-    c.dataset.shortcutsByCategory = 'true';
-
-    const headerRow = node('div', 'quick-start-header');
-    const title = node('div', 'quick-start-title');
-    title.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>Raccourcis par catégorie</span>`;
-    const hint = node('span', 'quick-start-hint', `${totalShortcuts} · 1 clic`);
-    headerRow.append(title, hint);
-    c.appendChild(headerRow);
-
-    if (state.activeTimer) {
-      const pauseToggleRow = node('label', 'quick-start-pause-toggle');
-      const pauseCb = document.createElement('input');
-      pauseCb.type = 'checkbox';
-      pauseCb.checked = quickShortcutPauseActive;
-      pauseCb.dataset.behaviorTarget = 'quick-shortcut-pause-toggle';
-      pauseCb.onchange = () => {
-        quickShortcutPauseActive = pauseCb.checked;
-      };
-      pauseToggleRow.append(
-        pauseCb,
-        document.createTextNode(`Mettre « ${state.activeTimer.activity} » en pause au lancement d’un raccourci`)
-      );
-      c.appendChild(pauseToggleRow);
-    }
-
-    if (groups.length > 1) {
-      const filterBar = node('div', 'shortcut-filter-bar');
-      filterBar.setAttribute('role', 'tablist');
-      filterBar.setAttribute('aria-label', 'Filtrer les raccourcis par catégorie');
-
-      const allBtn = document.createElement('button');
-      allBtn.type = 'button';
-      allBtn.className = `shortcut-filter-btn ${activeFilter === 'all' ? 'is-active' : ''}`.trim();
-      allBtn.dataset.behaviorTarget = 'shortcut-filter-all';
-      allBtn.dataset.shortcutFilter = 'all';
-      allBtn.setAttribute('aria-pressed', String(activeFilter === 'all'));
-      allBtn.textContent = `Toutes (${totalShortcuts})`;
-      allBtn.onclick = () => applyShortcutFilter('all');
-      filterBar.appendChild(allBtn);
-
-      for (const group of groups) {
-        const filterBtn = document.createElement('button');
-        filterBtn.type = 'button';
-        const isActive = activeFilter === group.filterKey;
-        filterBtn.className = `shortcut-filter-btn ${isActive ? 'is-active' : ''}`.trim();
-        filterBtn.dataset.behaviorTarget = 'shortcut-filter-category';
-        filterBtn.dataset.shortcutFilter = group.filterKey;
-        filterBtn.setAttribute('aria-pressed', String(isActive));
-        filterBtn.textContent = `${group.label} (${group.count})`;
-        filterBtn.onclick = () => applyShortcutFilter(group.filterKey);
-        filterBar.appendChild(filterBtn);
-      }
-
-      c.appendChild(filterBar);
-    }
-
-    const groupsWrap = node('div', 'shortcut-groups-list');
-    for (const group of visibleGroups) {
-      const groupBox = node('div', 'shortcut-category-group');
-      groupBox.dataset.shortcutCategory = group.filterKey;
-
-      const groupHeader = node('div', 'shortcut-category-header');
-      const catBadge = createCategoryBadge(group.categoryId, state.categories, { showPath: true, size: 'small' });
-      const countBadge = node('span', 'shortcut-category-count', String(group.shortcuts.length));
-      groupHeader.append(catBadge, countBadge);
-      groupBox.appendChild(groupHeader);
-
-      const chips = node('div', 'quick-chips-grid');
-      for (const item of group.shortcuts) {
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'quick-chip';
-        chip.dataset.behaviorTarget = 'quick-shortcut-start';
-        chip.setAttribute('aria-label', `Démarrer ${item.name} (${group.pathLabel})`);
-
-        const iconSpan = document.createElement('span');
-        iconSpan.className = 'quick-chip-icon';
-        iconSpan.setAttribute('aria-hidden', 'true');
-        iconSpan.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>`;
-
-        const nameSpan = node('span', 'quick-chip-name', item.name);
-        chip.append(iconSpan, nameSpan);
-
-        if (item.count > 0) {
-          chip.appendChild(node('span', 'quick-chip-count', `${item.count}×`));
-        }
-
-        chip.onclick = () => {
-          trackEvent('saved_activity_started');
-          startTimer(item.name, item.categoryId || state.categories[0]?.id, today(), nowTime(), {
-            pauseCurrent: Boolean(state.activeTimer && quickShortcutPauseActive),
-          });
-        };
-        chips.appendChild(chip);
-      }
-
-      groupBox.appendChild(chips);
-      groupsWrap.appendChild(groupBox);
-    }
-
-    c.appendChild(groupsWrap);
-    return c;
-  }
 
   /**
    * Priorité UX 3, 4 & 5:
@@ -4787,35 +4778,12 @@ export function createUI({
   function entryCard() {
     const isEditing = Boolean(state.editingEntryId);
     const old = state.entries.find(e => e.id === state.editingEntryId);
-    const c = card(isEditing ? 'Modifier une entrée' : 'Nouvelle session');
+    const c = card(isEditing ? 'Modifier une entrée' : 'Saisie manuelle');
 
-    // Mode Toggle: Chronomètre direct vs Saisie manuelle différée
     if (!isEditing) {
-      const toggleRow = node('div', 'entry-mode-toggle');
-      const chronoModeBtn = document.createElement('button');
-      chronoModeBtn.type = 'button';
-      chronoModeBtn.className = `mode-toggle-btn ${entryFormMode === 'timer' ? 'active' : ''}`;
-      chronoModeBtn.dataset.behaviorTarget = 'entry-mode-timer';
-      chronoModeBtn.textContent = '⏱️ Démarrer un chrono';
-      chronoModeBtn.onclick = () => {
-        entryFormMode = 'timer';
-        updateUiState({ entryFormMode: 'timer' });
-        rerender();
-      };
-
-      const manualModeBtn = document.createElement('button');
-      manualModeBtn.type = 'button';
-      manualModeBtn.className = `mode-toggle-btn ${entryFormMode === 'manual' ? 'active' : ''}`;
-      manualModeBtn.dataset.behaviorTarget = 'entry-mode-manual';
-      manualModeBtn.textContent = '📝 Saisie manuelle';
-      manualModeBtn.onclick = () => {
-        entryFormMode = 'manual';
-        updateUiState({ entryFormMode: 'manual' });
-        rerender();
-      };
-
-      toggleRow.append(chronoModeBtn, manualModeBtn);
-      c.appendChild(toggleRow);
+      c.appendChild(
+        node('p', 'muted entry-manual-subtitle', 'Enregistrez une session passée avec horaires, durée ou position.')
+      );
     }
 
     const form = node('form', 'entry-form');
@@ -4911,7 +4879,7 @@ export function createUI({
     attachActivitySuggestions(activity, category);
 
     // Manual fields (date, start, end)
-    const manualFieldsWrap = node('div', `manual-entry-fields ${!isEditing && entryFormMode === 'timer' ? 'is-collapsed' : ''}`);
+    const manualFieldsWrap = node('div', 'manual-entry-fields');
     const chronologicalRefs = sortEntriesChronologically(state.entries, {
       descending: true,
       excludeId: old?.id || null,
@@ -5633,76 +5601,9 @@ export function createUI({
       );
     };
 
-    // Action buttons based on active mode
-    if (!isEditing && entryFormMode === 'timer') {
-      form.appendChild(renderDelayShortcutBar({ title: 'Retard au démarrage' }));
-
-      const launchEntryTimer = (pauseCurrent = false) => {
-        const actName = activity.input.value.trim();
-        const catId = category.select.value;
-        if (!actName) {
-          errorManager.handleError(new Error('Veuillez saisir un nom d’activité.'), 'entry');
-          return;
-        }
-        const typedAlways = alwaysContentField.textarea.value.trim();
-        const typedStart = startContentField.textarea.value.trim();
-        const typedEnd = endContentField.textarea.value.trim();
-        startTimer(actName, catId || state.categories[0]?.id, today(), nowTime(), {
-          ...(typedAlways ? { content: typedAlways } : {}),
-          ...(typedStart ? { startContent: typedStart } : {}),
-          ...(typedEnd ? { endContent: typedEnd } : {}),
-          rememberContent: rememberCheckbox.checked,
-          createIfMissing: !isEditing && createMissingCheckbox.checked,
-          pauseCurrent,
-        });
-      };
-
-      if (state.activeTimer) {
-        const pauseAndStartBtn = button(
-          `⏸ Mettre « ${state.activeTimer.activity} » en pause et démarrer`,
-          'primary',
-          'timer-pause-and-start'
-        );
-        pauseAndStartBtn.type = 'button';
-        pauseAndStartBtn.onclick = () => launchEntryTimer(true);
-        form.appendChild(pauseAndStartBtn);
-      }
-
-      const timerBtn = button(
-        state.activeTimer ? '▶ Démarrer (remplacer le chrono actuel)' : '▶ Démarrer le chronomètre',
-        state.activeTimer ? 'secondary' : 'primary',
-        'timer-start'
-      );
-      timerBtn.type = 'button';
-      timerBtn.onclick = () => launchEntryTimer(false);
-
-      const asyncEntryBtn = button('⏳ Lancer en parallèle (asynchrone)', 'secondary', 'entry-start-async');
-      asyncEntryBtn.type = 'button';
-      asyncEntryBtn.onclick = () => {
-        const actName = activity.input.value.trim();
-        const catId = category.select.value;
-        if (!actName) {
-          errorManager.handleError(new Error('Veuillez saisir un nom d’activité.'), 'entry');
-          return;
-        }
-        const typedAlways = alwaysContentField.textarea.value.trim();
-        const typedStart = startContentField.textarea.value.trim();
-        const typedEnd = endContentField.textarea.value.trim();
-        handleStartAsyncTimer(actName, catId || state.categories[0]?.id, {
-          ...(typedAlways ? { content: typedAlways } : {}),
-          ...(typedStart ? { startContent: typedStart } : {}),
-          ...(typedEnd ? { endContent: typedEnd } : {}),
-          rememberContent: rememberCheckbox.checked,
-          createIfMissing: !isEditing && createMissingCheckbox.checked,
-        });
-      };
-
-      form.append(timerBtn, asyncEntryBtn);
-    } else {
-      const saveBtn = button(old ? 'Enregistrer les modifications' : 'Enregistrer la session', 'primary', 'entry-save');
-      saveBtn.type = 'submit';
-      form.appendChild(saveBtn);
-    }
+    const saveBtn = button(old ? 'Enregistrer les modifications' : 'Enregistrer la session', 'primary', 'entry-save');
+    saveBtn.type = 'submit';
+    form.appendChild(saveBtn);
 
     if (old) {
       const cancel = button('Annuler', 'secondary', 'entry-cancel');
@@ -6557,7 +6458,6 @@ export function createUI({
         edit.onclick = () => {
           routeManager.navigate('entry');
           state.editingEntryId = e.id;
-          entryFormMode = 'manual';
           rerender();
           root.querySelector('.entry-form')?.scrollIntoView?.({ behavior: 'smooth' });
         };
@@ -10285,8 +10185,10 @@ export function createUI({
       manualStartLocationOverride = undefined;
       manualEndLocationOverride = undefined;
       manualLocationEditingId = null;
-      mapFocusClusterId = null;
-      entryFormMode = 'timer';
+      activitySearchQuery = '';
+      searchLaunchMode = 'normal';
+      searchCategoryFilter = 'all';
+      searchTargetMins = '';
       syncPanelTab = 'drive';
       todaySummaryView = 'grouped';
       todaySummaryExpanded = false;
