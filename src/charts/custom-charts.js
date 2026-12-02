@@ -954,166 +954,193 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
     return;
   }
 
+  const cols = Array.isArray(dataset?.columns) && dataset.columns.length > 0
+    ? dataset.columns
+    : [{ date: selectedDate, label: formatAgendaDateLabel(selectedDate), shortLabel: selectedDate.slice(5).replace('-', '/'), items }];
+
   const viewport = document.createElement('div');
   viewport.className = 'agenda-scroll-viewport';
 
   const grid = document.createElement('div');
   grid.className = 'agenda-grid';
   grid.style.height = `${trackHeight}px`;
+  grid.style.gridTemplateColumns = `52px repeat(${cols.length}, minmax(140px, 1fr))`;
 
   const hoursCol = document.createElement('div');
   hoursCol.className = 'agenda-hours-col';
   hoursCol.setAttribute('aria-hidden', 'true');
 
-  const trackCol = document.createElement('div');
-  trackCol.className = 'agenda-track-col';
-  trackCol.dataset.agendaTrack = 'true';
-
   for (let h = startHour; h < endHour; h += 1) {
     const hourTop = (h - startHour) * hourHeight;
-
     const label = document.createElement('div');
     label.className = 'agenda-hour-label';
     label.style.top = `${hourTop}px`;
     label.textContent = `${String(h).padStart(2, '0')}:00`;
     hoursCol.appendChild(label);
-
-    const row = document.createElement('div');
-    row.className = 'agenda-hour-row';
-    row.style.top = `${hourTop}px`;
-    row.style.height = `${hourHeight}px`;
-    row.dataset.agendaHour = String(h);
-
-    const halfLine = document.createElement('div');
-    halfLine.className = 'agenda-half-hour-line';
-    row.appendChild(halfLine);
-
-    trackCol.appendChild(row);
   }
-
   const endLabel = document.createElement('div');
   endLabel.className = 'agenda-hour-label is-end-hour';
   endLabel.style.top = `${trackHeight}px`;
   endLabel.textContent = `${String(endHour).padStart(2, '0')}:00`;
   hoursCol.appendChild(endLabel);
+  grid.appendChild(hoursCol);
 
   const startMinBound = startHour * 60;
   const endMinBound = endHour * 60;
 
-  if (Number.isFinite(nowMinutes) && nowMinutes >= startMinBound && nowMinutes <= endMinBound) {
-    const nowTop = ((nowMinutes - startMinBound) / 60) * hourHeight;
-    const nowLine = document.createElement('div');
-    nowLine.className = 'agenda-now-line';
-    nowLine.style.top = `${nowTop}px`;
-    nowLine.dataset.agendaNowLine = 'true';
+  for (const [_colIdx, colData] of cols.entries()) {
+    const colContainer = document.createElement('div');
+    colContainer.className = 'agenda-day-column';
+    colContainer.style.height = `${trackHeight}px`;
+    colContainer.dataset.agendaColDate = colData.date;
 
-    const nowTag = document.createElement('span');
-    nowTag.className = 'agenda-now-tag';
-    nowTag.textContent = formatTime(nowMinutes);
-    nowLine.appendChild(nowTag);
-    trackCol.appendChild(nowLine);
-  }
+    const colHeader = document.createElement('div');
+    colHeader.className = 'agenda-col-header';
+    const isSelected = colData.date === selectedDate;
+    const colBtn = document.createElement('button');
+    colBtn.type = 'button';
+    colBtn.className = `agenda-col-title-btn${isSelected ? ' is-selected-col' : ''}`;
+    colBtn.textContent = colData.shortLabel || colData.date;
+    colBtn.title = `${colData.label} — Cliquez pour centrer`;
+    colBtn.onclick = () => options.onDateChange?.(colData.date);
+    colHeader.appendChild(colBtn);
+    colContainer.appendChild(colHeader);
 
-  for (const item of items) {
-    const clampedStart = Math.max(startMinBound, Math.min(endMinBound - 1, item.startMinutes));
-    const rawEnd = Math.max(clampedStart + 1, item.endMinutes);
-    const clampedEnd = Math.min(endMinBound, rawEnd);
-    const durationPx = ((clampedEnd - clampedStart) / 60) * hourHeight;
-    const heightPx = Math.max(18, durationPx);
-    const topPx = Math.min(trackHeight - heightPx, ((clampedStart - startMinBound) / 60) * hourHeight);
+    const trackCol = document.createElement('div');
+    trackCol.className = 'agenda-track-col';
+    trackCol.dataset.agendaTrack = 'true';
+    trackCol.style.height = `${trackHeight}px`;
 
-    const laneCount = Math.max(1, item.laneCount || 1);
-    const laneIndex = Math.max(0, Math.min(laneCount - 1, item.laneIndex || 0));
-    const leftPct = (laneIndex / laneCount) * 100;
-    const widthPct = (1 / laneCount) * 100;
+    for (let h = startHour; h < endHour; h += 1) {
+      const hourTop = (h - startHour) * hourHeight;
+      const row = document.createElement('div');
+      row.className = 'agenda-hour-row';
+      row.style.top = `${hourTop}px`;
+      row.style.height = `${hourHeight}px`;
+      row.dataset.agendaHour = String(h);
 
-    const block = document.createElement(item.isLive || !options.onSelectEntry ? 'div' : 'button');
-    if (block.tagName === 'BUTTON') {
-      block.type = 'button';
+      const halfLine = document.createElement('div');
+      halfLine.className = 'agenda-half-hour-line';
+      row.appendChild(halfLine);
+      trackCol.appendChild(row);
     }
-    block.className = `agenda-event-block${item.isLive ? ' is-live' : ''}${item.isAsync ? ' is-async' : ''}${heightPx < 30 ? ' is-compact-block' : ''}`;
-    block.dataset.agendaEventId = item.id;
-    block.dataset.agendaActivity = item.activity;
-    block.style.top = `${Math.round(topPx * 10) / 10}px`;
-    block.style.height = `${Math.round(heightPx * 10) / 10}px`;
-    block.style.left = `calc(${leftPct}% + 2px)`;
-    block.style.width = `calc(${widthPct}% - 4px)`;
-    block.style.backgroundColor = hexToRgba(item.categoryColor, item.isLive ? 0.2 : 0.14);
-    block.style.borderColor = hexToRgba(item.categoryColor, item.isLive ? 0.85 : 0.55);
 
-    const swatch = document.createElement('span');
-    swatch.className = 'agenda-event-swatch';
-    swatch.style.backgroundColor = item.categoryColor || '#3F7068';
-    swatch.setAttribute('aria-hidden', 'true');
+    if (colData.date === selectedDate && Number.isFinite(nowMinutes) && nowMinutes >= startMinBound && nowMinutes <= endMinBound) {
+      const nowTop = ((nowMinutes - startMinBound) / 60) * hourHeight;
+      const nowLine = document.createElement('div');
+      nowLine.className = 'agenda-now-line';
+      nowLine.style.top = `${nowTop}px`;
+      nowLine.dataset.agendaNowLine = 'true';
 
-    const body = document.createElement('div');
-    body.className = 'agenda-event-body';
+      const nowTag = document.createElement('span');
+      nowTag.className = 'agenda-now-tag';
+      nowTag.textContent = formatTime(nowMinutes);
+      nowLine.appendChild(nowTag);
+      trackCol.appendChild(nowLine);
+    }
 
-    const titleLine = document.createElement('div');
-    titleLine.className = 'agenda-event-title-line';
-    const titleEl = document.createElement('span');
-    titleEl.className = 'agenda-event-title';
-    titleEl.textContent = item.activity;
-    titleLine.append(swatch, titleEl);
+    for (const item of (colData.items || [])) {
+      const clampedStart = Math.max(startMinBound, Math.min(endMinBound - 1, item.startMinutes));
+      const rawEnd = Math.max(clampedStart + 1, item.endMinutes);
+      const clampedEnd = Math.min(endMinBound, rawEnd);
+      const durationPx = ((clampedEnd - clampedStart) / 60) * hourHeight;
+      const heightPx = Math.max(18, durationPx);
+      const topPx = Math.min(trackHeight - heightPx, ((clampedStart - startMinBound) / 60) * hourHeight);
 
-    const metaParts = [
-      `${item.start}–${item.end}`,
-      item.formattedDuration,
-    ];
-    if (item.isLive) metaParts.push('En cours');
-    if (item.isAsync) metaParts.push('Parallèle');
+      const laneCount = Math.max(1, item.laneCount || 1);
+      const laneIndex = Math.max(0, Math.min(laneCount - 1, item.laneIndex || 0));
+      const leftPct = (laneIndex / laneCount) * 100;
+      const widthPct = (1 / laneCount) * 100;
 
-    if (heightPx < 30) {
-      const inlineMeta = document.createElement('span');
-      inlineMeta.className = 'agenda-event-inline-meta';
-      inlineMeta.textContent = `${item.start}–${item.end} · ${item.formattedDuration}`;
-      titleLine.appendChild(inlineMeta);
-      body.appendChild(titleLine);
-    } else {
-      body.appendChild(titleLine);
-      const subParts = [...metaParts];
-      if (heightPx >= 50 && item.categoryLabel) {
-        subParts.push(item.categoryLabel);
+      const block = document.createElement(item.isLive || !options.onSelectEntry ? 'div' : 'button');
+      if (block.tagName === 'BUTTON') {
+        block.type = 'button';
       }
-      const metaEl = document.createElement('div');
-      metaEl.className = 'agenda-event-meta';
-      metaEl.textContent = subParts.join(' · ');
-      body.appendChild(metaEl);
+      block.className = `agenda-event-block${item.isLive ? ' is-live' : ''}${item.isAsync ? ' is-async' : ''}${heightPx < 30 ? ' is-compact-block' : ''}`;
+      block.dataset.agendaEventId = item.id;
+      block.dataset.agendaActivity = item.activity;
+      block.style.top = `${Math.round(topPx * 10) / 10}px`;
+      block.style.height = `${Math.round(heightPx * 10) / 10}px`;
+      block.style.left = `calc(${leftPct}% + 2px)`;
+      block.style.width = `calc(${widthPct}% - 4px)`;
+      block.style.backgroundColor = hexToRgba(item.categoryColor, item.isLive ? 0.2 : 0.14);
+      block.style.borderColor = hexToRgba(item.categoryColor, item.isLive ? 0.85 : 0.55);
 
-      if (heightPx >= 72 && item.notes) {
-        const noteEl = document.createElement('div');
-        noteEl.className = 'agenda-event-note';
-        noteEl.textContent = truncateText(item.notes, 70);
-        body.appendChild(noteEl);
+      const swatch = document.createElement('span');
+      swatch.className = 'agenda-event-swatch';
+      swatch.style.backgroundColor = item.categoryColor || '#3F7068';
+      swatch.setAttribute('aria-hidden', 'true');
+
+      const body = document.createElement('div');
+      body.className = 'agenda-event-body';
+
+      const titleLine = document.createElement('div');
+      titleLine.className = 'agenda-event-title-line';
+      const titleEl = document.createElement('span');
+      titleEl.className = 'agenda-event-title';
+      titleEl.textContent = item.activity;
+      titleLine.append(swatch, titleEl);
+
+      const metaParts = [
+        `${item.start}–${item.end}`,
+        item.formattedDuration,
+      ];
+      if (item.isLive) metaParts.push('En cours');
+      if (item.isAsync) metaParts.push('Parallèle');
+
+      if (heightPx < 30) {
+        const inlineMeta = document.createElement('span');
+        inlineMeta.className = 'agenda-event-inline-meta';
+        inlineMeta.textContent = `${item.start}–${item.end} · ${item.formattedDuration}`;
+        titleLine.appendChild(inlineMeta);
+        body.appendChild(titleLine);
+      } else {
+        body.appendChild(titleLine);
+        const subParts = [...metaParts];
+        if (heightPx >= 50 && item.categoryLabel) {
+          subParts.push(item.categoryLabel);
+        }
+        const metaEl = document.createElement('div');
+        metaEl.className = 'agenda-event-meta';
+        metaEl.textContent = subParts.join(' · ');
+        body.appendChild(metaEl);
+
+        if (heightPx >= 72 && item.notes) {
+          const noteEl = document.createElement('div');
+          noteEl.className = 'agenda-event-note';
+          noteEl.textContent = truncateText(item.notes, 70);
+          body.appendChild(noteEl);
+        }
       }
+
+      block.appendChild(body);
+
+      const tipParts = [
+        `${item.activity} (${item.categoryLabel})`,
+        `${item.start}–${item.end} · ${item.formattedDuration}`,
+      ];
+      if (item.isLive) tipParts.push('En cours');
+      if (item.isAsync) tipParts.push('En parallèle');
+      if (item.notes) tipParts.push(item.notes);
+      const tipText = tipParts.join(' · ');
+      block.title = tipText;
+      block.setAttribute('aria-label', tipText);
+
+      block.addEventListener('mouseenter', (event) => {
+        tooltip.show(`${item.activity} · ${item.start}–${item.end} (${item.formattedDuration})`, event);
+      });
+      block.addEventListener('mouseleave', () => tooltip.hide());
+
+      if (!item.isLive && typeof options.onSelectEntry === 'function') {
+        block.onclick = () => options.onSelectEntry(item.id);
+      }
+
+      trackCol.appendChild(block);
     }
 
-    block.appendChild(body);
-
-    const tipParts = [
-      `${item.activity} (${item.categoryLabel})`,
-      `${item.start}–${item.end} · ${item.formattedDuration}`,
-    ];
-    if (item.isLive) tipParts.push('En cours');
-    if (item.isAsync) tipParts.push('En parallèle');
-    if (item.notes) tipParts.push(item.notes);
-    const tipText = tipParts.join(' · ');
-    block.title = tipText;
-    block.setAttribute('aria-label', tipText);
-
-    block.addEventListener('mouseenter', (event) => {
-      tooltip.show(`${item.activity} · ${item.start}–${item.end} (${item.formattedDuration})`, event);
-    });
-    block.addEventListener('mouseleave', () => tooltip.hide());
-
-    if (!item.isLive && typeof options.onSelectEntry === 'function') {
-      block.onclick = () => options.onSelectEntry(item.id);
-    }
-
-    trackCol.appendChild(block);
+    colContainer.appendChild(trackCol);
+    grid.appendChild(colContainer);
   }
-
-  grid.append(hoursCol, trackCol);
   viewport.appendChild(grid);
   wrap.appendChild(viewport);
   container.appendChild(wrap);

@@ -6,7 +6,7 @@
 import { addDays, formatTime, MINUTES_PER_DAY, parseTime, splitEntryByDay, today } from './time.js';
 import { getDescendants } from './category-tree.js';
 import { normalizeSearchText } from './ui-state.js';
-import { elapsedSeconds } from './timer.js';
+
 
 export const PERIODS = Object.freeze({
   TODAY: 'today',
@@ -1050,6 +1050,23 @@ export function assignAgendaOverlapLanes(items = []) {
   return laidOut;
 }
 
+function formatAgendaDateLabel(ymd) {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return String(ymd || '');
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dateObj = new Date(y, m - 1, d, 12, 0, 0);
+  if (Number.isNaN(dateObj.getTime())) return ymd;
+  try {
+    return new Intl.DateTimeFormat('fr-FR', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).format(dateObj);
+  } catch {
+    return ymd;
+  }
+}
+
 /**
  * Builds an hourly day-agenda dataset for visualizing recordings like a calendar schedule.
  */
@@ -1062,10 +1079,10 @@ export function buildDailyAgendaDataset({
   categoryFilter = 'global',
   activityFilter = 'global',
   metric = 'minutes',
-  activeTimer = null,
-  activeAsyncTimers = [],
+  _activeTimer = null,
+  _activeAsyncTimers = [],
   refDate = today(),
-  nowTs = Date.now(),
+  _nowTs = Date.now(),
   fullDay = false,
 } = {}) {
   const categoryList = Array.isArray(categories) ? categories : [];
@@ -1106,121 +1123,77 @@ export function buildDailyAgendaDataset({
     }
   }
 
-  const daySegments = periodEntries.filter(seg => seg.date === selectedDate);
-  const rawBlocks = [];
-  let totalMinutes = 0;
+  const columns = availableDates.length > 0
+    ? availableDates.map(d => ({
+        date: d.date,
+        label: formatAgendaDateLabel(d.date),
+        shortLabel: d.date.slice(5).replace('-', '/'),
+        items: assignAgendaOverlapLanes(
+          periodEntries
+            .filter(seg => seg.date === d.date)
+            .map(seg => {
+              const startMins = Number.isFinite(seg.startMinutes) ? seg.startMinutes : parseTime(seg.start);
+              const endMins = Number.isFinite(seg.endMinutes) ? seg.endMinutes : parseTime(seg.end);
+              if (startMins === null || endMins === null) return null;
+              const mins = Math.max(0, Number(seg.mins) || (endMins - startMins));
+              const catMeta = resolveAgendaCategoryMeta(seg.categoryId ?? seg.cat ?? null, categoryMap);
+              return {
+                id: seg.id || `${d.date}-${startMins}-${seg.activity || 'act'}`,
+                activity: String(seg.activity || '').trim() || 'Activité',
+                categoryId: catMeta.id,
+                categoryLabel: catMeta.label,
+                categoryColor: catMeta.color,
+                start: seg.start || formatTime(startMins),
+                end: seg.end || formatTime(endMins === MINUTES_PER_DAY ? 0 : endMins),
+                startMinutes: startMins,
+                endMinutes: endMins >= startMins ? endMins : MINUTES_PER_DAY,
+                mins,
+                formattedDuration: formatDuration(mins),
+                isAsync: Boolean(seg.isAsync),
+                appUsage: Boolean(seg.appUsage),
+                isLive: false,
+                notes: typeof seg.notes === 'string' ? seg.notes.trim() : '',
+              };
+            })
+            .filter(Boolean)
+        ),
+      }))
+    : [{
+        date: selectedDate,
+        label: formatAgendaDateLabel(selectedDate),
+        shortLabel: selectedDate.slice(5).replace('-', '/'),
+        items: [],
+      }];
 
-  for (const seg of daySegments) {
-    const startMins = Number.isFinite(seg.startMinutes) ? seg.startMinutes : parseTime(seg.start);
-    const endMins = Number.isFinite(seg.endMinutes) ? seg.endMinutes : parseTime(seg.end);
-    if (startMins === null || endMins === null) continue;
-    const mins = Math.max(0, Number(seg.mins) || (endMins - startMins));
-    totalMinutes += mins;
-    const catMeta = resolveAgendaCategoryMeta(seg.categoryId ?? seg.cat ?? null, categoryMap);
-    rawBlocks.push({
-      id: seg.id || `${selectedDate}-${startMins}-${seg.activity || 'act'}`,
-      activity: String(seg.activity || '').trim() || 'Activité',
-      categoryId: catMeta.id,
-      categoryLabel: catMeta.label,
-      categoryColor: catMeta.color,
-      start: seg.start || formatTime(startMins),
-      end: seg.end || formatTime(endMins === MINUTES_PER_DAY ? 0 : endMins),
-      startMinutes: startMins,
-      endMinutes: endMins >= startMins ? endMins : MINUTES_PER_DAY,
-      mins,
-      formattedDuration: formatDuration(mins),
-      isAsync: Boolean(seg.isAsync),
-      appUsage: Boolean(seg.appUsage),
-      isLive: false,
-      notes: typeof seg.notes === 'string' ? seg.notes.trim() : '',
-    });
-  }
+  const selectedCol = columns.find(c => c.date === selectedDate) || columns[0] || { items: [] };
+  const items = selectedCol.items;
 
-  const nowDate = new Date(Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now());
-  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
-
-  const matchesActiveFilters = (item) => {
-    if (!item) return false;
-    if (categoryFilter && categoryFilter !== 'all' && categoryFilter !== 'global') {
-      const testList = filterEntriesByCategorySubtree([item], categoryList, categoryFilter);
-      if (testList.length === 0) return false;
-    }
-    if (activityFilter && activityFilter !== 'all' && activityFilter !== 'global') {
-      const testAct = filterEntriesByActivity([item], activityFilter);
-      if (testAct.length === 0) return false;
-    }
-    return true;
-  };
-
-  const appendLiveTimer = (timer, isAsync = false) => {
-    if (!timer || !timer.activity) return;
-    if (timer.date && timer.date !== selectedDate) return;
-    if (selectedDate !== refDate) return;
-    if (!matchesActiveFilters(timer)) return;
-
-    const secs = elapsedSeconds(timer, nowTs);
-    const mins = Math.max(1, Math.round(secs / 60));
-    let startMins = parseTime(timer.startTime);
-    if (startMins === null && Number.isFinite(timer.startTs)) {
-      const d = new Date(timer.startTs);
-      startMins = d.getHours() * 60 + d.getMinutes();
-    }
-    if (startMins === null) {
-      startMins = Math.max(0, nowMinutes - mins);
-    }
-    const endMins = Math.min(MINUTES_PER_DAY, Math.max(startMins + 1, startMins + mins));
-    const catMeta = resolveAgendaCategoryMeta(timer.categoryId ?? timer.cat ?? null, categoryMap);
-    rawBlocks.push({
-      id: timer.id || `live-${isAsync ? 'async' : 'main'}-${startMins}`,
-      activity: String(timer.activity || '').trim(),
-      categoryId: catMeta.id,
-      categoryLabel: catMeta.label,
-      categoryColor: catMeta.color,
-      start: timer.startTime || formatTime(startMins),
-      end: formatTime(endMins === MINUTES_PER_DAY ? 0 : endMins),
-      startMinutes: startMins,
-      endMinutes: endMins,
-      mins,
-      formattedDuration: formatDuration(mins),
-      isAsync,
-      appUsage: false,
-      isLive: true,
-      notes: '',
-    });
-  };
-
-  appendLiveTimer(activeTimer, false);
-  for (const asyncTimer of Array.isArray(activeAsyncTimers) ? activeAsyncTimers : []) {
-    appendLiveTimer(asyncTimer, true);
-  }
-
-  const items = assignAgendaOverlapLanes(rawBlocks);
-
-  let startHour = 0;
-  let endHour = 24;
-  if (!fullDay) {
-    if (items.length === 0) {
-      startHour = 7;
-      endHour = 21;
-    } else {
-      const minStart = Math.min(...items.map(i => i.startMinutes));
-      const maxEnd = Math.max(
-        ...items.map(i => Math.max(i.startMinutes + 15, i.endMinutes)),
-        selectedDate === refDate ? nowMinutes : 0
-      );
-      startHour = Math.max(0, Math.floor(minStart / 60) - 1);
-      endHour = Math.min(24, Math.ceil(maxEnd / 60) + 1);
-      if (endHour - startHour < 6) {
-        const deficit = 6 - (endHour - startHour);
-        const shiftDown = Math.min(startHour, Math.floor(deficit / 2));
-        startHour -= shiftDown;
-        endHour = Math.min(24, startHour + 6);
-        if (endHour - startHour < 6) {
-          startHour = Math.max(0, endHour - 6);
-        }
-      }
+  let startHour = 7;
+  let endHour = 21;
+  if (fullDay) {
+    startHour = 0;
+    endHour = 24;
+  } else if (items.length > 0) {
+    const minMins = Math.min(...items.map(i => i.startMinutes));
+    const maxMins = Math.max(...items.map(i => i.endMinutes));
+    const computedStart = Math.max(0, Math.floor(minMins / 60) - 1);
+    const computedEnd = Math.min(24, Math.ceil(maxMins / 60) + 1);
+    startHour = Math.min(7, computedStart);
+    endHour = Math.max(21, computedEnd);
+    if (endHour - startHour < 4) {
+      endHour = Math.min(24, startHour + 6);
     }
   }
+
+  const totalMinutes = periodEntries
+    .filter(seg => seg.date === selectedDate)
+    .reduce((acc, seg) => acc + (Number(seg.mins) || 0), 0);
+
+  const nowMinutes = (() => {
+    const now = new Date();
+    if (selectedDate !== refDate) return null;
+    return now.getHours() * 60 + now.getMinutes();
+  })();
 
   const seriesItems = items
     .filter(item => !item.isLive)
@@ -1241,16 +1214,17 @@ export function buildDailyAgendaDataset({
     selectedDate,
     refDate,
     availableDates,
+    columns,
     startHour,
     endHour,
     fullDay: Boolean(fullDay),
-    nowMinutes: selectedDate === refDate ? nowMinutes : null,
+    nowMinutes,
     totalMinutes,
-    sessionCount: daySegments.length,
+    sessionCount: periodEntries.filter(seg => seg.date === selectedDate).length,
     liveCount: items.filter(i => i.isLive).length,
     items,
     ...finalizeSeries(seriesItems, metric),
-    empty: items.length === 0,
+    empty: periodEntries.length === 0 && items.length === 0,
     formattedTotal: formatDuration(totalMinutes),
   };
 }
