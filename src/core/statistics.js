@@ -1168,22 +1168,8 @@ export function buildDailyAgendaDataset({
   const selectedCol = columns.find(c => c.date === selectedDate) || columns[0] || { items: [] };
   const items = selectedCol.items;
 
-  let startHour = 7;
-  let endHour = 21;
-  if (fullDay) {
-    startHour = 0;
-    endHour = 24;
-  } else if (items.length > 0) {
-    const minMins = Math.min(...items.map(i => i.startMinutes));
-    const maxMins = Math.max(...items.map(i => i.endMinutes));
-    const computedStart = Math.max(0, Math.floor(minMins / 60) - 1);
-    const computedEnd = Math.min(24, Math.ceil(maxMins / 60) + 1);
-    startHour = Math.min(7, computedStart);
-    endHour = Math.max(21, computedEnd);
-    if (endHour - startHour < 4) {
-      endHour = Math.min(24, startHour + 6);
-    }
-  }
+  const startHour = 0;
+  const endHour = 24;
 
   const totalMinutes = periodEntries
     .filter(seg => seg.date === selectedDate)

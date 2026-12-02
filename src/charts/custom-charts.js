@@ -825,8 +825,8 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
     selectedDate = today(),
     refDate = today(),
     availableDates = [],
-    startHour = 7,
-    endHour = 21,
+    startHour = 0,
+    endHour = 24,
     fullDay = false,
     nowMinutes = null,
     totalMinutes = 0,
@@ -958,6 +958,29 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
     ? dataset.columns
     : [{ date: selectedDate, label: formatAgendaDateLabel(selectedDate), shortLabel: selectedDate.slice(5).replace('-', '/'), items }];
 
+  const headerRow = document.createElement('div');
+  headerRow.className = 'agenda-days-header-row';
+  headerRow.style.gridTemplateColumns = `52px repeat(${cols.length}, minmax(140px, 1fr))`;
+
+  const emptyHeaderCell = document.createElement('div');
+  emptyHeaderCell.className = 'agenda-days-header-empty';
+  headerRow.appendChild(emptyHeaderCell);
+
+  for (const colData of cols) {
+    const colHeader = document.createElement('div');
+    colHeader.className = 'agenda-col-header';
+    const isSelected = colData.date === selectedDate;
+    const colBtn = document.createElement('button');
+    colBtn.type = 'button';
+    colBtn.className = `agenda-col-title-btn${isSelected ? ' is-selected-col' : ''}`;
+    colBtn.textContent = colData.shortLabel || colData.date;
+    colBtn.title = `${colData.label} — Cliquez pour centrer`;
+    colBtn.onclick = () => options.onDateChange?.(colData.date);
+    colHeader.appendChild(colBtn);
+    headerRow.appendChild(colHeader);
+  }
+  wrap.appendChild(headerRow);
+
   const viewport = document.createElement('div');
   viewport.className = 'agenda-scroll-viewport';
 
@@ -993,18 +1016,6 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
     colContainer.className = 'agenda-day-column';
     colContainer.style.height = `${trackHeight}px`;
     colContainer.dataset.agendaColDate = colData.date;
-
-    const colHeader = document.createElement('div');
-    colHeader.className = 'agenda-col-header';
-    const isSelected = colData.date === selectedDate;
-    const colBtn = document.createElement('button');
-    colBtn.type = 'button';
-    colBtn.className = `agenda-col-title-btn${isSelected ? ' is-selected-col' : ''}`;
-    colBtn.textContent = colData.shortLabel || colData.date;
-    colBtn.title = `${colData.label} — Cliquez pour centrer`;
-    colBtn.onclick = () => options.onDateChange?.(colData.date);
-    colHeader.appendChild(colBtn);
-    colContainer.appendChild(colHeader);
 
     const trackCol = document.createElement('div');
     trackCol.className = 'agenda-track-col';
@@ -1131,9 +1142,18 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
       });
       block.addEventListener('mouseleave', () => tooltip.hide());
 
-      if (!item.isLive && typeof options.onSelectEntry === 'function') {
-        block.onclick = () => options.onSelectEntry(item.id);
-      }
+      block.onclick = (e) => {
+        const isTouch = window.matchMedia('(pointer: coarse)').matches;
+        if (isTouch && !block.classList.contains('is-expanded')) {
+          e.preventDefault();
+          wrap.querySelectorAll('.agenda-event-block.is-expanded').forEach(b => b.classList.remove('is-expanded'));
+          block.classList.add('is-expanded');
+          return;
+        }
+        if (!item.isLive && typeof options.onSelectEntry === 'function') {
+          options.onSelectEntry(item.id);
+        }
+      };
 
       trackCol.appendChild(block);
     }
@@ -1143,6 +1163,33 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
   }
   viewport.appendChild(grid);
   wrap.appendChild(viewport);
+
+  const uniqueCategories = new Map();
+  for (const c of cols) {
+    for (const it of (c.items || [])) {
+      if (it.categoryId && it.categoryLabel) {
+        uniqueCategories.set(it.categoryId, { id: it.categoryId, label: it.categoryLabel, color: it.categoryColor });
+      }
+    }
+  }
+  if (uniqueCategories.size > 0) {
+    const legendBar = document.createElement('div');
+    legendBar.className = 'agenda-legend-bar';
+    for (const cat of uniqueCategories.values()) {
+      const itemEl = document.createElement('div');
+      itemEl.className = 'agenda-legend-item';
+      const dot = document.createElement('span');
+      dot.className = 'agenda-legend-dot';
+      dot.style.backgroundColor = cat.color || '#3F7068';
+      const label = document.createElement('span');
+      label.className = 'agenda-legend-label';
+      label.textContent = cat.label;
+      itemEl.append(dot, label);
+      legendBar.appendChild(itemEl);
+    }
+    wrap.appendChild(legendBar);
+  }
+
   container.appendChild(wrap);
 }
 
@@ -1154,7 +1201,7 @@ export function renderCustomChart(container, dataset, chartType = 'bar', options
   container.replaceChildren();
   container.classList.add('custom-chart-host');
 
-  if (chartType === 'agenda') {
+  if (chartType === 'agenda' || chartType === 'gantt') {
     const tooltip = createTooltip(container);
     renderAgenda(container, dataset || {}, tooltip, options);
     return;

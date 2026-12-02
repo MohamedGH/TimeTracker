@@ -22,6 +22,7 @@ export const DASHBOARD_CHART_TYPES = Object.freeze({
   HEATMAP: 'heatmap',
   TREEMAP: 'treemap',
   AGENDA: 'agenda',
+  GANTT: 'gantt',
   TABLE: 'table',
 });
 
@@ -36,6 +37,7 @@ export const DASHBOARD_CHART_TYPE_DEFS = Object.freeze([
   { id: 'heatmap', label: 'Carte thermique' },
   { id: 'treemap', label: 'Treemap' },
   { id: 'agenda', label: 'Agenda horaire' },
+  { id: 'gantt', label: 'Diagramme de Gantt / Chronologie' },
   { id: 'table', label: 'Tableau chiffré' },
 ]);
 

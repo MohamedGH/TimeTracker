@@ -9136,32 +9136,96 @@ button.agenda-event-block:focus-visible {
   white-space: nowrap;
 }
 
-.agenda-event-inline-meta {
-  margin-left: auto;
-  font-family: 'JetBrains Mono', monospace;
-  font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
-  color: var(--ink-soft);
-  white-space: nowrap;
+.agenda-event-inline-meta,
+.agenda-event-meta,
+.agenda-event-note {
+  opacity: 0;
+  max-height: 0;
+  overflow: hidden;
+  transition: opacity 0.15s ease, max-height 0.15s ease;
+  pointer-events: none;
+}
+
+.agenda-event-block:hover .agenda-event-inline-meta,
+.agenda-event-block:hover .agenda-event-meta,
+.agenda-event-block:hover .agenda-event-note,
+.agenda-event-block.is-expanded .agenda-event-inline-meta,
+.agenda-event-block.is-expanded .agenda-event-meta,
+.agenda-event-block.is-expanded .agenda-event-note {
+  opacity: 1;
+  max-height: 100px;
+  pointer-events: auto;
+}
+
+.agenda-legend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--surface-subtle, rgba(255,255,255,0.6));
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+}
+
+.agenda-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.agenda-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
   flex-shrink: 0;
 }
 
-.agenda-event-meta {
-  font-size: 11px;
+.agenda-legend-label {
   color: var(--ink-soft);
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: 500;
 }
 
-.agenda-event-note {
-  font-size: 11px;
-  color: var(--ink-subtle);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-top: 1px;
+.agenda-days-header-row {
+  display: grid;
+  background: var(--paper-raised);
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+
+.agenda-days-header-empty {
+  border-right: 1px solid var(--line);
+}
+
+.agenda-col-header {
+  padding: 6px 8px;
+  text-align: center;
+  border-left: 1px solid var(--line);
+}
+
+.agenda-col-title-btn {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.agenda-col-title-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--line);
+}
+
+.agenda-col-title-btn.is-selected-col {
+  background: var(--moss);
+  color: white;
+  border-color: var(--moss);
 }
 
 @media (max-width: 560px) {
