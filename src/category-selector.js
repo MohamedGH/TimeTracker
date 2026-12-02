@@ -4,14 +4,42 @@
  * Each level exposes only the children of the category selected at the previous level,
  * with collapsible branches and an interactive collapsible tree hierarchy.
  */
+const CATEGORY_BEHAVIOR_FIELDS = new Set([
+  'category',
+  'entry-split-first-category',
+  'entry-split-category',
+]);
+
+function isCategorySelectTarget(select) {
+  if (!select || select.tagName !== 'SELECT') return false;
+  if (select.dataset.categorySelectorEnhanced === '1' || select.dataset.categorySelectorGenerated === '1') {
+    return false;
+  }
+  if (select.dataset.categorySelector === 'false') return false;
+  if (select.dataset.categorySelector === '1') return true;
+  if (CATEGORY_BEHAVIOR_FIELDS.has(select.dataset.behaviorField || '')) return true;
+
+  // Support bare category <select> elements in standalone tests without other field/target markers
+  if (Object.keys(select.dataset).length === 0) {
+    const parentLabel = select.parentNode?.querySelector(':scope > label')?.textContent?.trim();
+    const hasHierarchyOption = [...select.options].some(opt => opt.textContent.includes(' > '));
+    return parentLabel === 'Catégorie' || hasHierarchyOption;
+  }
+  return false;
+}
+
 export function installCategorySelectors(root) {
   if (!root) return () => {};
   const enhance = () => {
-    root.querySelectorAll('select').forEach(enhanceSelect);
+    root.querySelectorAll('select').forEach((select) => {
+      if (isCategorySelectTarget(select)) {
+        enhanceSelect(select);
+      }
+    });
   };
 
   function enhanceSelect(select) {
-    if (select.dataset.categorySelectorEnhanced === '1' || select.dataset.categorySelectorGenerated === '1') return;
+    if (!isCategorySelectTarget(select)) return;
     const options = [...select.options]
       .filter(option => option.value)
       .map(option => ({

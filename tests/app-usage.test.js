@@ -281,9 +281,23 @@ describe('App usage tracking UI integration', () => {
 
     const actInput = root.querySelector('[data-behavior-target="app-usage-activity-input"]');
     const catSelect = root.querySelector('[data-behavior-target="app-usage-category-select"]');
+    const minInputSelect = root.querySelector('[data-behavior-target="app-usage-min-input-select"]');
     const idleSelect = root.querySelector('[data-behavior-target="app-usage-idle-select"]');
+
+    expect(minInputSelect).toBeTruthy();
+    expect(idleSelect).toBeTruthy();
+    expect(minInputSelect.style.display).not.toBe('none');
+    expect(idleSelect.style.display).not.toBe('none');
+    expect(minInputSelect.dataset.categorySelectorEnhanced).toBeUndefined();
+    expect(idleSelect.dataset.categorySelectorEnhanced).toBeUndefined();
+    expect(minInputSelect.closest('.field')?.querySelector(':scope > label')?.textContent).toBe('Délai d’activation (interactions continues)');
+    expect(minInputSelect.closest('.field')?.querySelector(':scope > label')?.style.display).not.toBe('none');
+    expect(idleSelect.closest('.field')?.querySelector(':scope > label')?.textContent).toBe('Délai de mise en veille (inactivité)');
+    expect(idleSelect.closest('.field')?.querySelector(':scope > label')?.style.display).not.toBe('none');
+
     actInput.value = 'Temps passé sur TimeTracker';
     catSelect.value = 'travail';
+    minInputSelect.value = '10';
     idleSelect.value = '300';
 
     const configForm = root.querySelector('[data-behavior-form="app-usage-config-form"]');
@@ -292,6 +306,7 @@ describe('App usage tracking UI integration', () => {
     await vi.waitFor(() => {
       expect(app.state.appUsageConfig.activity).toBe('Temps passé sur TimeTracker');
       expect(app.state.appUsageConfig.categoryId).toBe('travail');
+      expect(app.state.appUsageConfig.minInputSecs).toBe(10);
       expect(app.state.appUsageConfig.idleTimeoutSecs).toBe(300);
       expect(root.querySelector('.app-usage-activity-name')?.textContent).toBe('Temps passé sur TimeTracker');
     });
