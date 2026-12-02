@@ -3,6 +3,7 @@ import { migratePersistedData } from './core/persistence-migration.js';
 import { DEFAULT_CATEGORIES, normalizeEntries } from './core/model.js';
 import { migrateCategoryTree } from './core/category-tree.js';
 import { createStateManager } from './core/state-manager.js';
+import { createTimerState } from './core/timer.js';
 import { detectDeviceType } from './core/device-navigation.js';
 import { normalizeQuickTilesConfig } from './core/mobile/quick-tiles.js';
 import { isSessionValid } from './core/auth/oidc.js';
@@ -37,6 +38,7 @@ export async function createAppState() {
     storedTemplates,
     storedActiveTemplateRun,
     activeTimer,
+    storedPausedTimers,
     storedActiveAsyncTimers,
     storedTimerUpdatedAt,
     storedQuickTilesConfig,
@@ -55,6 +57,7 @@ export async function createAppState() {
     getValue(STORAGE_KEYS.activityTemplates, []),
     getValue(STORAGE_KEYS.activeTemplateRun, null),
     getValue(STORAGE_KEYS.activeTimer, null),
+    getValue(STORAGE_KEYS.pausedTimers, []),
     getValue(STORAGE_KEYS.activeAsyncTimers, []),
     getValue(STORAGE_KEYS.timerUpdatedAt, 0),
     getValue(STORAGE_KEYS.quickTilesConfig, null),
@@ -117,6 +120,9 @@ export async function createAppState() {
   const normalizedEntries = normalizeEntries(entries, categories, []).map(e => stampItem(e, 1));
   const normalizedTemplates = normalizeTemplatesList(storedTemplates, categories).map(t => stampItem(t, 1));
   const normalizedActiveTemplateRun = normalizeActiveTemplateRun(storedActiveTemplateRun);
+  const normalizedPausedTimers = Array.isArray(storedPausedTimers)
+    ? storedPausedTimers.map(createTimerState).filter(Boolean)
+    : [];
   const normalizedActiveAsyncTimers = normalizeAsyncTimersList(storedActiveAsyncTimers);
   const normalizedAppUsageConfig = normalizeAppUsageConfig(storedAppUsageConfig, categories);
   const normalizedAppUsageSession = normalizeAppUsageSession(storedAppUsageSession);
@@ -157,7 +163,8 @@ export async function createAppState() {
     activityTemplates: normalizedTemplates,
     deletedItems: normalizeTrashList(storedTrash),
     activeTemplateRun: normalizedActiveTemplateRun,
-    activeTimer: activeTimer || null,
+    activeTimer: activeTimer ? createTimerState(activeTimer) : null,
+    pausedTimers: normalizedPausedTimers,
     activeAsyncTimers: normalizedActiveAsyncTimers,
     timerUpdatedAt: initialTimerUpdatedAt,
     quickTilesConfig: normalizedQuickTilesConfig,
@@ -218,6 +225,7 @@ export async function createAppState() {
         smState.deletedItems = s.deletedItems;
         smState.activeTemplateRun = s.activeTemplateRun;
         smState.activeTimer = s.activeTimer;
+        smState.pausedTimers = Array.isArray(s.pausedTimers) ? s.pausedTimers : [];
         smState.activeAsyncTimers = s.activeAsyncTimers;
         smState.timerUpdatedAt = s.timerUpdatedAt;
         smState.quickTilesConfig = s.quickTilesConfig;
@@ -253,6 +261,7 @@ export async function createAppState() {
         setValue(STORAGE_KEYS.activityTemplates, s.activityTemplates),
         setValue(STORAGE_KEYS.activeTemplateRun, s.activeTemplateRun || null),
         setValue(STORAGE_KEYS.activeTimer, s.activeTimer),
+        setValue(STORAGE_KEYS.pausedTimers, Array.isArray(s.pausedTimers) ? s.pausedTimers : []),
         setValue(STORAGE_KEYS.activeAsyncTimers, Array.isArray(s.activeAsyncTimers) ? s.activeAsyncTimers : []),
         setValue(STORAGE_KEYS.timerUpdatedAt, Number(s.timerUpdatedAt) || 0),
         setValue(STORAGE_KEYS.quickTilesConfig, s.quickTilesConfig || normalizedQuickTilesConfig),

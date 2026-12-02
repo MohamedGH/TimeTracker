@@ -8467,3 +8467,270 @@ canvas {
   }
 }
 
+/* =========================================================================
+   PAUSED TIMERS STACK & FLOATING PAUSED BAR
+   ========================================================================= */
+
+.pulse-dot.is-paused {
+  background: var(--brass-deep, #9C722B);
+  animation: none;
+}
+
+.floating-timer-paused-summary {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--brass-deep, #9C722B);
+  white-space: nowrap;
+}
+
+.paused-timers-section {
+  width: 100%;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.paused-timers-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.paused-timers-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.paused-timers-subtitle {
+  font-size: 12px;
+}
+
+.paused-timers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.paused-timer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-raised);
+}
+
+.paused-timer-row.is-next-auto {
+  border-color: var(--brass);
+  background: rgba(179, 131, 60, 0.08);
+}
+
+.paused-timer-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.paused-timer-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.paused-timer-name {
+  font-size: 14px;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.paused-timer-auto-tag,
+.paused-timer-template-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.paused-timer-auto-tag {
+  background: rgba(179, 131, 60, 0.16);
+  color: var(--brass-deep, #8A6220);
+  border: 1px solid rgba(179, 131, 60, 0.35);
+}
+
+.paused-timer-template-tag {
+  background: var(--moss-light, #E8EFE8);
+  color: var(--moss, #3D5E40);
+}
+
+.paused-timer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.paused-timer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.paused-timer-actions .btn {
+  width: auto;
+  margin: 0;
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+.quick-start-pause-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(179, 131, 60, 0.35);
+  background: rgba(179, 131, 60, 0.08);
+  font-size: 12.5px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.quick-start-pause-toggle input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--brass-deep);
+}
+
+/* =========================================================================
+   NESTED TEMPLATES ("GABARITS IMBRIQUÉS")
+   ========================================================================= */
+
+.template-nested-adder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--line);
+  background: var(--paper-raised);
+}
+
+.template-nested-select {
+  flex: 1 1 190px;
+  min-width: 0;
+  min-height: 38px;
+  margin: 0;
+}
+
+.template-nested-adder .btn {
+  width: auto;
+  min-height: 38px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.template-step-editor-row.is-sub-template {
+  border-color: var(--brass);
+  background: rgba(179, 131, 60, 0.07);
+}
+
+.template-subtemplate-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.template-subtemplate-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(179, 131, 60, 0.18);
+  color: var(--brass-deep, #8A6220);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.template-subtemplate-name {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.template-subtemplate-meta {
+  font-size: 12px;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.template-subtemplate-preview {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.template-substep-origin {
+  font-size: 12px;
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+
+.template-sequence-step-name.is-sub-template {
+  font-weight: 600;
+  color: var(--brass-deep, #8A6220);
+}
+
+/* =========================================================================
+   PARALLEL ACTIVITY SUGGESTIONS FILTERED BY CATEGORY
+   ========================================================================= */
+
+.async-activity-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+
+.async-suggestions-label {
+  font-size: 12px;
+  margin-right: 2px;
+}
+
+.async-suggestions-empty {
+  font-size: 12px;
+}
+
+.async-suggestion-chip {
+  width: auto;
+  min-height: 32px;
+  padding: 4px 10px;
+  margin: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}

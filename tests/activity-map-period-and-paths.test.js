@@ -22,7 +22,7 @@ const CATEGORIES = [
   { id: 'autre', label: 'Autre', color: '#948C7E', parentId: null, builtin: true },
 ];
 
-const flushAsync = () => new Promise(resolve => setTimeout(resolve, 10));
+const flushAsync = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
 
 function createBaseState(overrides = {}) {
   return {

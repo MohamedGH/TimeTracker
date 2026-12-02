@@ -7,6 +7,8 @@ import {
   formatDelayLabel,
   elapsedSeconds,
   elapsedMinutes,
+  pauseTimerState,
+  resumeTimerState,
 } from './core/timer.js';
 import { today } from './core/time.js';
 import {
@@ -159,6 +161,7 @@ import {
   reorderTemplateRunSteps,
   swapCurrentTemplateStep,
   computeTemplateRunProgress,
+  computeTemplateSummary,
   buildEntriesFromTemplate,
   reassignCategoryInTemplates,
   reassignActivityInTemplates,
@@ -275,6 +278,7 @@ export function createUI({
       smState.deletedItems = state.deletedItems;
       smState.activeTemplateRun = state.activeTemplateRun;
       smState.activeTimer = state.activeTimer;
+      smState.pausedTimers = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
       smState.activeAsyncTimers = state.activeAsyncTimers;
       smState.timerUpdatedAt = state.timerUpdatedAt;
       smState.quickTilesConfig = state.quickTilesConfig;
@@ -301,6 +305,7 @@ export function createUI({
       state.categories = smState.categories;
       state.activityTemplates = smState.activityTemplates;
       state.deletedItems = smState.deletedItems;
+      state.pausedTimers = Array.isArray(smState.pausedTimers) ? smState.pausedTimers : [];
       state.activeAsyncTimers = smState.activeAsyncTimers;
       state.appUsageConfig = smState.appUsageConfig;
       state.appUsageSession = smState.appUsageSession;
@@ -1490,7 +1495,7 @@ export function createUI({
     }
   }
 
-  async function handleStartTemplateRunWithOptions(templateId, startIndex = 0, customSteps = null) {
+  async function handleStartTemplateRunWithOptions(templateId, startIndex = 0, customSteps = null, options = {}) {
     const template = (state.activityTemplates || []).find(t => t.id === templateId);
     if (!template) return;
 
@@ -1499,17 +1504,23 @@ export function createUI({
       const nowTs = Date.now();
       const clockNow = nowTime();
       const currentDay = today();
+      const pauseCurrent = Boolean(options?.pauseCurrent);
 
       let closedEntryId = null;
       if (state.activeTimer) {
-        const closed = recordRunningTimerIntoEntries(nowTs, clockNow);
-        closedEntryId = closed?.entry?.id || null;
+        if (pauseCurrent) {
+          pushActiveTimerToPausedStack(nowTs);
+        } else {
+          const closed = recordRunningTimerIntoEntries(nowTs, clockNow);
+          closedEntryId = closed?.entry?.id || null;
+        }
       }
 
       const { run, firstStep } = startTemplateRun(template, {
         startedAt: new Date(nowTs).toISOString(),
         startIndex,
         steps: Array.isArray(customSteps) && customSteps.length ? customSteps : null,
+        allTemplates: state.activityTemplates || [],
       });
       const contents = resolveActivityContentPair(firstStep.activity, firstStep.categoryId);
       state.activeTimer = createActiveTimer({
@@ -1844,7 +1855,7 @@ export function createUI({
     return { entry, durationMinutes, activity: t.activity };
   }
 
-  async function handleStartTemplateRun(templateId) {
+  async function handleStartTemplateRun(templateId, options = {}) {
     const template = (state.activityTemplates || []).find(t => t.id === templateId);
     if (!template) return;
 
@@ -1853,14 +1864,22 @@ export function createUI({
       const nowTs = Date.now();
       const clockNow = nowTime();
       const currentDay = today();
+      const pauseCurrent = Boolean(options?.pauseCurrent);
 
       let closedEntryId = null;
       if (state.activeTimer) {
-        const closed = recordRunningTimerIntoEntries(nowTs, clockNow);
-        closedEntryId = closed?.entry?.id || null;
+        if (pauseCurrent) {
+          pushActiveTimerToPausedStack(nowTs);
+        } else {
+          const closed = recordRunningTimerIntoEntries(nowTs, clockNow);
+          closedEntryId = closed?.entry?.id || null;
+        }
       }
 
-      const { run, firstStep } = startTemplateRun(template, { startedAt: new Date(nowTs).toISOString() });
+      const { run, firstStep } = startTemplateRun(template, {
+        startedAt: new Date(nowTs).toISOString(),
+        allTemplates: state.activityTemplates || [],
+      });
       const contents = resolveActivityContentPair(firstStep.activity, firstStep.categoryId);
       state.activeTimer = createActiveTimer({
         activity: firstStep.activity,
@@ -1960,17 +1979,22 @@ export function createUI({
     state.timerUpdatedAt = nowTs;
     state.activeTemplateRun = null;
 
+    const resumedPaused = popAndResumePausedTimer(nowTs);
+
     if (state.geoTrackingEnabled && closedEntryId) {
       captureEntryEndLocationAsync(closedEntryId);
     }
     await persist();
-    pushActiveTimerToNative(null, nowTs).catch(() => {});
+    pushActiveTimerToNative(resumedPaused?.resumedTimer || null, nowTs).catch(() => {});
     trackEvent(
       ANALYTICS_EVENTS.TEMPLATE_COMPLETED,
       templateEventPayload({ stepCount: transition.totalCompleted })
     );
+    const resumeNote = resumedPaused?.resumedTimer
+      ? ` Reprise automatique de « ${resumedPaused.resumedTimer.activity} ».`
+      : '';
     errorManager.notifySuccess(
-      `Gabarit « ${templateName} » terminé (${transition.totalCompleted} étape${transition.totalCompleted > 1 ? 's' : ''} enregistrée${transition.totalCompleted > 1 ? 's' : ''}) !`
+      `Gabarit « ${templateName} » terminé (${transition.totalCompleted} étape${transition.totalCompleted > 1 ? 's' : ''} enregistrée${transition.totalCompleted > 1 ? 's' : ''}) !${resumeNote}`
     );
     rerender();
   }
@@ -2023,9 +2047,18 @@ export function createUI({
   async function handleStopTemplateRun() {
     if (!state.activeTemplateRun) return;
     recordUndoCheckpoint('Arrêt du gabarit');
+    const nowTs = Date.now();
     state.activeTemplateRun = null;
+    const resumedPaused = !state.activeTimer ? popAndResumePausedTimer(nowTs) : null;
     await persist();
-    errorManager.notifyInfo('Séquence du gabarit terminée.');
+    if (resumedPaused?.resumedTimer) {
+      pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
+      errorManager.notifyInfo(
+        `Séquence du gabarit terminée — reprise automatique de « ${resumedPaused.resumedTimer.activity} ».`
+      );
+    } else {
+      errorManager.notifyInfo('Séquence du gabarit terminée.');
+    }
     rerender();
   }
 
@@ -2141,7 +2174,12 @@ export function createUI({
   async function handleSubmitManualTemplateLog({ template, date, startTime, fallbackMins }) {
     try {
       recordUndoCheckpoint(`Journalisation « ${template.name} »`);
-      const built = buildEntriesFromTemplate(template, { date, startTime, fallbackMins });
+      const built = buildEntriesFromTemplate(template, {
+        date,
+        startTime,
+        fallbackMins,
+        allTemplates: state.activityTemplates || [],
+      });
       state.entries = [...built.slice().reverse(), ...state.entries];
       state.activityTemplates = recordTemplateUse(state.activityTemplates || [], template.id);
       state.modal = null;
@@ -2244,8 +2282,15 @@ export function createUI({
       entryPage()
     );
 
-    // If timer (foreground or async) is running and user is on another tab, show floating mini-timer bar
-    if ((state.activeTimer || (state.activeAsyncTimers && state.activeAsyncTimers.length > 0)) && state.tab !== 'entry') {
+    // If timer (foreground, paused, or async) is running and user is on another tab, show floating mini-timer bar
+    if (
+      (
+        state.activeTimer
+        || (state.pausedTimers && state.pausedTimers.length > 0)
+        || (state.activeAsyncTimers && state.activeAsyncTimers.length > 0)
+      )
+      && state.tab !== 'entry'
+    ) {
       main.appendChild(floatingTimerBar());
     }
 
@@ -2692,8 +2737,9 @@ export function createUI({
 
   function floatingTimerBar() {
     const t = state.activeTimer;
+    const pausedList = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
     const asyncList = normalizeAsyncTimersList(state.activeAsyncTimers);
-    if (!t && !asyncList.length) return document.createDocumentFragment();
+    if (!t && !pausedList.length && !asyncList.length) return document.createDocumentFragment();
 
     const bar = node('div', 'floating-timer-bar');
     const info = node('div', 'floating-timer-info');
@@ -2708,6 +2754,11 @@ export function createUI({
       if (runProgress) {
         info.appendChild(
           node('span', 'floating-timer-template-step', `Gabarit ${runProgress.stepNumber}/${runProgress.totalSteps}`)
+        );
+      }
+      if (pausedList.length > 0) {
+        info.appendChild(
+          node('span', 'floating-timer-paused-summary', `· ${pausedList.length} en pause`)
         );
       }
       if (asyncList.length > 0) {
@@ -2740,6 +2791,14 @@ export function createUI({
         actions.append(clockNode);
       }
 
+      const pauseBtn = button('⏸', 'small secondary floating-timer-pause', 'floating-timer-pause');
+      pauseBtn.setAttribute('aria-label', 'Mettre le chronomètre en pause');
+      pauseBtn.title = 'Mettre ce chronomètre en pause';
+      pauseBtn.onclick = (e) => {
+        e.stopPropagation();
+        pauseActiveTimer();
+      };
+
       const stopBtn = button('Arrêter', 'small danger', 'floating-timer-stop');
       stopBtn.onclick = (e) => {
         e.stopPropagation();
@@ -2752,7 +2811,25 @@ export function createUI({
         e.stopPropagation();
         cancelActiveTimer();
       };
-      actions.append(stopBtn, cancelBtn);
+      actions.append(pauseBtn, stopBtn, cancelBtn);
+    } else if (pausedList.length > 0) {
+      const topPaused = pausedList[0];
+      const dot = node('span', 'pulse-dot is-paused');
+      const prefix = node('span', 'floating-timer-async-summary', 'En pause ·');
+      const act = node('strong', 'floating-timer-activity', topPaused.activity);
+      const cat = createCategoryBadge(topPaused.categoryId ?? topPaused.cat, state.categories, { showPath: false, size: 'small' });
+      info.append(dot, prefix, act, cat);
+      if (pausedList.length > 1) {
+        info.appendChild(node('span', 'floating-timer-paused-summary', `· +${pausedList.length - 1}`));
+      }
+
+      const clockNode = node('span', 'floating-timer-clock', clock(elapsedSeconds(topPaused)));
+      const resumeBtn = button('▶ Reprendre', 'small primary', 'floating-paused-resume');
+      resumeBtn.onclick = (e) => {
+        e.stopPropagation();
+        resumePausedTimer(topPaused.id);
+      };
+      actions.append(clockNode, resumeBtn);
     } else {
       const firstAsync = asyncList[0];
       const dot = node('span', 'pulse-dot is-async');
@@ -3030,9 +3107,78 @@ export function createUI({
     return block;
   }
 
+  function renderPausedTimersSection() {
+    const pausedList = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
+    if (!pausedList.length) return null;
+
+    const section = node('div', 'paused-timers-section');
+    section.dataset.pausedTimersSection = 'true';
+    const header = node('div', 'paused-timers-header');
+    header.append(
+      node('strong', 'paused-timers-title', `Chronos en pause (${pausedList.length})`),
+      node(
+        'span',
+        'muted paused-timers-subtitle',
+        state.activeTimer
+          ? 'Le 1er en pause reprendra automatiquement à la fin du chrono actuel'
+          : 'Prêt à être repris'
+      )
+    );
+    section.appendChild(header);
+
+    const listEl = node('div', 'paused-timers-list');
+    pausedList.forEach((p, idx) => {
+      const row = node('div', `paused-timer-row ${idx === 0 ? 'is-next-auto' : ''}`.trim());
+      row.dataset.pausedTimerId = p.id || `paused-${idx}`;
+
+      const info = node('div', 'paused-timer-info');
+      const titleLine = node('div', 'paused-timer-title-line');
+      titleLine.appendChild(node('strong', 'paused-timer-name', p.activity));
+      titleLine.appendChild(createCategoryBadge(p.categoryId ?? p.cat, state.categories, { showPath: false, size: 'small' }));
+      if (idx === 0) {
+        titleLine.appendChild(node('span', 'paused-timer-auto-tag', 'Reprise auto à la fin'));
+      }
+      if (p.pausedTemplateRun?.templateName) {
+        titleLine.appendChild(node('span', 'paused-timer-template-tag', `Gabarit : ${p.pausedTemplateRun.templateName}`));
+      }
+
+      const elapsedClock = clock(elapsedSeconds(p));
+      const meta = node(
+        'div',
+        'paused-timer-meta',
+        `Début ${p.startTime} · Temps actif cumulé : ${elapsedClock}`
+      );
+      info.append(titleLine, meta);
+
+      const actionsRow = node('div', 'paused-timer-actions');
+      const resumeBtn = button('▶ Reprendre', 'small primary', 'paused-timer-resume');
+      resumeBtn.title = state.activeTimer
+        ? `Mettre « ${state.activeTimer.activity} » en pause et reprendre « ${p.activity} »`
+        : `Reprendre « ${p.activity} »`;
+      resumeBtn.onclick = () => resumePausedTimer(p.id);
+
+      const finishBtn = button('✓ Terminer', 'small secondary', 'paused-timer-stop');
+      finishBtn.title = `Enregistrer « ${p.activity} » avec son temps actif cumulé`;
+      finishBtn.onclick = () => stopPausedTimer(p.id);
+
+      const discardBtn = button('×', 'small danger', 'paused-timer-discard');
+      discardBtn.title = 'Supprimer ce chrono en pause sans enregistrer';
+      discardBtn.setAttribute('aria-label', `Supprimer le chrono en pause ${p.activity}`);
+      discardBtn.onclick = () => discardPausedTimer(p.id);
+
+      actionsRow.append(resumeBtn, finishBtn, discardBtn);
+      row.append(info, actionsRow);
+      listEl.appendChild(row);
+    });
+
+    section.appendChild(listEl);
+    return section;
+  }
+
   function timerCard() {
     const c = card('Chronomètre');
     const runProgress = computeTemplateRunProgress(state.activeTemplateRun);
+    const pausedSection = renderPausedTimersSection();
 
     if (!state.activeTimer) {
       if (lastCompletedEndPrompt?.endContent) {
@@ -3136,11 +3282,13 @@ export function createUI({
         }
 
         c.appendChild(readyBox);
+        if (pausedSection) c.appendChild(pausedSection);
         c.appendChild(renderGeoOptInControl());
         return c;
       }
 
       c.appendChild(node('p', 'muted', 'Aucun chronomètre actif. Lancez une activité ou un gabarit en 1 clic ci-dessous.'));
+      if (pausedSection) c.appendChild(pausedSection);
       c.appendChild(renderGeoOptInControl());
       return c;
     }
@@ -3238,11 +3386,9 @@ export function createUI({
     const clockNode = node('div', 't-clock', clock(elapsedSeconds(t)));
     clockNode.dataset.timerClock = '1';
 
-    const startMetaEl = node(
-      'div',
-      'timer-start-meta',
-      `Début : ${t.startTime}${t.date && t.date !== today() ? ` (${t.date})` : ''}`
-    );
+    const pausedMinsSoFar = Math.round((Number(t.pausedMs) || 0) / 1000);
+    const startMetaText = `Début : ${t.startTime}${t.date && t.date !== today() ? ` (${t.date})` : ''}${pausedMinsSoFar > 0 ? ` · ${formatDelayLabel(pausedMinsSoFar)} en pause` : ''}`;
+    const startMetaEl = node('div', 'timer-start-meta', startMetaText);
     startMetaEl.dataset.timerStartMeta = 'true';
 
     const shiftRow = node('div', 'timer-adjust-row');
@@ -3324,6 +3470,11 @@ export function createUI({
       skipBtn.onclick = () => handleAdvanceTemplateRun({ recordCurrent: false });
       secondaryRow.appendChild(skipBtn);
 
+      const pauseRunBtn = button('⏸ Mettre en pause', 'small secondary', 'timer-pause');
+      pauseRunBtn.title = 'Mettre ce chrono (et ce gabarit) en pause pour lancer une autre activité';
+      pauseRunBtn.onclick = () => pauseActiveTimer();
+      secondaryRow.appendChild(pauseRunBtn);
+
       const stop = button('Arrêter le chrono', 'small danger', 'timer-stop');
       stop.onclick = stopTimer;
       secondaryRow.appendChild(stop);
@@ -3339,17 +3490,21 @@ export function createUI({
       const mainTimerActions = node('div', 'timer-main-actions');
       const stop = button('Arrêter le chronomètre', 'danger', 'timer-stop');
       stop.onclick = stopTimer;
+      const pauseBtn = button('⏸ Mettre en pause', 'secondary', 'timer-pause');
+      pauseBtn.title = 'Mettre ce chronomètre en pause pour en lancer un autre';
+      pauseBtn.onclick = () => pauseActiveTimer();
       const demoteBtn = button('⇄ Mettre en parallèle', 'secondary', 'timer-demote-async');
       demoteBtn.title = 'Basculer ce chronomètre en arrière-plan pour lancer une autre activité';
       demoteBtn.onclick = () => handleDemoteActiveTimerToAsync();
       const cancelBtn = button('✕ Annuler le chrono', 'secondary', 'timer-cancel');
       cancelBtn.title = 'Annuler ce chronomètre sans enregistrer de session';
       cancelBtn.onclick = () => cancelActiveTimer();
-      mainTimerActions.append(stop, demoteBtn, cancelBtn);
+      mainTimerActions.append(stop, pauseBtn, demoteBtn, cancelBtn);
       box.appendChild(mainTimerActions);
     }
 
     c.appendChild(box);
+    if (pausedSection) c.appendChild(pausedSection);
     c.appendChild(renderGeoOptInControl());
     return c;
   }
@@ -3800,15 +3955,6 @@ export function createUI({
     const datalist = document.createElement('datalist');
     datalist.id = asyncListId;
     actInput.setAttribute('list', asyncListId);
-    const seenLabels = new Set();
-    for (const a of [...state.activities, ...state.entries.map(e => ({ label: e.activity }))]) {
-      const lbl = String(a.label || a.activity || '').trim();
-      if (!lbl || seenLabels.has(lbl.toLowerCase())) continue;
-      seenLabels.add(lbl.toLowerCase());
-      const opt = document.createElement('option');
-      opt.value = lbl;
-      datalist.appendChild(opt);
-    }
     actWrap.append(actInput, datalist);
 
     const catWrap = node('div', 'async-launch-field async-launch-field--cat');
@@ -3829,19 +3975,128 @@ export function createUI({
     minsInput.dataset.behaviorTarget = 'async-launch-mins';
     minsWrap.appendChild(minsInput);
 
+    const asyncSuggestionsWrap = node('div', 'async-activity-suggestions');
+    asyncSuggestionsWrap.dataset.asyncActivitySuggestions = 'true';
+
+    let catSelectedManually = false;
+    let isAutoSyncingCat = false;
+
+    const refreshAsyncActivitySuggestions = () => {
+      const selectedCatId = catSelect.select.value || null;
+      const allowedCatIds = selectedCatId
+        ? new Set([selectedCatId, ...getDescendants(state.categories, selectedCatId).map(x => x.id)])
+        : null;
+      const query = normalizeSearchText(actInput.value || '');
+      datalist.replaceChildren();
+      asyncSuggestionsWrap.replaceChildren();
+
+      const seen = new Set();
+      const matched = [];
+
+      const orderedActivities = [...(state.activities || [])].sort(
+        (a, b) => Number(Boolean(b?.isAsync)) - Number(Boolean(a?.isAsync))
+      );
+
+      for (const a of orderedActivities) {
+        const lbl = String(a.label || a.name || a.activity || '').trim();
+        const catId = a.categoryId ?? a.cat ?? null;
+        if (!lbl || seen.has(lbl.toLowerCase())) continue;
+        if (allowedCatIds && (!catId || !allowedCatIds.has(catId))) continue;
+        if (query && !normalizeSearchText(lbl).includes(query)) continue;
+        seen.add(lbl.toLowerCase());
+        matched.push({
+          label: lbl,
+          categoryId: catId,
+          defaultTargetMins: a.defaultTargetMins ?? null,
+          isAsync: Boolean(a.isAsync),
+        });
+      }
+
+      for (const e of (state.entries || [])) {
+        const lbl = String(e.activity || '').trim();
+        const catId = e.categoryId ?? null;
+        if (!lbl || seen.has(lbl.toLowerCase())) continue;
+        if (allowedCatIds && (!catId || !allowedCatIds.has(catId))) continue;
+        if (query && !normalizeSearchText(lbl).includes(query)) continue;
+        seen.add(lbl.toLowerCase());
+        matched.push({
+          label: lbl,
+          categoryId: catId,
+          defaultTargetMins: null,
+          isAsync: false,
+        });
+      }
+
+      for (const item of matched) {
+        const opt = document.createElement('option');
+        opt.value = item.label;
+        datalist.appendChild(opt);
+      }
+
+      if (!matched.length) {
+        const catName = selectedCatId ? formatCategoryPath(state.categories, selectedCatId) : 'cette catégorie';
+        asyncSuggestionsWrap.appendChild(
+          node(
+            'span',
+            'muted async-suggestions-empty',
+            query
+              ? `Aucune activité « ${actInput.value.trim()} » dans ${catName} — validez pour créer.`
+              : `Aucune activité enregistrée dans ${catName}.`
+          )
+        );
+        return;
+      }
+
+      asyncSuggestionsWrap.appendChild(
+        node('span', 'muted async-suggestions-label', 'Activités de la catégorie :')
+      );
+      for (const item of matched.slice(0, 8)) {
+        const chipLabel = item.defaultTargetMins ? `${item.label} (${item.defaultTargetMins}m)` : item.label;
+        const chip = button(chipLabel, 'small secondary async-suggestion-chip', 'async-activity-suggestion');
+        chip.dataset.activityName = item.label;
+        chip.onclick = () => {
+          actInput.value = item.label;
+          if (item.defaultTargetMins) {
+            minsInput.value = String(item.defaultTargetMins);
+          }
+          actInput.focus();
+          refreshAsyncActivitySuggestions();
+        };
+        asyncSuggestionsWrap.appendChild(chip);
+      }
+    };
+
+    catSelect.select.addEventListener('change', () => {
+      if (!isAutoSyncingCat) {
+        catSelectedManually = true;
+      }
+      refreshAsyncActivitySuggestions();
+    });
+
     actInput.addEventListener('input', () => {
       const val = actInput.value.trim();
-      if (!val) return;
-      const usualCatId = getUsualCategoryForActivity(val, state.entries, state.activities);
-      if (usualCatId && catSelect.select.value !== usualCatId) {
-        catSelect.select.value = usualCatId;
-        catSelect.select.dispatchEvent(new Event('change', { bubbles: true }));
+      if (val && !catSelectedManually) {
+        const usualCatId = getUsualCategoryForActivity(val, state.entries, state.activities);
+        if (usualCatId && catSelect.select.value !== usualCatId) {
+          isAutoSyncingCat = true;
+          catSelect.select.value = usualCatId;
+          catSelect.select.dispatchEvent(new Event('change', { bubbles: false }));
+          isAutoSyncingCat = false;
+        }
       }
-      const matchedSaved = findSavedActivityMatch(state.activities, { label: val, categoryId: catSelect.select.value || null });
-      if (matchedSaved?.defaultTargetMins && !minsInput.value) {
-        minsInput.value = String(matchedSaved.defaultTargetMins);
+      if (val) {
+        const matchedSaved = findSavedActivityMatch(state.activities, {
+          label: val,
+          categoryId: catSelect.select.value || null,
+        });
+        if (matchedSaved?.defaultTargetMins && !minsInput.value) {
+          minsInput.value = String(matchedSaved.defaultTargetMins);
+        }
       }
+      refreshAsyncActivitySuggestions();
     });
+
+    refreshAsyncActivitySuggestions();
 
     const launchBtn = button('⏳ Lancer en parallèle', 'small primary async-launch-submit', 'async-timer-start');
     launchBtn.type = 'submit';
@@ -3870,13 +4125,14 @@ export function createUI({
       const catId = catSelect.select.value || state.categories[0]?.id;
       actInput.value = '';
       minsInput.value = '';
+      catSelectedManually = false;
       handleStartAsyncTimer(label, catId, {
         targetMins,
         createIfMissing: true,
       });
     };
 
-    launchForm.append(formRow, presetsRow);
+    launchForm.append(formRow, asyncSuggestionsWrap, presetsRow);
     c.appendChild(launchForm);
     return c;
   }
@@ -4120,7 +4376,7 @@ export function createUI({
     resultsList.dataset.activitySearchResults = 'true';
     c.appendChild(resultsList);
 
-    const launchSearchResult = (item) => {
+    const launchSearchResult = (item, { pauseCurrent = false } = {}) => {
       const targetCatId = item.categoryId || state.categories[0]?.id;
       trackEvent('saved_activity_started');
       activitySearchQuery = '';
@@ -4129,6 +4385,7 @@ export function createUI({
         content: item.content || '',
         startContent: item.startContent || '',
         endContent: item.endContent || '',
+        pauseCurrent,
       });
     };
 
@@ -4175,7 +4432,19 @@ export function createUI({
         const metaEl = node('div', 'activity-search-result-meta', metaParts.join(' · '));
         main.append(titleRow, metaEl);
 
-        const launchBtn = button('▶ Démarrer', 'small primary activity-search-launch-btn', 'search-launch-chrono');
+        const btnCluster = node('div', 'activity-search-row-actions');
+        if (state.activeTimer) {
+          const pauseAndLaunchBtn = button('⏸ Pause & démarrer', 'small primary activity-search-launch-btn', 'search-pause-and-start');
+          pauseAndLaunchBtn.title = `Mettre « ${state.activeTimer.activity} » en pause et démarrer « ${item.name} »`;
+          pauseAndLaunchBtn.onclick = () => launchSearchResult(item, { pauseCurrent: true });
+          btnCluster.appendChild(pauseAndLaunchBtn);
+        }
+
+        const launchBtn = button(
+          state.activeTimer ? '▶ Remplacer' : '▶ Démarrer',
+          `small ${state.activeTimer ? 'secondary' : 'primary'} activity-search-launch-btn`,
+          'search-launch-chrono'
+        );
         launchBtn.setAttribute('aria-label', `Démarrer le chronomètre pour ${item.name}`);
         launchBtn.onclick = () => launchSearchResult(item);
 
@@ -4193,7 +4462,6 @@ export function createUI({
           });
         };
 
-        const btnCluster = node('div', 'activity-search-row-actions');
         btnCluster.append(launchBtn, asyncBtn);
         row.append(main, btnCluster);
         resultsList.appendChild(row);
@@ -4209,6 +4477,15 @@ export function createUI({
           node('strong', 'activity-search-result-name', trimmed),
           node('div', 'activity-search-result-meta', `Nouvelle activité · ${state.categories[0]?.label || 'Autre'}`)
         );
+        const btnCluster = node('div', 'activity-search-row-actions');
+        if (state.activeTimer) {
+          const pauseAndNewBtn = button('⏸ Pause & démarrer', 'small primary activity-search-launch-btn', 'search-pause-and-start-new');
+          pauseAndNewBtn.onclick = () => {
+            activitySearchQuery = '';
+            startTimer(trimmed, state.categories[0]?.id, today(), nowTime(), { pauseCurrent: true });
+          };
+          btnCluster.appendChild(pauseAndNewBtn);
+        }
         const startNewBtn = button(`▶ Démarrer`, 'small secondary activity-search-launch-btn', 'search-launch-chrono-new');
         startNewBtn.onclick = () => {
           activitySearchQuery = '';
@@ -4219,7 +4496,6 @@ export function createUI({
           activitySearchQuery = '';
           handleStartAsyncTimer(trimmed, state.categories[0]?.id, { createIfMissing: true });
         };
-        const btnCluster = node('div', 'activity-search-row-actions');
         btnCluster.append(startNewBtn, startNewAsyncBtn);
         customRow.append(main, btnCluster);
         resultsList.appendChild(customRow);
@@ -4246,10 +4522,12 @@ export function createUI({
           limit: 1,
         });
         if (matches.length > 0) {
-          launchSearchResult(matches[0]);
+          launchSearchResult(matches[0], { pauseCurrent: Boolean(state.activeTimer) });
         } else {
           activitySearchQuery = '';
-          startTimer(trimmed, state.categories[0]?.id, today(), nowTime());
+          startTimer(trimmed, state.categories[0]?.id, today(), nowTime(), {
+            pauseCurrent: Boolean(state.activeTimer),
+          });
         }
       } else if (e.key === 'Escape') {
         activitySearchQuery = '';
@@ -4276,7 +4554,7 @@ export function createUI({
     const headerRow = node('div', 'templates-card-header');
     const titleGroup = node('div', 'templates-card-title-group');
     titleGroup.appendChild(node('h2', 'card-title', 'Gabarits d’activité'));
-    titleGroup.appendChild(node('span', 'muted templates-card-subtitle', 'Enchaînements de chronos ou d’activités'));
+    titleGroup.appendChild(node('span', 'muted templates-card-subtitle', 'Enchaînements de chronos, d’activités ou de sous-gabarits'));
 
     const headerActions = node('div', 'templates-card-header-actions');
     const createBtn = button('+ Nouveau', 'small primary', 'template-create-open');
@@ -4305,19 +4583,28 @@ export function createUI({
       const row = node('div', 'template-row');
       row.dataset.templateId = tpl.id;
 
+      const summary = computeTemplateSummary(tpl, templates);
       const info = node('div', 'template-row-info');
       const topLine = node('div', 'template-row-title-line');
       topLine.appendChild(node('strong', 'template-row-name', tpl.name));
-      const totalMins = tpl.steps.reduce((sum, step) => sum + (Number(step.targetMins) || 0), 0);
-      const metaParts = [`${tpl.steps.length} étape${tpl.steps.length > 1 ? 's' : ''}`];
-      if (totalMins > 0) metaParts.push(`~${formatDuration(totalMins)}`);
+      const metaParts = [
+        summary.hasNested
+          ? `${summary.directStepCount} blocs (${summary.stepCount} étapes)`
+          : `${summary.stepCount} étape${summary.stepCount > 1 ? 's' : ''}`,
+      ];
+      if (summary.totalMins > 0) metaParts.push(`~${formatDuration(summary.totalMins)}`);
       if (tpl.useCount > 0) metaParts.push(`${tpl.useCount}×`);
       topLine.appendChild(node('span', 'muted template-row-meta', metaParts.join(' · ')));
 
       const seqLine = node('div', 'template-sequence-preview');
       tpl.steps.forEach((step, idx) => {
         if (idx > 0) seqLine.appendChild(node('span', 'template-sequence-arrow', ' → '));
-        const stepSpan = node('span', 'template-sequence-step-name', `${idx + 1}. ${step.activity}`);
+        const isNested = step.type === 'template' && step.templateId;
+        const stepSpan = node(
+          'span',
+          `template-sequence-step-name ${isNested ? 'is-sub-template' : ''}`.trim(),
+          `${idx + 1}. ${isNested ? `[Gabarit] ${step.activity}` : step.activity}`
+        );
         if (step.targetMins) {
           stepSpan.textContent += ` (${step.targetMins}m)`;
         }
@@ -4327,7 +4614,14 @@ export function createUI({
       info.append(topLine, seqLine);
 
       const actions = node('div', 'template-row-actions');
-      const launchBtn = button('▶ Lancer', 'small primary', 'template-start');
+      if (state.activeTimer) {
+        const pauseLaunchBtn = button('⏸ Pause & lancer', 'small primary', 'template-pause-and-start');
+        pauseLaunchBtn.title = `Mettre « ${state.activeTimer.activity} » en pause et lancer « ${tpl.name} »`;
+        pauseLaunchBtn.onclick = () => handleStartTemplateRun(tpl.id, { pauseCurrent: true });
+        actions.appendChild(pauseLaunchBtn);
+      }
+
+      const launchBtn = button('▶ Lancer', `small ${state.activeTimer ? 'secondary' : 'primary'}`, 'template-start');
       launchBtn.onclick = () => handleStartTemplateRun(tpl.id);
 
       const startPickerBtn = button('Étape…', 'small secondary', 'template-start-picker-open');
@@ -4357,6 +4651,7 @@ export function createUI({
   /**
    * Priorité UX 1 & 2: Raccourcis de démarrage rapide classés selon la catégorie.
    */
+  let quickShortcutPauseActive = true;
   function quickStartCard() {
     const { groups, totalShortcuts } = collectCategoryShortcuts({
       entries: state.entries,
@@ -4387,6 +4682,22 @@ export function createUI({
     const hint = node('span', 'quick-start-hint', `${totalShortcuts} · 1 clic`);
     headerRow.append(title, hint);
     c.appendChild(headerRow);
+
+    if (state.activeTimer) {
+      const pauseToggleRow = node('label', 'quick-start-pause-toggle');
+      const pauseCb = document.createElement('input');
+      pauseCb.type = 'checkbox';
+      pauseCb.checked = quickShortcutPauseActive;
+      pauseCb.dataset.behaviorTarget = 'quick-shortcut-pause-toggle';
+      pauseCb.onchange = () => {
+        quickShortcutPauseActive = pauseCb.checked;
+      };
+      pauseToggleRow.append(
+        pauseCb,
+        document.createTextNode(`Mettre « ${state.activeTimer.activity} » en pause au lancement d’un raccourci`)
+      );
+      c.appendChild(pauseToggleRow);
+    }
 
     if (groups.length > 1) {
       const filterBar = node('div', 'shortcut-filter-bar');
@@ -4452,7 +4763,9 @@ export function createUI({
 
         chip.onclick = () => {
           trackEvent('saved_activity_started');
-          startTimer(item.name, item.categoryId || state.categories[0]?.id, today(), nowTime());
+          startTimer(item.name, item.categoryId || state.categories[0]?.id, today(), nowTime(), {
+            pauseCurrent: Boolean(state.activeTimer && quickShortcutPauseActive),
+          });
         };
         chips.appendChild(chip);
       }
@@ -5324,9 +5637,7 @@ export function createUI({
     if (!isEditing && entryFormMode === 'timer') {
       form.appendChild(renderDelayShortcutBar({ title: 'Retard au démarrage' }));
 
-      const timerBtn = button('▶ Démarrer le chronomètre', 'primary', 'timer-start');
-      timerBtn.type = 'button';
-      timerBtn.onclick = () => {
+      const launchEntryTimer = (pauseCurrent = false) => {
         const actName = activity.input.value.trim();
         const catId = category.select.value;
         if (!actName) {
@@ -5342,8 +5653,28 @@ export function createUI({
           ...(typedEnd ? { endContent: typedEnd } : {}),
           rememberContent: rememberCheckbox.checked,
           createIfMissing: !isEditing && createMissingCheckbox.checked,
+          pauseCurrent,
         });
       };
+
+      if (state.activeTimer) {
+        const pauseAndStartBtn = button(
+          `⏸ Mettre « ${state.activeTimer.activity} » en pause et démarrer`,
+          'primary',
+          'timer-pause-and-start'
+        );
+        pauseAndStartBtn.type = 'button';
+        pauseAndStartBtn.onclick = () => launchEntryTimer(true);
+        form.appendChild(pauseAndStartBtn);
+      }
+
+      const timerBtn = button(
+        state.activeTimer ? '▶ Démarrer (remplacer le chrono actuel)' : '▶ Démarrer le chronomètre',
+        state.activeTimer ? 'secondary' : 'primary',
+        'timer-start'
+      );
+      timerBtn.type = 'button';
+      timerBtn.onclick = () => launchEntryTimer(false);
 
       const asyncEntryBtn = button('⏳ Lancer en parallèle (asynchrone)', 'secondary', 'entry-start-async');
       asyncEntryBtn.type = 'button';
@@ -5719,6 +6050,21 @@ export function createUI({
         r.appendChild(infoWrap);
 
         const rowActions = node('div', 'entry-row-actions');
+        if (state.activeTimer) {
+          const pauseGo = button('⏸ Pause & démarrer', 'small primary', 'activity-pause-and-start');
+          pauseGo.title = `Mettre « ${state.activeTimer.activity} » en pause et démarrer « ${a.label || a.activity} »`;
+          pauseGo.onclick = () => {
+            trackEvent('saved_activity_started');
+            startTimer(a.label || a.activity, a.categoryId, today(), nowTime(), {
+              activityId: a.id,
+              content: a.content || '',
+              startContent: a.startContent || '',
+              endContent: a.endContent || '',
+              pauseCurrent: true,
+            });
+          };
+          rowActions.appendChild(pauseGo);
+        }
         const go = button('▶ Démarrer', 'small', 'activity-start');
         go.onclick = () => {
           trackEvent('saved_activity_started');
@@ -9929,6 +10275,7 @@ export function createUI({
       state.deletedItems = [];
       state.activeTemplateRun = null;
       state.activeTimer = null;
+      state.pausedTimers = [];
       state.activeAsyncTimers = [];
       state.timerUpdatedAt = Date.now();
       state.quickTilesConfig = createDefaultQuickTilesConfig();
@@ -9984,6 +10331,147 @@ export function createUI({
     }
   }
 
+  function pushActiveTimerToPausedStack(nowTs = Date.now()) {
+    if (!state.activeTimer) return null;
+    const basePaused = pauseTimerState(state.activeTimer, nowTs);
+    if (!basePaused) return null;
+    const pausedItem = state.activeTemplateRun?.stepState === 'running'
+      ? { ...basePaused, pausedTemplateRun: state.activeTemplateRun }
+      : basePaused;
+    if (state.activeTemplateRun?.stepState === 'running') {
+      state.activeTemplateRun = null;
+    }
+    state.pausedTimers = [pausedItem, ...(Array.isArray(state.pausedTimers) ? state.pausedTimers : [])];
+    return pausedItem;
+  }
+
+  function popAndResumePausedTimer(nowTs = Date.now(), timerId = null) {
+    const list = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
+    if (!list.length) return null;
+    const idx = timerId ? list.findIndex(item => item.id === timerId) : 0;
+    if (idx < 0) return null;
+    const target = list[idx];
+    const remaining = list.filter((_, i) => i !== idx);
+    const { pausedTemplateRun = null, ...rawTimer } = target;
+    const resumedTimer = resumeTimerState(rawTimer, nowTs);
+    if (!resumedTimer) return null;
+    state.activeTimer = resumedTimer;
+    state.pausedTimers = remaining;
+    if (pausedTemplateRun) {
+      state.activeTemplateRun = pausedTemplateRun;
+    }
+    state.timerUpdatedAt = nowTs;
+    return {
+      resumedTimer,
+      restoredTemplateRun: pausedTemplateRun,
+    };
+  }
+
+  async function pauseActiveTimer() {
+    const t = state.activeTimer;
+    if (!t) return;
+    recordUndoCheckpoint(`Mise en pause « ${t.activity} »`);
+    const nowTs = Date.now();
+    pushActiveTimerToPausedStack(nowTs);
+    state.activeTimer = null;
+    state.timerUpdatedAt = nowTs;
+    await persist();
+    pushActiveTimerToNative(null, nowTs).catch(() => {});
+    errorManager.notifyInfo(
+      `« ${t.activity} » mis en pause — il reprendra automatiquement à la fin du prochain chrono.`
+    );
+    rerender();
+  }
+
+  async function resumePausedTimer(timerId = null) {
+    const list = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
+    if (!list.length) return;
+    const target = timerId ? list.find(item => item.id === timerId) : list[0];
+    if (!target) return;
+    recordUndoCheckpoint(`Reprise « ${target.activity} »`);
+    const nowTs = Date.now();
+    const prevActive = state.activeTimer;
+    let pausedPrevious = null;
+    if (prevActive) {
+      pausedPrevious = pauseTimerState(prevActive, nowTs);
+      if (pausedPrevious && state.activeTemplateRun?.stepState === 'running') {
+        pausedPrevious = { ...pausedPrevious, pausedTemplateRun: state.activeTemplateRun };
+      }
+      if (state.activeTemplateRun?.stepState === 'running') {
+        state.activeTemplateRun = null;
+      }
+    }
+    const resumed = popAndResumePausedTimer(nowTs, target.id);
+    if (pausedPrevious) {
+      state.pausedTimers = [pausedPrevious, ...(state.pausedTimers || [])];
+    }
+    lastCompletedEndPrompt = null;
+    await persist();
+    pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
+    errorManager.notifySuccess(
+      prevActive
+        ? `« ${resumed?.resumedTimer?.activity || target.activity} » repris (« ${prevActive.activity} » mis en pause).`
+        : `« ${resumed?.resumedTimer?.activity || target.activity} » repris !`
+    );
+    rerender();
+  }
+
+  async function stopPausedTimer(timerId) {
+    const list = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
+    const target = timerId ? list.find(item => item.id === timerId) : list[0];
+    if (!target) return;
+    recordUndoCheckpoint(`Fin du chrono en pause « ${target.activity} »`);
+    const nowTs = Date.now();
+    const end = nowTime();
+    const endDate = target.date === today() ? target.date : today();
+    const durationMinutes = elapsedMinutes(target, nowTs);
+    const startLocation = normalizeLocation(target.startLocation ?? target.location);
+    const resolvedContents = resolveActivityContentPair(target.activity, target.categoryId ?? target.cat);
+    const entry = createTimeEntry({
+      id: crypto.randomUUID(),
+      activity: target.activity,
+      categoryId: target.categoryId ?? target.cat,
+      date: target.date,
+      start: target.startTime,
+      end,
+      endDate,
+      mins: durationMinutes,
+      viaTimer: true,
+      startLocation,
+      content: (typeof target.content === 'string' && target.content.trim()) ? target.content.trim() : resolvedContents.content,
+      startContent: (typeof target.startContent === 'string' && target.startContent.trim()) ? target.startContent.trim() : resolvedContents.startContent,
+      endContent: (typeof target.endContent === 'string' && target.endContent.trim()) ? target.endContent.trim() : resolvedContents.endContent,
+    });
+    state.pausedTimers = list.filter(item => item !== target);
+    state.entries = [entry, ...state.entries];
+    const actIdx = state.activities.findIndex(a => (a.label || a.activity) === target.activity);
+    if (actIdx >= 0) {
+      const usedAtIso = new Date(nowTs).toISOString();
+      state.activities = state.activities.map((a, idx) =>
+        idx === actIdx
+          ? { ...a, useCount: (a.useCount || 0) + 1, lastUsedAt: usedAtIso }
+          : a
+      );
+    }
+    if (state.geoTrackingEnabled && entry.id) {
+      captureEntryEndLocationAsync(entry.id);
+    }
+    await persist();
+    errorManager.notifySuccess(`Session « ${target.activity} » enregistrée (${formatDuration(durationMinutes)}).`);
+    rerender();
+  }
+
+  async function discardPausedTimer(timerId) {
+    const list = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
+    const target = timerId ? list.find(item => item.id === timerId) : list[0];
+    if (!target) return;
+    recordUndoCheckpoint(`Suppression chrono en pause « ${target.activity} »`);
+    state.pausedTimers = list.filter(item => item !== target);
+    await persist();
+    errorManager.notifyInfo(`Chrono en pause « ${target.activity} » supprimé.`);
+    rerender();
+  }
+
   async function startTimer(activity, categoryId, date, startTime, options = {}) {
     if (!activity || !categoryId) {
       errorManager.handleError(new Error('Activité ou catégorie manquante.'), 'timer');
@@ -10032,6 +10520,9 @@ export function createUI({
     const endContent = typedEnd || resolved.endContent;
 
     const nowTs = Date.now();
+    const pausedPrevious = options?.pauseCurrent && state.activeTimer
+      ? pushActiveTimerToPausedStack(nowTs)
+      : null;
     const delaySecs = options?.delaySecs !== undefined
       ? Math.max(0, Math.round(Number(options.delaySecs) || 0))
       : getTimerDelaySecs();
@@ -10070,15 +10561,16 @@ export function createUI({
       hasLocation: Boolean(state.geoTrackingEnabled),
     }));
     const delayNote = startFields.delaySecs > 0 ? ` (retard -${formatDelayLabel(startFields.delaySecs)})` : '';
+    const pauseNote = pausedPrevious ? ` (« ${pausedPrevious.activity} » mis en pause)` : '';
     errorManager.notifySuccess(
       createdActivity
-        ? `Activité « ${activity} » créée et chronomètre lancé${delayNote} !`
-        : `Chronomètre lancé pour « ${activity} »${delayNote}`
+        ? `Activité « ${activity} » créée et chronomètre lancé${delayNote}${pauseNote} !`
+        : `Chronomètre lancé pour « ${activity} »${delayNote}${pauseNote}`
     );
     rerender();
   }
 
-  async function cancelActiveTimer() {
+  async function cancelActiveTimer(options = {}) {
     const t = state.activeTimer;
     if (!t) return;
     recordUndoCheckpoint(`Annulation « ${t.activity} »`);
@@ -10086,12 +10578,20 @@ export function createUI({
     state.activeTimer = null;
     state.timerUpdatedAt = nowTs;
     lastCompletedEndPrompt = null;
+    let movedToReadyTemplate = false;
     if (state.activeTemplateRun?.stepState === 'running') {
       state.activeTemplateRun = { ...state.activeTemplateRun, stepState: 'ready' };
+      movedToReadyTemplate = true;
     }
+    const autoResume = options?.autoResume !== false;
+    const resumed = (autoResume && !movedToReadyTemplate) ? popAndResumePausedTimer(nowTs) : null;
     await persist();
-    pushActiveTimerToNative(null, nowTs).catch(() => {});
-    errorManager.notifyInfo(`Chronomètre « ${t.activity} » annulé sans enregistrement.`);
+    pushActiveTimerToNative(resumed?.resumedTimer || null, nowTs).catch(() => {});
+    errorManager.notifyInfo(
+      resumed?.resumedTimer
+        ? `Chronomètre « ${t.activity} » annulé — reprise automatique de « ${resumed.resumedTimer.activity} ».`
+        : `Chronomètre « ${t.activity} » annulé sans enregistrement.`
+    );
     rerender();
   }
 
@@ -10109,7 +10609,7 @@ export function createUI({
     rerender();
   }
 
-  async function stopTimer() {
+  async function stopTimer(options = {}) {
     const t = state.activeTimer;
     if (!t) return;
     recordUndoCheckpoint(`Arrêt « ${t.activity} »`);
@@ -10142,21 +10642,31 @@ export function createUI({
       }
     }
 
+    const autoResume = options?.autoResume !== false;
+    const resumed = (autoResume && !nextPausedStepName)
+      ? popAndResumePausedTimer(nowTs)
+      : null;
+
     if (state.geoTrackingEnabled && recorded?.entry?.id) {
       captureEntryEndLocationAsync(recorded.entry.id);
     }
     await persist();
-    pushActiveTimerToNative(null, nowTs).catch(() => {});
+    pushActiveTimerToNative(resumed?.resumedTimer || null, nowTs).catch(() => {});
+    const resumeSuffix = resumed?.resumedTimer
+      ? ` — Reprise automatique de « ${resumed.resumedTimer.activity} ».`
+      : '';
     if (nextPausedStepName) {
       errorManager.notifySuccess(
         `Session « ${t.activity} » enregistrée (${formatDuration(recorded?.durationMinutes || 0)}). Étape suivante prête : « ${nextPausedStepName} ».`
       );
     } else if (templateCompletedByStop) {
       errorManager.notifySuccess(
-        `Session « ${t.activity} » enregistrée (${formatDuration(recorded?.durationMinutes || 0)}). Gabarit terminé !`
+        `Session « ${t.activity} » enregistrée (${formatDuration(recorded?.durationMinutes || 0)}). Gabarit terminé !${resumeSuffix}`
       );
     } else {
-      errorManager.notifySuccess(`Session « ${t.activity} » enregistrée (${formatDuration(recorded?.durationMinutes || 0)})`);
+      errorManager.notifySuccess(
+        `Session « ${t.activity} » enregistrée (${formatDuration(recorded?.durationMinutes || 0)})${resumeSuffix}`
+      );
     }
     rerender();
   }

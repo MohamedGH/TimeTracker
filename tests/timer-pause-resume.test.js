@@ -1,0 +1,281 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import {
+  createTimerState,
+  getTimerActiveMs,
+  pauseTimerState,
+  resumeTimerState,
+  elapsedSeconds,
+  elapsedMinutes,
+  timerToEntry,
+} from '../src/core/timer.js';
+import { createStateManager } from '../src/core/state-manager.js';
+import { DEFAULT_CATEGORIES } from '../src/core/model.js';
+import { clearAllData } from '../src/core/storage.js';
+import { createAppState } from '../src/app-state.js';
+import { createUI } from '../src/ui.js';
+
+describe('Pause & Resume Timer domain helpers', () => {
+  it('excludes paused duration from elapsed seconds/minutes and timerToEntry', () => {
+    const t0 = 1_700_000_000_000;
+    const running = createTimerState({
+      id: 't-a',
+      activity: 'Deep Work',
+      categoryId: 'travail',
+      startTs: t0,
+      startTime: '09:00',
+      date: '2026-12-01',
+    });
+
+    // Run for 3 minutes (180s), then pause at t0 + 180_000
+    const paused = pauseTimerState(running, t0 + 180_000);
+    expect(paused.pausedAt).toBe(t0 + 180_000);
+    expect(getTimerActiveMs(paused, t0 + 600_000)).toBe(180_000);
+    expect(elapsedSeconds(paused, t0 + 600_000)).toBe(180);
+    expect(elapsedMinutes(paused, t0 + 600_000)).toBe(3);
+
+    // Resume after 10 minutes paused (at t0 + 780_000)
+    const resumed = resumeTimerState(paused, t0 + 780_000);
+    expect(resumed.pausedAt).toBeUndefined();
+    expect(resumed.pausedMs).toBe(600_000);
+
+    // Run another 2 minutes (120s -> total 300s = 5 min)
+    const finalNow = t0 + 900_000;
+    expect(elapsedSeconds(resumed, finalNow)).toBe(300);
+    expect(elapsedMinutes(resumed, finalNow)).toBe(5);
+
+    const entry = timerToEntry(resumed, '09:15', '2026-12-01', 'entry-1', null, finalNow);
+    expect(entry.mins).toBe(5);
+    expect(entry.activity).toBe('Deep Work');
+  });
+});
+
+describe('StateManager pause stack & auto-resume', () => {
+  it('pauses active timer on START_TIMER(pauseCurrent), auto-resumes on STOP_TIMER and CANCEL_TIMER, and supports Undo/Redo', () => {
+    const t0 = 1_700_000_000_000;
+    const sm = createStateManager({
+      initialState: {
+        entries: [],
+        activities: [],
+        categories: [...DEFAULT_CATEGORIES],
+        activeTimer: null,
+        pausedTimers: [],
+      },
+      persistFn: () => Promise.resolve(),
+    });
+
+    // 1. Start A
+    sm.actions.startTimer({
+      id: 'timer-a',
+      activity: 'Tâche A',
+      categoryId: 'travail',
+      startTs: t0,
+      startTime: '09:00',
+      date: '2026-12-01',
+    });
+    expect(sm.getState().activeTimer.activity).toBe('Tâche A');
+
+    // 2. Start B with pauseCurrent: true -> A is pushed onto pausedTimers
+    sm.actions.startTimer(
+      {
+        id: 'timer-b',
+        activity: 'Urgence B',
+        categoryId: 'autre',
+        startTs: t0 + 120_000,
+        startTime: '09:02',
+        date: '2026-12-01',
+      },
+      { pauseCurrent: true }
+    );
+
+    expect(sm.getState().activeTimer.activity).toBe('Urgence B');
+    expect(sm.getState().pausedTimers).toHaveLength(1);
+    expect(sm.getState().pausedTimers[0].activity).toBe('Tâche A');
+    expect(sm.getState().pausedTimers[0].pausedAt).toBe(t0 + 120_000);
+
+    // 3. Stop B -> B is recorded and A auto-resumes!
+    sm.actions.stopTimer({
+      nowTs: t0 + 300_000,
+      endTime: '09:05',
+      endDate: '2026-12-01',
+    });
+
+    expect(sm.getState().entries).toHaveLength(1);
+    expect(sm.getState().entries[0].activity).toBe('Urgence B');
+    expect(sm.getState().entries[0].mins).toBe(3);
+    expect(sm.getState().pausedTimers).toHaveLength(0);
+    expect(sm.getState().activeTimer).toBeTruthy();
+    expect(sm.getState().activeTimer.activity).toBe('Tâche A');
+    expect(sm.getState().activeTimer.pausedAt).toBeUndefined();
+    expect(sm.getState().activeTimer.pausedMs).toBe(180_000);
+
+    // 4. Start C with pauseCurrent: true, then CANCEL C -> A auto-resumes again
+    sm.actions.startTimer(
+      {
+        id: 'timer-c',
+        activity: 'Interruption C',
+        categoryId: 'autre',
+        startTs: t0 + 360_000,
+        startTime: '09:06',
+        date: '2026-12-01',
+      },
+      { pauseCurrent: true }
+    );
+    expect(sm.getState().activeTimer.activity).toBe('Interruption C');
+    expect(sm.getState().pausedTimers).toHaveLength(1);
+
+    sm.actions.cancelTimer({ nowTs: t0 + 420_000 });
+    expect(sm.getState().entries).toHaveLength(1); // C was cancelled, not recorded
+    expect(sm.getState().pausedTimers).toHaveLength(0);
+    expect(sm.getState().activeTimer.activity).toBe('Tâche A');
+
+    // Undo cancel -> C is active and A is paused again
+    sm.actions.undo();
+    expect(sm.getState().activeTimer.activity).toBe('Interruption C');
+    expect(sm.getState().pausedTimers).toHaveLength(1);
+    expect(sm.getState().pausedTimers[0].activity).toBe('Tâche A');
+
+    // Redo cancel -> A resumes
+    sm.actions.redo();
+    expect(sm.getState().activeTimer.activity).toBe('Tâche A');
+    expect(sm.getState().pausedTimers).toHaveLength(0);
+  });
+
+  it('supports manual pause, manual swap-resume, stop paused, discard paused, and resuming after template completion', () => {
+    const t0 = 1_700_000_000_000;
+    const sm = createStateManager({
+      initialState: {
+        entries: [],
+        activities: [],
+        categories: [...DEFAULT_CATEGORIES],
+        activeTimer: null,
+        pausedTimers: [],
+      },
+      persistFn: () => Promise.resolve(),
+    });
+
+    sm.actions.startTimer({
+      id: 't1',
+      activity: 'Rédaction',
+      categoryId: 'travail',
+      startTs: t0,
+      startTime: '10:00',
+      date: '2026-12-01',
+    });
+
+    sm.actions.pauseActiveTimer({ nowTs: t0 + 60_000 });
+    expect(sm.getState().activeTimer).toBeNull();
+    expect(sm.getState().pausedTimers).toHaveLength(1);
+    expect(sm.getState().pausedTimers[0].activity).toBe('Rédaction');
+
+    // Start a template run while Rédaction is paused -> finishing template auto-resumes Rédaction
+    const tpl = {
+      id: 'tpl-call',
+      name: 'Appel rapide',
+      steps: [{ id: 's1', activity: 'Appel client', categoryId: 'travail', targetMins: 5 }],
+    };
+    sm.actions.startTemplateRun({ template: tpl, date: '2026-12-01', startTime: '10:05', startTs: t0 + 300_000 });
+    expect(sm.getState().activeTimer.activity).toBe('Appel client');
+    expect(sm.getState().pausedTimers).toHaveLength(1);
+
+    sm.actions.advanceTemplateRun({ recordCurrent: true, date: '2026-12-01', startTime: '10:10', end: '10:10', nowTs: t0 + 600_000 });
+    expect(sm.getState().activeTemplateRun).toBeNull();
+    expect(sm.getState().activeTimer.activity).toBe('Rédaction');
+    expect(sm.getState().pausedTimers).toHaveLength(0);
+
+    // Pause again, start another timer, test stopPausedTimer and discardPausedTimer
+    sm.actions.startTimer(
+      { id: 't2', activity: 'Réunion', categoryId: 'travail', startTs: t0 + 700_000, startTime: '10:11', date: '2026-12-01' },
+      { pauseCurrent: true }
+    );
+    sm.actions.pauseActiveTimer({ nowTs: t0 + 760_000 });
+    expect(sm.getState().pausedTimers.map(t => t.activity)).toEqual(['Réunion', 'Rédaction']);
+
+    sm.actions.stopPausedTimer({ timerId: 't1', endTime: '10:12', endDate: '2026-12-01', nowTs: t0 + 760_000 });
+    expect(sm.getState().entries.some(e => e.activity === 'Rédaction')).toBe(true);
+    expect(sm.getState().pausedTimers.map(t => t.activity)).toEqual(['Réunion']);
+
+    sm.actions.discardPausedTimer('t2');
+    expect(sm.getState().pausedTimers).toHaveLength(0);
+  });
+});
+
+describe('UI integration: pause active timer when launching another & auto-resume on finish', () => {
+  beforeEach(async () => {
+    await clearAllData();
+    document.body.innerHTML = '';
+  });
+
+  it('pauses running timer from entry form, shows paused stack, and auto-resumes on stop and cancel', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const app = await createAppState();
+    const ui = createUI({
+      root,
+      ...app,
+      authClient: { isConfigured: () => false, signOut: async () => {} },
+    });
+
+    // 1. Start first timer "Code Backend"
+    const actInput = root.querySelector('[data-behavior-field="activity"]');
+    actInput.value = 'Code Backend';
+    actInput.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('[data-behavior-target="timer-start"]').click();
+
+    await vi.waitFor(() => {
+      expect(app.state.activeTimer?.activity).toBe('Code Backend');
+      expect(root.querySelector('[data-behavior-target="timer-pause"]')).toBeTruthy();
+      expect(root.querySelector('[data-behavior-target="timer-pause-and-start"]')).toBeTruthy();
+    });
+
+    // 2. Type "Revue PR" and click "⏸ Mettre en pause et démarrer"
+    const actInput2 = root.querySelector('[data-behavior-field="activity"]');
+    actInput2.value = 'Revue PR';
+    actInput2.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('[data-behavior-target="timer-pause-and-start"]').click();
+
+    await vi.waitFor(() => {
+      expect(app.state.activeTimer?.activity).toBe('Revue PR');
+      expect(app.state.pausedTimers).toHaveLength(1);
+      expect(app.state.pausedTimers[0].activity).toBe('Code Backend');
+      const pausedSection = root.querySelector('[data-paused-timers-section="true"]');
+      expect(pausedSection).toBeTruthy();
+      expect(pausedSection.textContent).toContain('Code Backend');
+      expect(pausedSection.textContent).toContain('Reprise auto à la fin');
+    });
+
+    // 3. Stop "Revue PR" -> "Code Backend" automatically resumes
+    root.querySelector('[data-behavior-target="timer-stop"]').click();
+    await vi.waitFor(() => {
+      expect(app.state.entries.some(e => e.activity === 'Revue PR')).toBe(true);
+      expect(app.state.pausedTimers).toHaveLength(0);
+      expect(app.state.activeTimer?.activity).toBe('Code Backend');
+      expect(root.querySelector('[data-paused-timers-section="true"]')).toBeNull();
+    });
+
+    // 4. Pause "Code Backend" manually, verify floating bar shows paused state on another tab
+    root.querySelector('[data-behavior-target="timer-pause"]').click();
+    await vi.waitFor(() => {
+      expect(app.state.activeTimer).toBeNull();
+      expect(app.state.pausedTimers).toHaveLength(1);
+    });
+
+    root.querySelector('#nav-dashboard').click();
+    await vi.waitFor(() => {
+      const bar = root.querySelector('.floating-timer-bar');
+      expect(bar).toBeTruthy();
+      expect(bar.textContent).toContain('En pause ·');
+      expect(bar.textContent).toContain('Code Backend');
+      expect(bar.querySelector('[data-behavior-target="floating-paused-resume"]')).toBeTruthy();
+    });
+
+    // Resume directly from floating bar
+    root.querySelector('[data-behavior-target="floating-paused-resume"]').click();
+    await vi.waitFor(() => {
+      expect(app.state.activeTimer?.activity).toBe('Code Backend');
+      expect(app.state.pausedTimers).toHaveLength(0);
+    });
+
+    ui.destroy();
+    root.remove();
+  });
+});

@@ -1,5 +1,5 @@
 import { isolateModalEvents } from '../../core/modal-events.js';
-import { reorderTemplateSteps } from '../../state/template-actions.js';
+import { flattenTemplateSteps, reorderTemplateSteps } from '../../state/template-actions.js';
 
 function el(tag, className, text) {
   const n = document.createElement(tag);
@@ -27,7 +27,8 @@ export function renderTemplateStartPickerModal({
   const template = templates.find(t => t.id === modal?.templateId);
   if (!template) return document.createDocumentFragment();
 
-  let draftSteps = template.steps.map((step, i) => ({
+  const flattenedSteps = flattenTemplateSteps(template, templates);
+  let draftSteps = (flattenedSteps.length ? flattenedSteps : template.steps).map((step, i) => ({
     ...step,
     _included: true,
     _origIdx: i,
@@ -129,6 +130,9 @@ export function renderTemplateStartPickerModal({
         renderStepsList();
       };
       info.appendChild(el('strong', null, `${idx + 1}. ${step.activity}`));
+      if (step.sourceTemplateName) {
+        info.appendChild(el('span', 'template-substep-origin', ` (${step.sourceTemplateName})`));
+      }
       if (step.targetMins) {
         info.appendChild(el('span', 'muted', ` (~${step.targetMins} min)`));
       }

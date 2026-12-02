@@ -14,10 +14,34 @@ export function createTimerState(timer = null) {
   const content = cleanContent(timer.content);
   const startContent = cleanContent(timer.startContent);
   const endContent = cleanContent(timer.endContent);
-  const { location: _legacyLoc, content: _c, startContent: _sc, endContent: _ec, ...rest } = timer;
+  const pausedMs = Number.isFinite(Number(timer.pausedMs)) && Number(timer.pausedMs) > 0
+    ? Math.round(Number(timer.pausedMs))
+    : 0;
+  const pausedAt = Number.isFinite(Number(timer.pausedAt)) && Number(timer.pausedAt) > 0
+    ? Number(timer.pausedAt)
+    : null;
+  const id = typeof timer.id === 'string' && timer.id.trim() ? timer.id.trim() : null;
+  const pausedTemplateRun = timer.pausedTemplateRun && typeof timer.pausedTemplateRun === 'object'
+    ? timer.pausedTemplateRun
+    : null;
+  const {
+    location: _legacyLoc,
+    content: _c,
+    startContent: _sc,
+    endContent: _ec,
+    pausedMs: _pm,
+    pausedAt: _pa,
+    pausedTemplateRun: _ptr,
+    id: _id,
+    ...rest
+  } = timer;
   return {
     ...rest,
+    ...(id ? { id } : {}),
     categoryId: timer.categoryId ?? timer.cat ?? null,
+    ...(pausedMs > 0 ? { pausedMs } : {}),
+    ...(pausedAt ? { pausedAt } : {}),
+    ...(pausedTemplateRun ? { pausedTemplateRun } : {}),
     ...(startLocation ? { startLocation } : {}),
     ...(content ? { content } : {}),
     ...(startContent ? { startContent } : {}),
@@ -26,12 +50,15 @@ export function createTimerState(timer = null) {
 }
 
 export function createActiveTimer({
+  id = null,
   activity,
   categoryId,
   cat = categoryId,
   startTs = Date.now(),
   startTime,
   date,
+  pausedMs = 0,
+  pausedAt = null,
   startLocation = null,
   location = null,
   content = '',
@@ -46,13 +73,23 @@ export function createActiveTimer({
   const cleanPermanentContent = cleanContent(content);
   const cleanStartContent = cleanContent(startContent);
   const cleanEndContent = cleanContent(endContent);
+  const safePausedMs = Number.isFinite(Number(pausedMs)) && Number(pausedMs) > 0
+    ? Math.round(Number(pausedMs))
+    : 0;
+  const safePausedAt = Number.isFinite(Number(pausedAt)) && Number(pausedAt) > 0
+    ? Number(pausedAt)
+    : null;
+  const resolvedId = typeof id === 'string' && id.trim() ? id.trim() : crypto.randomUUID();
   return {
+    id: resolvedId,
     activity,
     categoryId: resolvedCategoryId,
     cat: resolvedCategoryId,
     startTs,
     startTime,
     date,
+    ...(safePausedMs > 0 ? { pausedMs: safePausedMs } : {}),
+    ...(safePausedAt ? { pausedAt: safePausedAt } : {}),
     ...(normalizedStart ? { startLocation: normalizedStart } : {}),
     ...(cleanPermanentContent ? { content: cleanPermanentContent } : {}),
     ...(cleanStartContent ? { startContent: cleanStartContent } : {}),
@@ -60,14 +97,55 @@ export function createActiveTimer({
   };
 }
 
+export function getTimerActiveMs(timer, now = Date.now()) {
+  if (!timer || !Number.isFinite(Number(timer.startTs))) return 0;
+  const safeNow = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  const pausedAt = Number(timer.pausedAt);
+  const effectiveEnd = Number.isFinite(pausedAt) && pausedAt > 0
+    ? Math.min(safeNow, pausedAt)
+    : safeNow;
+  const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
+  return Math.max(0, effectiveEnd - Number(timer.startTs) - pausedMs);
+}
+
 export function elapsedMinutes(timer, now = Date.now()) {
   if (!timer) return 0;
-  return Math.max(0, Math.floor((now - timer.startTs) / 60000));
+  return Math.max(0, Math.floor(getTimerActiveMs(timer, now) / 60000));
 }
 
 export function elapsedSeconds(timer, now = Date.now()) {
   if (!timer) return 0;
-  return Math.max(0, Math.floor((now - timer.startTs) / 1000));
+  return Math.max(0, Math.floor(getTimerActiveMs(timer, now) / 1000));
+}
+
+export function pauseTimerState(timer, nowTs = Date.now()) {
+  if (!timer || !Number.isFinite(Number(timer.startTs))) return null;
+  const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
+  const alreadyPausedAt = Number(timer.pausedAt);
+  const pausedAt = Number.isFinite(alreadyPausedAt) && alreadyPausedAt > 0
+    ? alreadyPausedAt
+    : safeNow;
+  return createTimerState({
+    ...timer,
+    id: typeof timer.id === 'string' && timer.id.trim() ? timer.id.trim() : crypto.randomUUID(),
+    pausedAt,
+  });
+}
+
+export function resumeTimerState(timer, nowTs = Date.now()) {
+  if (!timer || !Number.isFinite(Number(timer.startTs))) return null;
+  const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
+  const pausedAt = Number(timer.pausedAt);
+  const extraPausedMs = Number.isFinite(pausedAt) && pausedAt > 0
+    ? Math.max(0, safeNow - pausedAt)
+    : 0;
+  const totalPausedMs = Math.max(0, Number(timer.pausedMs) || 0) + extraPausedMs;
+  const { pausedAt: _pa, pausedTemplateRun: _ptr, ...rest } = timer;
+  return createTimerState({
+    ...rest,
+    id: typeof timer.id === 'string' && timer.id.trim() ? timer.id.trim() : crypto.randomUUID(),
+    ...(totalPausedMs > 0 ? { pausedMs: totalPausedMs } : { pausedMs: 0 }),
+  });
 }
 
 export function formatLocalDateAndClock(ts = Date.now()) {
@@ -117,8 +195,14 @@ export function shiftActiveTimerStart(timer, deltaSecs = 0, nowTs = Date.now()) 
   const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
   const shiftMs = Math.round(Number(deltaSecs) || 0) * 1000;
   if (shiftMs === 0) return createTimerState(timer);
-  // deltaSecs < 0 moves start earlier (more elapsed); deltaSecs > 0 moves start later (capped at nowTs)
-  const nextStartTs = Math.min(safeNow, Number(timer.startTs) + shiftMs);
+  const pausedAt = Number(timer.pausedAt);
+  const effectiveEnd = Number.isFinite(pausedAt) && pausedAt > 0
+    ? Math.min(safeNow, pausedAt)
+    : safeNow;
+  const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
+  const maxStartTs = effectiveEnd - pausedMs;
+  // deltaSecs < 0 moves start earlier (more elapsed); deltaSecs > 0 moves start later (capped at effectiveEnd - pausedMs)
+  const nextStartTs = Math.min(maxStartTs, Number(timer.startTs) + shiftMs);
   const { date, startTime } = formatLocalDateAndClock(nextStartTs);
   return createTimerState({
     ...timer,
@@ -128,7 +212,7 @@ export function shiftActiveTimerStart(timer, deltaSecs = 0, nowTs = Date.now()) 
   });
 }
 
-export function timerToEntry(timer, endTime, endDate, id = crypto.randomUUID(), endLocation = null) {
+export function timerToEntry(timer, endTime, endDate, id = crypto.randomUUID(), endLocation = null, nowTs = Date.now()) {
   if (!timer) throw new Error('Aucun timer actif.');
   const startLocation = normalizeLocation(timer.startLocation ?? timer.location);
   const normalizedEnd = normalizeLocation(endLocation);
@@ -143,7 +227,7 @@ export function timerToEntry(timer, endTime, endDate, id = crypto.randomUUID(), 
     start: timer.startTime,
     end: endTime,
     ...(endDate ? { endDate } : {}),
-    mins: elapsedMinutes(timer),
+    mins: elapsedMinutes(timer, nowTs),
     viaTimer: true,
     ...(startLocation ? { startLocation } : {}),
     ...(normalizedEnd ? { endLocation: normalizedEnd } : {}),

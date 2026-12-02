@@ -7,9 +7,12 @@ import {
   buildEntriesFromTemplate,
   buildTemplateFromEntries,
   collectEntrySequencesByDate,
+  computeTemplateSummary,
   detectRecurringSequences,
+  flattenTemplateSteps,
   reorderTemplateSteps,
   validateActivityTemplate,
+  wouldTemplateCreateCycle,
 } from '../../state/template-actions.js';
 
 function el(tag, className, text) {
@@ -34,6 +37,8 @@ function createDraftStep(overrides = {}) {
     : `step_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   return {
     id,
+    type: overrides?.type === 'template' ? 'template' : 'activity',
+    ...(overrides?.templateId ? { templateId: overrides.templateId } : {}),
     activity: '',
     categoryId: null,
     targetMins: null,
@@ -103,6 +108,8 @@ export function renderTemplateEditorModal({
   const initialSteps = editingTemplate?.steps?.length
     ? editingTemplate.steps.map(step => createDraftStep({
         id: step.id,
+        type: step.type === 'template' ? 'template' : 'activity',
+        ...(step.templateId ? { templateId: step.templateId } : {}),
         activity: step.activity,
         categoryId: step.categoryId ?? null,
         targetMins: step.targetMins ?? null,
@@ -205,7 +212,11 @@ export function renderTemplateEditorModal({
     form.appendChild(nameField);
 
     const stepsHeader = el('div', 'template-steps-header');
-    stepsHeader.appendChild(el('span', 'template-steps-title', `Étapes dans l’ordre (${draft.steps.length})`));
+    const summaryInfo = computeTemplateSummary({ id: draft.id || '__draft__', name: draft.name || 'Brouillon', steps: draft.steps }, existingTemplates);
+    const titleLabel = summaryInfo.hasNested
+      ? `Étapes (${draft.steps.length} blocs · ${summaryInfo.stepCount} activités)`
+      : `Étapes dans l’ordre (${draft.steps.length})`;
+    stepsHeader.appendChild(el('span', 'template-steps-title', titleLabel));
     const addStepBtn = btn('+ Ajouter une étape', 'small secondary', 'template-add-step');
     addStepBtn.onclick = () => {
       draft.steps = [...draft.steps, createDraftStep({ categoryId: safeCategories[0]?.id || null })];
@@ -215,35 +226,67 @@ export function renderTemplateEditorModal({
     stepsHeader.appendChild(addStepBtn);
     form.appendChild(stepsHeader);
 
+    const availableSubTemplates = existingTemplates.filter(
+      tpl => tpl.id && !wouldTemplateCreateCycle(existingTemplates, draft.id, tpl.id)
+    );
+    if (availableSubTemplates.length > 0) {
+      const nestedAdder = el('div', 'template-nested-adder');
+      const nestedSelect = document.createElement('select');
+      nestedSelect.className = 'template-nested-select';
+      nestedSelect.dataset.categorySelectorEnhanced = '1';
+      nestedSelect.dataset.templateAddNestedSelect = '1';
+      nestedSelect.setAttribute('aria-label', 'Choisir un gabarit existant à imbriquer');
+
+      for (const tpl of availableSubTemplates) {
+        const subSummary = computeTemplateSummary(tpl, existingTemplates);
+        const opt = document.createElement('option');
+        opt.value = tpl.id;
+        opt.textContent = `${tpl.name} (${subSummary.stepCount} ét.${subSummary.totalMins > 0 ? ` · ~${formatDuration(subSummary.totalMins)}` : ''})`;
+        nestedSelect.appendChild(opt);
+      }
+
+      const addNestedBtn = btn('+ Ajouter un gabarit', 'small secondary', 'template-add-nested');
+      addNestedBtn.onclick = () => {
+        const chosenId = nestedSelect.value;
+        const chosenTpl = existingTemplates.find(t => t.id === chosenId);
+        if (!chosenTpl) return;
+        const emptyIdx = draft.steps.findIndex(
+          s => s.type !== 'template' && !String(s.activity || '').trim()
+        );
+        const newSubStep = createDraftStep({
+          type: 'template',
+          templateId: chosenTpl.id,
+          activity: chosenTpl.name,
+          categoryId: null,
+          targetMins: null,
+        });
+        if (emptyIdx >= 0) {
+          draft.steps = draft.steps.map((s, i) => (i === emptyIdx ? newSubStep : s));
+        } else {
+          draft.steps = [...draft.steps, newSubStep];
+        }
+        localError = null;
+        renderBody();
+      };
+
+      nestedAdder.append(nestedSelect, addNestedBtn);
+      form.appendChild(nestedAdder);
+    }
+
     const stepsList = el('div', 'template-steps-editor-list');
     stepsList.dataset.templateSteps = '1';
 
     draft.steps.forEach((step, idx) => {
-      const row = el('div', 'template-step-editor-row');
+      const isSubTemplate = step.type === 'template' && Boolean(step.templateId);
+      const row = el('div', `template-step-editor-row ${isSubTemplate ? 'is-sub-template' : ''}`.trim());
       row.dataset.templateStepIndex = String(idx);
+      if (isSubTemplate) {
+        row.dataset.templateStepType = 'template';
+        row.dataset.templateStepTemplateId = step.templateId;
+      }
 
       const topBar = el('div', 'template-step-row-top');
       topBar.appendChild(el('span', 'template-step-badge', `${idx + 1}`));
-
-      const actInput = document.createElement('input');
-      actInput.type = 'text';
-      actInput.className = 'template-step-activity-input';
-      actInput.placeholder = `Activité étape ${idx + 1}`;
-      actInput.value = step.activity;
-      actInput.dataset.templateStepActivity = String(idx);
-      actInput.oninput = () => {
-        step.activity = actInput.value;
-        localError = null;
-        const trimmed = actInput.value.trim();
-        if (trimmed) {
-          const usualCat = getUsualCategoryForActivity(trimmed, safeEntries, safeActivities);
-          if (usualCat && catSelect.value !== usualCat && !step._categoryManuallySet) {
-            step.categoryId = usualCat;
-            catSelect.value = usualCat;
-          }
-        }
-        updatePreviewLine();
-      };
 
       const controls = el('div', 'template-step-row-controls');
       const upBtn = btn('↑', 'small secondary template-step-move-btn', 'template-step-up');
@@ -270,8 +313,62 @@ export function renderTemplateEditorModal({
         draft.steps = draft.steps.filter((_, i) => i !== idx);
         renderBody();
       };
-
       controls.append(upBtn, downBtn, removeBtn);
+
+      if (isSubTemplate) {
+        const subTpl = existingTemplates.find(t => t.id === step.templateId);
+        const subSummary = subTpl ? computeTemplateSummary(subTpl, existingTemplates) : null;
+        const subHeader = el('div', 'template-subtemplate-step-head');
+        subHeader.append(
+          el('span', 'template-subtemplate-pill', 'Gabarit'),
+          el('strong', 'template-subtemplate-name', subTpl?.name || step.activity || 'Gabarit')
+        );
+        if (subSummary) {
+          subHeader.appendChild(
+            el(
+              'span',
+              'muted template-subtemplate-meta',
+              `${subSummary.stepCount} ét.${subSummary.totalMins > 0 ? ` · ~${formatDuration(subSummary.totalMins)}` : ''}`
+            )
+          );
+        }
+        topBar.append(subHeader, controls);
+        row.appendChild(topBar);
+        if (subSummary?.flattenedSteps?.length) {
+          row.appendChild(
+            el(
+              'div',
+              'template-subtemplate-preview muted',
+              subSummary.flattenedSteps.map(s => s.activity).join(' → ')
+            )
+          );
+        } else if (!subTpl) {
+          row.appendChild(el('div', 'template-subtemplate-preview muted', 'Gabarit introuvable'));
+        }
+        stepsList.appendChild(row);
+        return;
+      }
+
+      const actInput = document.createElement('input');
+      actInput.type = 'text';
+      actInput.className = 'template-step-activity-input';
+      actInput.placeholder = `Activité étape ${idx + 1}`;
+      actInput.value = step.activity;
+      actInput.dataset.templateStepActivity = String(idx);
+      actInput.oninput = () => {
+        step.activity = actInput.value;
+        localError = null;
+        const trimmed = actInput.value.trim();
+        if (trimmed) {
+          const usualCat = getUsualCategoryForActivity(trimmed, safeEntries, safeActivities);
+          if (usualCat && catSelect.value !== usualCat && !step._categoryManuallySet) {
+            step.categoryId = usualCat;
+            catSelect.value = usualCat;
+          }
+        }
+        updatePreviewLine();
+      };
+
       topBar.append(actInput, controls);
 
       const bottomBar = el('div', 'template-step-row-bottom');
@@ -331,7 +428,7 @@ export function renderTemplateEditorModal({
       for (const pick of picks) {
         const chip = btn(`+ ${pick.label}`, 'small secondary template-quick-pick-btn', 'template-quick-pick');
         chip.onclick = () => {
-          const emptyIdx = draft.steps.findIndex(s => !String(s.activity || '').trim());
+          const emptyIdx = draft.steps.findIndex(s => s.type !== 'template' && !String(s.activity || '').trim());
           if (emptyIdx >= 0) {
             draft.steps[emptyIdx].activity = pick.label;
             draft.steps[emptyIdx].categoryId = pick.categoryId ?? draft.steps[emptyIdx].categoryId;
@@ -351,11 +448,12 @@ export function renderTemplateEditorModal({
 
     const previewLine = el('div', 'template-draft-preview');
     function updatePreviewLine() {
-      const names = draft.steps
-        .map(s => String(s.activity || '').trim())
-        .filter(Boolean);
-      previewLine.textContent = names.length
-        ? `Suite : ${names.join(' → ')}`
+      const flatNames = flattenTemplateSteps(
+        { id: draft.id || '__draft__', name: draft.name || 'Brouillon', steps: draft.steps },
+        existingTemplates
+      ).map(s => s.activity);
+      previewLine.textContent = flatNames.length
+        ? `Suite : ${flatNames.join(' → ')}`
         : 'Saisissez vos étapes pour prévisualiser l’enchaînement.';
     }
     updatePreviewLine();
@@ -376,8 +474,10 @@ export function renderTemplateEditorModal({
     form.onsubmit = async (e) => {
       e.preventDefault();
       const validation = validateActivityTemplate({
+        id: draft.id,
         name: draft.name,
         steps: draft.steps,
+        allTemplates: existingTemplates,
       });
       if (!validation.valid) {
         localError = validation.error;
@@ -670,6 +770,7 @@ export function renderTemplateManualLogModal({
         date: dateInput.value,
         startTime: timeInput.value,
         fallbackMins: Number(durInput.value) || 15,
+        allTemplates: templates,
       });
       for (const entry of entries) {
         const line = el('div', 'template-manual-preview-row');
@@ -689,11 +790,12 @@ export function renderTemplateManualLogModal({
   timeInput.oninput = () => { selectedStartTime = timeInput.value; localError = null; refreshPreview(); };
   durInput.oninput = () => { fallbackMins = Number(durInput.value) || 15; localError = null; refreshPreview(); };
 
+  const totalFlatSteps = Math.max(1, computeTemplateSummary(template, templates).stepCount);
   const footer = el('div', 'action-row template-modal-footer');
   const cancelBtn = btn('Annuler', 'secondary', 'template-manual-log-cancel');
   cancelBtn.onclick = onClose;
   const submitBtn = btn(
-    `Enregistrer ${template.steps.length} étape${template.steps.length > 1 ? 's' : ''}`,
+    `Enregistrer ${totalFlatSteps} étape${totalFlatSteps > 1 ? 's' : ''}`,
     'primary',
     'template-manual-log-submit'
   );

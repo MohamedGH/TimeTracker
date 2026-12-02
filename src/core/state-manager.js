@@ -5,7 +5,14 @@
 
 import { DEFAULT_CATEGORIES } from './model.js';
 import { createTimeEntry } from './time-entry.js';
-import { createActiveTimer, createTimerState, elapsedMinutes, shiftActiveTimerStart } from './timer.js';
+import {
+  createActiveTimer,
+  createTimerState,
+  elapsedMinutes,
+  pauseTimerState,
+  resumeTimerState,
+  shiftActiveTimerStart,
+} from './timer.js';
 import { today } from './time.js';
 import { createDefaultQuickTilesConfig } from './mobile/quick-tiles.js';
 import { normalizeLocation, stripEntryGeoLocations } from './geo/geo-location.js';
@@ -76,6 +83,10 @@ export const ACTION_TYPES = Object.freeze({
   START_TIMER: 'START_TIMER',
   STOP_TIMER: 'STOP_TIMER',
   CANCEL_TIMER: 'CANCEL_TIMER',
+  PAUSE_ACTIVE_TIMER: 'PAUSE_ACTIVE_TIMER',
+  RESUME_PAUSED_TIMER: 'RESUME_PAUSED_TIMER',
+  STOP_PAUSED_TIMER: 'STOP_PAUSED_TIMER',
+  DISCARD_PAUSED_TIMER: 'DISCARD_PAUSED_TIMER',
   SHIFT_ACTIVE_TIMER_START: 'SHIFT_ACTIVE_TIMER_START',
   START_ASYNC_TIMER: 'START_ASYNC_TIMER',
   STOP_ASYNC_TIMER: 'STOP_ASYNC_TIMER',
@@ -214,6 +225,7 @@ export function appReducer(state, action) {
         content,
         startContent,
         endContent,
+        pauseCurrent = false,
       } = action.payload;
       const savedMatch = findSavedActivityMatch(state.activities, { label: activity, categoryId });
       const resolvedContent = typeof content === 'string'
@@ -226,6 +238,7 @@ export function appReducer(state, action) {
         ? endContent
         : (savedMatch?.endContent || '');
       const timer = createActiveTimer({
+        id: action.payload?.id ?? null,
         activity,
         categoryId,
         date: date || today(),
@@ -236,9 +249,24 @@ export function appReducer(state, action) {
         startContent: resolvedStartContent,
         endContent: resolvedEndContent,
       });
+
+      let nextPausedTimers = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
+      let nextTemplateRun = state.activeTemplateRun;
+      if (pauseCurrent && state.activeTimer) {
+        const pausedItem = createPausedSnapshot(state.activeTimer, state.activeTemplateRun, startTs);
+        if (pausedItem) {
+          nextPausedTimers = [pausedItem, ...nextPausedTimers];
+        }
+        if (state.activeTemplateRun?.stepState === 'running') {
+          nextTemplateRun = null;
+        }
+      }
+
       return {
         ...state,
         activeTimer: timer,
+        pausedTimers: nextPausedTimers,
+        activeTemplateRun: nextTemplateRun,
         timerUpdatedAt: Number.isFinite(Number(updatedAt)) ? Number(updatedAt) : startTs,
         error: null,
       };
@@ -247,8 +275,9 @@ export function appReducer(state, action) {
     case ACTION_TYPES.STOP_TIMER: {
       if (!state.activeTimer) return state;
       const t = state.activeTimer;
+      const nowTs = Number.isFinite(Number(action.payload?.nowTs)) ? Number(action.payload.nowTs) : Date.now();
       const end = action.payload?.end || formatCurrentClock();
-      const durationMinutes = elapsedMinutes(t);
+      const durationMinutes = elapsedMinutes(t, nowTs);
       const entry = createTimeEntry({
         id: action.payload?.entryId || crypto.randomUUID(),
         activity: t.activity,
@@ -274,12 +303,21 @@ export function appReducer(state, action) {
         durationMinutes
       );
 
+      const autoResume = action.payload?.autoResume !== false;
+      const canAutoResume = autoResume
+        && (!state.activeTemplateRun || state.activeTemplateRun.stepState !== 'running')
+        && Array.isArray(state.pausedTimers)
+        && state.pausedTimers.length > 0;
+      const resumed = canAutoResume ? resumeFromPausedQueue(state.pausedTimers, null, nowTs) : null;
+
       return {
         ...state,
-        activeTimer: null,
+        activeTimer: resumed?.resumedTimer || null,
+        pausedTimers: resumed ? resumed.remainingPaused : (state.pausedTimers || []),
+        activeTemplateRun: resumed?.restoredTemplateRun || state.activeTemplateRun,
         timerUpdatedAt: Number.isFinite(Number(action.payload?.updatedAt))
           ? Number(action.payload.updatedAt)
-          : Date.now(),
+          : nowTs,
         entries: [entry, ...state.entries],
         activities: nextActivities,
         error: null,
@@ -288,16 +326,120 @@ export function appReducer(state, action) {
 
     case ACTION_TYPES.CANCEL_TIMER: {
       if (!state.activeTimer) return state;
+      const nowTs = Number.isFinite(Number(action.payload?.nowTs)) ? Number(action.payload.nowTs) : Date.now();
       const nextRun = state.activeTemplateRun && state.activeTemplateRun.stepState === 'running'
         ? { ...state.activeTemplateRun, stepState: 'ready' }
         : state.activeTemplateRun;
+      const autoResume = action.payload?.autoResume !== false;
+      const canAutoResume = autoResume && !nextRun && Array.isArray(state.pausedTimers) && state.pausedTimers.length > 0;
+      const resumed = canAutoResume ? resumeFromPausedQueue(state.pausedTimers, null, nowTs) : null;
+      return {
+        ...state,
+        activeTimer: resumed?.resumedTimer || null,
+        pausedTimers: resumed ? resumed.remainingPaused : (state.pausedTimers || []),
+        activeTemplateRun: resumed?.restoredTemplateRun || nextRun,
+        timerUpdatedAt: Number.isFinite(Number(action.payload?.updatedAt))
+          ? Number(action.payload.updatedAt)
+          : nowTs,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.PAUSE_ACTIVE_TIMER: {
+      if (!state.activeTimer) return state;
+      const nowTs = Number.isFinite(Number(action.payload?.nowTs)) ? Number(action.payload.nowTs) : Date.now();
+      const pausedItem = createPausedSnapshot(state.activeTimer, state.activeTemplateRun, nowTs);
+      if (!pausedItem) return state;
       return {
         ...state,
         activeTimer: null,
-        activeTemplateRun: nextRun,
-        timerUpdatedAt: Number.isFinite(Number(action.payload?.updatedAt))
-          ? Number(action.payload.updatedAt)
-          : Date.now(),
+        pausedTimers: [pausedItem, ...(Array.isArray(state.pausedTimers) ? state.pausedTimers : [])],
+        activeTemplateRun: state.activeTemplateRun?.stepState === 'running' ? null : state.activeTemplateRun,
+        timerUpdatedAt: nowTs,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.RESUME_PAUSED_TIMER: {
+      const { timerId = null, nowTs = Date.now(), pauseCurrent = true } = action.payload || {};
+      const resumed = resumeFromPausedQueue(state.pausedTimers || [], timerId, nowTs);
+      if (!resumed) return state;
+
+      let nextPaused = resumed.remainingPaused;
+      let nextTemplateRun = resumed.restoredTemplateRun || state.activeTemplateRun;
+      if (pauseCurrent && state.activeTimer) {
+        const pausedActive = createPausedSnapshot(state.activeTimer, state.activeTemplateRun, nowTs);
+        if (pausedActive) {
+          nextPaused = [pausedActive, ...nextPaused];
+        }
+        if (!resumed.restoredTemplateRun && state.activeTemplateRun?.stepState === 'running') {
+          nextTemplateRun = null;
+        }
+      }
+
+      return {
+        ...state,
+        activeTimer: resumed.resumedTimer,
+        pausedTimers: nextPaused,
+        activeTemplateRun: nextTemplateRun,
+        timerUpdatedAt: nowTs,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.STOP_PAUSED_TIMER: {
+      const {
+        timerId,
+        nowTs = Date.now(),
+        end = formatCurrentClock(),
+        endDate = today(),
+        entryId,
+        endLocation = null,
+      } = action.payload || {};
+      const list = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
+      const target = timerId ? list.find(t => t.id === timerId) : list[0];
+      if (!target) return state;
+
+      const durationMinutes = elapsedMinutes(target, nowTs);
+      const entry = createTimeEntry({
+        id: entryId || crypto.randomUUID(),
+        activity: target.activity,
+        categoryId: target.categoryId ?? target.cat ?? null,
+        date: target.date,
+        start: target.startTime,
+        end,
+        endDate: target.date === endDate ? target.date : endDate,
+        mins: durationMinutes,
+        viaTimer: true,
+        startLocation: target.startLocation ?? target.location ?? null,
+        endLocation,
+        content: target.content || '',
+        startContent: target.startContent || '',
+        endContent: target.endContent || '',
+      });
+      const nextActivities = updateActivityUsage(
+        state.activities,
+        target.activity,
+        target.categoryId,
+        durationMinutes
+      );
+      return {
+        ...state,
+        pausedTimers: list.filter(t => t !== target),
+        entries: [entry, ...state.entries],
+        activities: nextActivities,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.DISCARD_PAUSED_TIMER: {
+      const { timerId } = action.payload || {};
+      const list = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
+      const target = timerId ? list.find(t => t.id === timerId) : list[0];
+      if (!target) return state;
+      return {
+        ...state,
+        pausedTimers: list.filter(t => t !== target),
         error: null,
       };
     }
@@ -792,8 +934,23 @@ export function appReducer(state, action) {
     }
 
     case ACTION_TYPES.START_TEMPLATE_RUN: {
-      const { template, startIndex = 0, steps = null, date = today(), startTime = formatCurrentClock(), startTs = Date.now(), startLocation = null, location = null } = action.payload || {};
-      const { run, firstStep } = startTemplateRun(template, { startedAt: new Date(startTs).toISOString(), startIndex, steps });
+      const {
+        template,
+        startIndex = 0,
+        steps = null,
+        date = today(),
+        startTime = formatCurrentClock(),
+        startTs = Date.now(),
+        startLocation = null,
+        location = null,
+        pauseCurrent = false,
+      } = action.payload || {};
+      const { run, firstStep } = startTemplateRun(template, {
+        startedAt: new Date(startTs).toISOString(),
+        startIndex,
+        steps,
+        allTemplates: state.activityTemplates || [],
+      });
       const savedMatch = findSavedActivityMatch(state.activities, {
         label: firstStep.activity,
         categoryId: firstStep.categoryId,
@@ -809,9 +966,15 @@ export function appReducer(state, action) {
         startContent: savedMatch?.startContent || '',
         endContent: savedMatch?.endContent || '',
       });
+      let nextPausedTimers = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
+      if (pauseCurrent && state.activeTimer) {
+        const pausedItem = createPausedSnapshot(state.activeTimer, state.activeTemplateRun, startTs);
+        if (pausedItem) nextPausedTimers = [pausedItem, ...nextPausedTimers];
+      }
       return {
         ...state,
         activeTimer: timer,
+        pausedTimers: nextPausedTimers,
         timerUpdatedAt: startTs,
         activeTemplateRun: run,
         activityTemplates: recordTemplateUse(state.activityTemplates || [], template.id, startTs),
@@ -854,7 +1017,7 @@ export function appReducer(state, action) {
             categoryId: transition.nextStep.categoryId,
           })
         : null;
-      const nextTimer = !transition.completed && transition.nextStep
+      let nextTimer = !transition.completed && transition.nextStep
         ? createActiveTimer({
             activity: transition.nextStep.activity,
             categoryId: transition.nextStep.categoryId,
@@ -867,14 +1030,25 @@ export function appReducer(state, action) {
             endContent: nextStepSaved?.endContent || '',
           })
         : null;
+      let nextPausedTimers = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
+      let nextTemplateRun = transition.nextRun;
+      if (transition.completed && !nextTimer && nextPausedTimers.length > 0) {
+        const resumed = resumeFromPausedQueue(nextPausedTimers, null, nowTs);
+        if (resumed) {
+          nextTimer = resumed.resumedTimer;
+          nextPausedTimers = resumed.remainingPaused;
+          nextTemplateRun = resumed.restoredTemplateRun || null;
+        }
+      }
 
       return {
         ...state,
         entries: nextEntries,
         activities: nextActivities,
         activeTimer: nextTimer,
+        pausedTimers: nextPausedTimers,
         timerUpdatedAt: nowTs,
-        activeTemplateRun: transition.nextRun,
+        activeTemplateRun: nextTemplateRun,
         error: null,
       };
     }
@@ -985,15 +1159,27 @@ export function appReducer(state, action) {
       };
     }
 
-    case ACTION_TYPES.STOP_TEMPLATE_RUN:
+    case ACTION_TYPES.STOP_TEMPLATE_RUN: {
+      const nowTs = Date.now();
+      const canResumePaused = !state.activeTimer && Array.isArray(state.pausedTimers) && state.pausedTimers.length > 0;
+      const resumed = canResumePaused ? resumeFromPausedQueue(state.pausedTimers, null, nowTs) : null;
       return {
         ...state,
-        activeTemplateRun: null,
+        activeTemplateRun: resumed?.restoredTemplateRun || null,
+        activeTimer: resumed?.resumedTimer || state.activeTimer,
+        pausedTimers: resumed ? resumed.remainingPaused : (state.pausedTimers || []),
+        timerUpdatedAt: resumed ? nowTs : state.timerUpdatedAt,
       };
+    }
 
     case ACTION_TYPES.LOG_TEMPLATE_ENTRIES: {
       const { template, date = today(), startTime = '08:00', fallbackMins = 15 } = action.payload || {};
-      const built = buildEntriesFromTemplate(template, { date, startTime, fallbackMins });
+      const built = buildEntriesFromTemplate(template, {
+        date,
+        startTime,
+        fallbackMins,
+        allTemplates: state.activityTemplates || [],
+      });
       let nextActivities = state.activities;
       for (const entry of built) {
         nextActivities = updateActivityUsage(nextActivities, entry.activity, entry.categoryId, entry.mins);
@@ -1084,6 +1270,7 @@ export function appReducer(state, action) {
         deletedItems: [],
         activeTemplateRun: null,
         activeTimer: null,
+        pausedTimers: [],
         activeAsyncTimers: [],
         geoTrackingEnabled: false,
         appUsageConfig: { ...DEFAULT_APP_USAGE_CONFIG },
@@ -1155,6 +1342,36 @@ function updateActivityUsage(activities = [], activityName, categoryId, duration
   return activities;
 }
 
+function createPausedSnapshot(activeTimer, activeTemplateRun, nowTs = Date.now()) {
+  if (!activeTimer) return null;
+  const paused = pauseTimerState(activeTimer, nowTs);
+  if (!paused) return null;
+  if (activeTemplateRun && activeTemplateRun.stepState === 'running') {
+    return {
+      ...paused,
+      pausedTemplateRun: activeTemplateRun,
+    };
+  }
+  return paused;
+}
+
+function resumeFromPausedQueue(pausedTimers = [], timerId = null, nowTs = Date.now()) {
+  const list = Array.isArray(pausedTimers) ? pausedTimers : [];
+  if (!list.length) return null;
+  const idx = timerId ? list.findIndex(t => t.id === timerId) : 0;
+  if (idx < 0) return null;
+  const target = list[idx];
+  const remainingPaused = list.filter((_, i) => i !== idx);
+  const { pausedTemplateRun = null, ...rawTimer } = target;
+  const resumedTimer = resumeTimerState(rawTimer, nowTs);
+  if (!resumedTimer) return null;
+  return {
+    resumedTimer,
+    remainingPaused,
+    restoredTemplateRun: pausedTemplateRun || null,
+  };
+}
+
 function formatCurrentClock() {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -1164,6 +1381,10 @@ const UNDOABLE_ACTION_LABELS = Object.freeze({
   [ACTION_TYPES.START_TIMER]: 'Démarrage du chrono',
   [ACTION_TYPES.STOP_TIMER]: 'Arrêt du chrono',
   [ACTION_TYPES.CANCEL_TIMER]: 'Annulation du chrono',
+  [ACTION_TYPES.PAUSE_ACTIVE_TIMER]: 'Mise en pause du chrono',
+  [ACTION_TYPES.RESUME_PAUSED_TIMER]: 'Reprise du chrono en pause',
+  [ACTION_TYPES.STOP_PAUSED_TIMER]: 'Fin du chrono en pause',
+  [ACTION_TYPES.DISCARD_PAUSED_TIMER]: 'Suppression du chrono en pause',
   [ACTION_TYPES.SHIFT_ACTIVE_TIMER_START]: 'Ajustement du début du chrono',
   [ACTION_TYPES.START_ASYNC_TIMER]: 'Lancement activité parallèle',
   [ACTION_TYPES.STOP_ASYNC_TIMER]: 'Fin activité parallèle',
@@ -1225,6 +1446,7 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
     deletedItems: [],
     activeTemplateRun: null,
     activeTimer: null,
+    pausedTimers: [],
     activeAsyncTimers: [],
     timerUpdatedAt: 0,
     geoTrackingEnabled: false,
@@ -1270,6 +1492,7 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
       prevState.deletedItems !== nextState.deletedItems ||
       prevState.activeTemplateRun !== nextState.activeTemplateRun ||
       prevState.activeTimer !== nextState.activeTimer ||
+      prevState.pausedTimers !== nextState.pausedTimers ||
       prevState.activeAsyncTimers !== nextState.activeAsyncTimers ||
       prevState.quickTilesConfig !== nextState.quickTilesConfig ||
       prevState.geoTrackingEnabled !== nextState.geoTrackingEnabled ||
@@ -1383,14 +1606,29 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
       setDeviceType(deviceType) {
         return dispatch({ type: ACTION_TYPES.SET_DEVICE_TYPE, payload: deviceType });
       },
-      startTimer(payload) {
-        return dispatch({ type: ACTION_TYPES.START_TIMER, payload });
+      startTimer(payload, options = null) {
+        const merged = options && typeof options === 'object'
+          ? { ...options, ...(payload || {}) }
+          : payload;
+        return dispatch({ type: ACTION_TYPES.START_TIMER, payload: merged });
       },
       stopTimer(payload) {
         return dispatch({ type: ACTION_TYPES.STOP_TIMER, payload });
       },
       cancelTimer(payload) {
         return dispatch({ type: ACTION_TYPES.CANCEL_TIMER, payload });
+      },
+      pauseActiveTimer(payload) {
+        return dispatch({ type: ACTION_TYPES.PAUSE_ACTIVE_TIMER, payload });
+      },
+      resumePausedTimer(payload) {
+        return dispatch({ type: ACTION_TYPES.RESUME_PAUSED_TIMER, payload });
+      },
+      stopPausedTimer(payload) {
+        return dispatch({ type: ACTION_TYPES.STOP_PAUSED_TIMER, payload });
+      },
+      discardPausedTimer(timerId) {
+        return dispatch({ type: ACTION_TYPES.DISCARD_PAUSED_TIMER, payload: { timerId } });
       },
       shiftActiveTimerStart(payload) {
         return dispatch({ type: ACTION_TYPES.SHIFT_ACTIVE_TIMER_START, payload });

@@ -38,8 +38,10 @@ function addMinutesToTime(hhmm, offsetMins) {
  * Pure function.
  */
 export function normalizeTemplateStep(step = {}, categories = []) {
-  const activity = String(step?.activity ?? step?.label ?? '').trim();
-  const rawCategoryId = step?.categoryId ?? step?.cat ?? null;
+  const isSubTemplate = step?.type === 'template' && typeof step?.templateId === 'string' && step.templateId.trim();
+  const templateId = isSubTemplate ? step.templateId.trim() : null;
+  const activity = String(step?.activity ?? step?.templateName ?? step?.label ?? '').trim();
+  const rawCategoryId = isSubTemplate ? null : (step?.categoryId ?? step?.cat ?? null);
   const hasCategories = Array.isArray(categories) && categories.length > 0;
   const categoryIds = hasCategories ? new Set(categories.map(c => c.id)) : null;
   const categoryId = rawCategoryId && (!categoryIds || categoryIds.has(rawCategoryId))
@@ -49,12 +51,21 @@ export function normalizeTemplateStep(step = {}, categories = []) {
   const targetMins = Number.isFinite(parsedMins) && parsedMins > 0
     ? Math.round(parsedMins)
     : null;
+  const sourceTemplateId = typeof step?.sourceTemplateId === 'string' && step.sourceTemplateId.trim()
+    ? step.sourceTemplateId.trim()
+    : null;
+  const sourceTemplateName = typeof step?.sourceTemplateName === 'string' && step.sourceTemplateName.trim()
+    ? step.sourceTemplateName.trim()
+    : null;
 
   return {
     id: typeof step?.id === 'string' && step.id ? step.id : generateId(),
+    ...(isSubTemplate ? { type: 'template', templateId } : {}),
     activity,
     categoryId,
     targetMins,
+    ...(sourceTemplateId ? { sourceTemplateId } : {}),
+    ...(sourceTemplateName ? { sourceTemplateName } : {}),
   };
 }
 
@@ -140,10 +151,118 @@ export function normalizeActiveTemplateRun(raw) {
 }
 
 /**
- * Validates template draft fields before saving.
- * Pure function: ({ name, steps }) -> { valid, error, normalizedName, normalizedSteps }
+ * Checks whether including `childTemplateId` inside `parentTemplateId` would create a cycle.
+ * Pure function.
  */
-export function validateActivityTemplate({ name = '', steps = [] } = {}) {
+export function wouldTemplateCreateCycle(templates = [], parentTemplateId, childTemplateId) {
+  if (!childTemplateId) return false;
+  if (parentTemplateId && parentTemplateId === childTemplateId) return true;
+  if (!parentTemplateId) return false;
+
+  const byId = new Map((Array.isArray(templates) ? templates : []).filter(t => t?.id).map(t => [t.id, t]));
+  const visited = new Set();
+  const stack = [childTemplateId];
+
+  while (stack.length > 0) {
+    const currentId = stack.pop();
+    if (!currentId || visited.has(currentId)) continue;
+    if (currentId === parentTemplateId) return true;
+    visited.add(currentId);
+    const currentTpl = byId.get(currentId);
+    if (!currentTpl || !Array.isArray(currentTpl.steps)) continue;
+    for (const step of currentTpl.steps) {
+      if (step?.type === 'template' && step.templateId) {
+        stack.push(step.templateId);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Recursively flattens a template (expanding nested sub-templates) into executable activity steps.
+ * Guards against cycles and deleted references.
+ * Pure function.
+ */
+export function flattenTemplateSteps(
+  template,
+  allTemplates = [],
+  { maxDepth = 16 } = {}
+) {
+  if (!template || !Array.isArray(template.steps)) return [];
+  const byId = new Map((Array.isArray(allTemplates) ? allTemplates : []).filter(t => t?.id).map(t => [t.id, t]));
+  if (template.id && !byId.has(template.id)) {
+    byId.set(template.id, template);
+  }
+
+  const out = [];
+
+  function walk(tpl, lineageIds, pathPrefix, parentMeta = null, depth = 0) {
+    if (!tpl || !Array.isArray(tpl.steps) || depth > maxDepth) return;
+    for (let idx = 0; idx < tpl.steps.length; idx += 1) {
+      const rawStep = tpl.steps[idx];
+      const step = normalizeTemplateStep(rawStep);
+      const stepKey = step.id || `step_${idx}`;
+      if (step.type === 'template' && step.templateId) {
+        if (lineageIds.has(step.templateId)) continue;
+        const child = byId.get(step.templateId);
+        if (!child) continue;
+        const nextLineage = new Set(lineageIds);
+        nextLineage.add(child.id);
+        const nextPrefix = pathPrefix ? `${pathPrefix}::${stepKey}` : stepKey;
+        walk(
+          child,
+          nextLineage,
+          nextPrefix,
+          { id: child.id, name: child.name || step.activity || 'Gabarit' },
+          depth + 1
+        );
+      } else if (step.activity) {
+        const flatId = pathPrefix ? `${pathPrefix}::${stepKey}` : stepKey;
+        out.push({
+          id: flatId,
+          activity: step.activity,
+          categoryId: step.categoryId ?? null,
+          targetMins: step.targetMins ?? null,
+          ...(parentMeta ? { sourceTemplateId: parentMeta.id, sourceTemplateName: parentMeta.name } : {}),
+        });
+      }
+    }
+  }
+
+  const initialLineage = new Set();
+  if (template.id) initialLineage.add(template.id);
+  walk(template, initialLineage, '', null, 0);
+  return out;
+}
+
+/**
+ * Computes summary stats for a template including any nested templates.
+ * Pure function.
+ */
+export function computeTemplateSummary(template, allTemplates = []) {
+  const directSteps = Array.isArray(template?.steps) ? template.steps : [];
+  const flattenedSteps = flattenTemplateSteps(template, allTemplates);
+  const nestedCount = directSteps.filter(s => s?.type === 'template' && s?.templateId).length;
+  const totalMins = flattenedSteps.reduce((sum, step) => sum + (Number(step.targetMins) || 0), 0);
+  return {
+    directStepCount: directSteps.length,
+    stepCount: flattenedSteps.length,
+    nestedCount,
+    hasNested: nestedCount > 0,
+    totalMins,
+    flattenedSteps,
+  };
+}
+
+/**
+ * Validates template draft fields before saving.
+ * Pure function: ({ id, name, steps, allTemplates }) -> { valid, error, normalizedName, normalizedSteps }
+ */
+export function validateActivityTemplate(
+  { id = null, name = '', steps = [], allTemplates = undefined } = {},
+  options = {}
+) {
   const normalizedName = String(name || '').trim();
   if (!normalizedName) {
     return {
@@ -164,9 +283,42 @@ export function validateActivityTemplate({ name = '', steps = [] } = {}) {
     };
   }
 
+  const resolvedAllTemplates = allTemplates !== undefined ? allTemplates : options?.allTemplates;
+  const hasTemplateContext = Array.isArray(resolvedAllTemplates);
+  const safeTemplates = hasTemplateContext ? resolvedAllTemplates : [];
+  const byId = new Map(safeTemplates.filter(t => t?.id).map(t => [t.id, t]));
   const normalizedSteps = [];
+
   for (const step of rawSteps) {
     const normalized = normalizeTemplateStep(step);
+    if (normalized.type === 'template') {
+      if (hasTemplateContext) {
+        if (wouldTemplateCreateCycle(safeTemplates, id, normalized.templateId)) {
+          return {
+            valid: false,
+            error: 'Un gabarit ne peut pas s’inclure lui-même directement ou indirectement.',
+            normalizedName,
+            normalizedSteps: [],
+          };
+        }
+        const child = byId.get(normalized.templateId);
+        if (!child) {
+          return {
+            valid: false,
+            error: 'Un sous-gabarit sélectionné est introuvable.',
+            normalizedName,
+            normalizedSteps: [],
+          };
+        }
+        normalized.activity = child.name;
+      }
+      if (!normalized.activity) {
+        normalized.activity = 'Sous-gabarit';
+      }
+      normalizedSteps.push(normalized);
+      continue;
+    }
+
     if (!normalized.activity) {
       return {
         valid: false,
@@ -211,12 +363,15 @@ export function reorderTemplateSteps(steps = [], fromIndex, toIndex) {
  * Pure function.
  */
 export function saveActivityTemplate(templates = [], input = {}, categories = [], nowMs = Date.now()) {
-  const check = validateActivityTemplate(input);
+  const list = Array.isArray(templates) ? templates : [];
+  const check = validateActivityTemplate({
+    ...input,
+    allTemplates: list,
+  });
   if (!check.valid) {
     throw new Error(check.error);
   }
 
-  const list = Array.isArray(templates) ? templates : [];
   const existing = input.id ? list.find(t => t.id === input.id) : null;
   const nowIso = new Date(nowMs).toISOString();
 
@@ -483,11 +638,13 @@ export function detectRecurringSequences(
  */
 export function startTemplateRun(
   template,
-  { startedAt = new Date().toISOString(), startIndex = 0, steps = null } = {}
+  { startedAt = new Date().toISOString(), startIndex = 0, steps = null, allTemplates = [] } = {}
 ) {
-  const sourceTemplate = Array.isArray(steps) && steps.length
-    ? { ...template, steps }
-    : template;
+  const hasCustomSteps = Array.isArray(steps) && steps.length > 0;
+  const resolvedSteps = hasCustomSteps
+    ? steps
+    : flattenTemplateSteps(template, allTemplates);
+  const sourceTemplate = { ...template, steps: resolvedSteps };
   const normalized = normalizeActivityTemplate(sourceTemplate);
   if (!normalized || !normalized.steps.length) {
     throw new Error('Ce gabarit ne contient aucune étape valide.');
@@ -792,9 +949,12 @@ export function computeTemplateRunProgress(run) {
  */
 export function buildEntriesFromTemplate(
   template,
-  { date, startTime = '08:00', fallbackMins = 15 } = {}
+  { date, startTime = '08:00', fallbackMins = 15, allTemplates = [] } = {}
 ) {
-  const normalized = normalizeActivityTemplate(template);
+  const flattened = flattenTemplateSteps(template, allTemplates);
+  const normalized = normalizeActivityTemplate(
+    template ? { ...template, steps: flattened } : null
+  );
   if (!normalized) {
     throw new Error('Gabarit invalide.');
   }
