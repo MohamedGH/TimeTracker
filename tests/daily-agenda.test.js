@@ -175,6 +175,53 @@ describe('renderCustomChart agenda rendering & interactions', () => {
     jumpBtn.click();
     expect(onDateChange).toHaveBeenCalledWith('2026-12-01');
   });
+
+  it('aligns multi-day columns inside .agenda-board with per-day durations and compact/detailed toggle', () => {
+    const container = document.createElement('div');
+    const dataset = buildDailyAgendaDataset({
+      entries: [
+        { id: 'd1', activity: 'Veille', categoryId: 'etude', date: '2026-12-01', start: '08:00', end: '09:30', mins: 90 },
+        { id: 'd2', activity: 'Code', categoryId: 'travail', date: '2026-12-02', start: '10:00', end: '12:00', mins: 120 },
+      ],
+      categories: DEFAULT_CATEGORIES,
+      period: PERIODS.DAYS_7,
+      refDate: '2026-12-02',
+      nowTs: new Date('2026-12-02T14:00:00').getTime(),
+      fullDay: false,
+    });
+
+    renderCustomChart(container, dataset, 'agenda', { showDateNav: true });
+
+    const board = container.querySelector('.agenda-board');
+    expect(board).toBeTruthy();
+    expect(board.style.getPropertyValue('--agenda-cols')).toBe('2');
+
+    const colHeaders = [...container.querySelectorAll('.agenda-col-header')];
+    expect(colHeaders).toHaveLength(2);
+    expect(colHeaders[0].querySelector('.agenda-col-dur-label')?.textContent).toBe('1 h 30');
+    expect(colHeaders[1].querySelector('.agenda-col-dur-label')?.textContent).toBe('2 h');
+
+    const colTracks = [...container.querySelectorAll('.agenda-day-column')];
+    expect(colTracks).toHaveLength(2);
+    expect(container.querySelector('.agenda-grid').style.height).toBe(`${24 * 52}px`);
+    expect(container.querySelector('[data-behavior-target="agenda-toggle-fullday"]')?.textContent).toBe('Vue compacte');
+
+    // Compact mode keeps all 24 hours with tighter row height
+    const compactContainer = document.createElement('div');
+    const compactDataset = buildDailyAgendaDataset({
+      entries: [
+        { id: 'd2', activity: 'Code', categoryId: 'travail', date: '2026-12-02', start: '10:00', end: '12:00', mins: 120 },
+      ],
+      categories: DEFAULT_CATEGORIES,
+      period: PERIODS.TODAY,
+      refDate: '2026-12-02',
+      fullDay: true,
+    });
+    renderCustomChart(compactContainer, compactDataset, 'agenda', { showDateNav: false });
+    expect(compactContainer.querySelector('.agenda-grid').style.height).toBe(`${24 * 32}px`);
+    expect(compactContainer.querySelector('[data-behavior-target="agenda-toggle-fullday"]')?.textContent).toBe('Vue détaillée');
+    expect(compactContainer.querySelector('.agenda-event-inline-dur')?.textContent).toBe('2 h');
+  });
 });
 
 describe('UI integration: Agenda view in Activités du jour & Dashboard', () => {

@@ -1067,6 +1067,22 @@ function formatAgendaDateLabel(ymd) {
   }
 }
 
+function formatAgendaShortLabel(ymd) {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return String(ymd || '');
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dateObj = new Date(y, m - 1, d, 12, 0, 0);
+  if (Number.isNaN(dateObj.getTime())) return ymd.slice(5).replace('-', '/');
+  try {
+    return new Intl.DateTimeFormat('fr-FR', {
+      weekday: 'short',
+      day: '2-digit',
+      month: '2-digit',
+    }).format(dateObj);
+  } catch {
+    return ymd.slice(5).replace('-', '/');
+  }
+}
+
 /**
  * Builds an hourly day-agenda dataset for visualizing recordings like a calendar schedule.
  */
@@ -1221,17 +1237,24 @@ export function buildDailyAgendaDataset({
           })
           .filter(Boolean);
         const dayLive = liveRawItems.filter(l => l.date === dateStr);
+        const colTotalMins = dayRecorded.reduce((acc, s) => acc + (Number(s.mins) || 0), 0);
         return {
           date: dateStr,
           label: formatAgendaDateLabel(dateStr),
-          shortLabel: dateStr.slice(5).replace('-', '/'),
+          shortLabel: formatAgendaShortLabel(dateStr),
+          totalMinutes: colTotalMins,
+          formattedMinutes: formatDuration(colTotalMins),
+          sessionCount: dayRecorded.length,
           items: assignAgendaOverlapLanes([...dayRecorded, ...dayLive]),
         };
       })
     : [{
         date: selectedDate,
         label: formatAgendaDateLabel(selectedDate),
-        shortLabel: selectedDate.slice(5).replace('-', '/'),
+        shortLabel: formatAgendaShortLabel(selectedDate),
+        totalMinutes: 0,
+        formattedMinutes: formatDuration(0),
+        sessionCount: 0,
         items: [],
       }];
 

@@ -829,15 +829,19 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
     endHour = 24,
     fullDay = false,
     nowMinutes = null,
+    liveNowMinutes = nowMinutes,
     totalMinutes = 0,
+    periodTotalMinutes = totalMinutes,
     formattedTotal = formatDuration(totalMinutes),
+    formattedPeriodTotal = formatDuration(periodTotalMinutes),
     sessionCount = 0,
+    periodSessionCount = sessionCount,
     liveCount = 0,
     items = [],
   } = dataset || {};
 
   const showDateNav = options.showDateNav !== false;
-  const hourHeight = fullDay ? 34 : (options.compact ? 42 : 48);
+  const hourHeight = fullDay ? 32 : (options.compact ? 42 : 52);
   const totalHours = Math.max(1, endHour - startHour);
   const trackHeight = totalHours * hourHeight;
 
@@ -846,6 +850,19 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
   wrap.dataset.agendaChart = 'true';
   wrap.dataset.agendaDate = selectedDate;
 
+  const cols = Array.isArray(dataset?.columns) && dataset.columns.length > 0
+    ? dataset.columns
+    : [{
+        date: selectedDate,
+        label: formatAgendaDateLabel(selectedDate),
+        shortLabel: selectedDate.slice(5).replace('-', '/'),
+        totalMinutes,
+        formattedMinutes: formattedTotal,
+        sessionCount,
+        items,
+      }];
+
+  const isMultiDay = cols.length > 1;
   const headerBar = document.createElement('div');
   headerBar.className = 'agenda-header-bar';
 
@@ -898,15 +915,28 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
     }
 
     headerBar.appendChild(navGroup);
+  } else {
+    const dayTitle = document.createElement('span');
+    dayTitle.className = 'agenda-date-readable';
+    dayTitle.textContent = selectedDate === refDate
+      ? `Aujourd’hui · ${formatAgendaDateLabel(selectedDate)}`
+      : formatAgendaDateLabel(selectedDate);
+    headerBar.appendChild(dayTitle);
   }
 
   const toolsGroup = document.createElement('div');
   toolsGroup.className = 'agenda-tools-group';
 
-  const summaryTextParts = [
-    formattedTotal,
-    `${sessionCount} session${sessionCount > 1 ? 's' : ''}`,
-  ];
+  const summaryTextParts = isMultiDay
+    ? [
+        formattedPeriodTotal,
+        `${periodSessionCount} session${periodSessionCount > 1 ? 's' : ''}`,
+        `${cols.length} jours`,
+      ]
+    : [
+        formattedTotal,
+        `${sessionCount} session${sessionCount > 1 ? 's' : ''}`,
+      ];
   if (liveCount > 0) {
     summaryTextParts.push(`${liveCount} en cours`);
   }
@@ -920,8 +950,8 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
   rangeBtn.className = `btn small secondary agenda-range-toggle${fullDay ? ' active' : ''}`;
   rangeBtn.dataset.behaviorTarget = 'agenda-toggle-fullday';
   rangeBtn.setAttribute('aria-pressed', String(Boolean(fullDay)));
-  rangeBtn.textContent = fullDay ? 'Plage active' : '00h–24h';
-  rangeBtn.title = fullDay ? 'Recentrer sur les heures actives' : 'Afficher les 24 heures (00h–24h)';
+  rangeBtn.textContent = fullDay ? 'Vue détaillée' : 'Vue compacte';
+  rangeBtn.title = fullDay ? 'Agrandir les créneaux horaires' : 'Condenser les 24 heures sur un écran';
   rangeBtn.onclick = () => options.onToggleFullDay?.(!fullDay);
 
   toolsGroup.append(summaryEl, rangeBtn);
@@ -954,40 +984,55 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
     return;
   }
 
-  const cols = Array.isArray(dataset?.columns) && dataset.columns.length > 0
-    ? dataset.columns
-    : [{ date: selectedDate, label: formatAgendaDateLabel(selectedDate), shortLabel: selectedDate.slice(5).replace('-', '/'), items }];
+  const viewport = document.createElement('div');
+  viewport.className = 'agenda-scroll-viewport';
+
+  const board = document.createElement('div');
+  board.className = 'agenda-board';
+  board.style.setProperty('--agenda-cols', String(cols.length));
 
   const headerRow = document.createElement('div');
   headerRow.className = 'agenda-days-header-row';
-  headerRow.style.gridTemplateColumns = `52px repeat(${cols.length}, minmax(140px, 1fr))`;
 
   const emptyHeaderCell = document.createElement('div');
   emptyHeaderCell.className = 'agenda-days-header-empty';
+  emptyHeaderCell.textContent = 'Heure';
   headerRow.appendChild(emptyHeaderCell);
 
   for (const colData of cols) {
     const colHeader = document.createElement('div');
-    colHeader.className = 'agenda-col-header';
     const isSelected = colData.date === selectedDate;
+    const isTodayCol = colData.date === refDate;
+    colHeader.className = `agenda-col-header${isSelected ? ' is-selected-col' : ''}${isTodayCol ? ' is-today-col' : ''}`;
+
     const colBtn = document.createElement('button');
     colBtn.type = 'button';
     colBtn.className = `agenda-col-title-btn${isSelected ? ' is-selected-col' : ''}`;
-    colBtn.textContent = colData.shortLabel || colData.date;
     colBtn.title = `${colData.label} — Cliquez pour centrer`;
     colBtn.onclick = () => options.onDateChange?.(colData.date);
+
+    const dateSpan = document.createElement('span');
+    dateSpan.className = 'agenda-col-date-label';
+    dateSpan.textContent = isTodayCol && isMultiDay
+      ? `Auj. · ${colData.shortLabel || colData.date}`
+      : (colData.shortLabel || colData.date);
+
+    const durSpan = document.createElement('span');
+    durSpan.className = 'agenda-col-dur-label';
+    const colMins = Number.isFinite(colData.totalMinutes)
+      ? colData.totalMinutes
+      : (colData.items || []).reduce((acc, it) => acc + (it.isLive ? 0 : (Number(it.mins) || 0)), 0);
+    durSpan.textContent = colData.formattedMinutes || formatDuration(colMins);
+
+    colBtn.append(dateSpan, durSpan);
     colHeader.appendChild(colBtn);
     headerRow.appendChild(colHeader);
   }
-  wrap.appendChild(headerRow);
-
-  const viewport = document.createElement('div');
-  viewport.className = 'agenda-scroll-viewport';
+  board.appendChild(headerRow);
 
   const grid = document.createElement('div');
   grid.className = 'agenda-grid';
   grid.style.height = `${trackHeight}px`;
-  grid.style.gridTemplateColumns = `52px repeat(${cols.length}, minmax(140px, 1fr))`;
 
   const hoursCol = document.createElement('div');
   hoursCol.className = 'agenda-hours-col';
@@ -996,7 +1041,7 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
   for (let h = startHour; h < endHour; h += 1) {
     const hourTop = (h - startHour) * hourHeight;
     const label = document.createElement('div');
-    label.className = 'agenda-hour-label';
+    label.className = `agenda-hour-label${h === startHour ? ' is-start-hour' : ''}${h % 6 === 0 ? ' is-major-hour' : ''}`;
     label.style.top = `${hourTop}px`;
     label.textContent = `${String(h).padStart(2, '0')}:00`;
     hoursCol.appendChild(label);
@@ -1010,10 +1055,11 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
 
   const startMinBound = startHour * 60;
   const endMinBound = endHour * 60;
+  let earliestActiveMin = Infinity;
 
   for (const [_colIdx, colData] of cols.entries()) {
     const colContainer = document.createElement('div');
-    colContainer.className = 'agenda-day-column';
+    colContainer.className = `agenda-day-column${colData.date === selectedDate ? ' is-selected-col' : ''}${colData.date === refDate ? ' is-today-col' : ''}`;
     colContainer.style.height = `${trackHeight}px`;
     colContainer.dataset.agendaColDate = colData.date;
 
@@ -1025,7 +1071,7 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
     for (let h = startHour; h < endHour; h += 1) {
       const hourTop = (h - startHour) * hourHeight;
       const row = document.createElement('div');
-      row.className = 'agenda-hour-row';
+      row.className = `agenda-hour-row${h % 6 === 0 ? ' is-major-hour' : ''}`;
       row.style.top = `${hourTop}px`;
       row.style.height = `${hourHeight}px`;
       row.dataset.agendaHour = String(h);
@@ -1036,26 +1082,30 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
       trackCol.appendChild(row);
     }
 
-    if (colData.date === selectedDate && Number.isFinite(nowMinutes) && nowMinutes >= startMinBound && nowMinutes <= endMinBound) {
-      const nowTop = ((nowMinutes - startMinBound) / 60) * hourHeight;
+    const effectiveNowMin = colData.date === refDate
+      ? (Number.isFinite(liveNowMinutes) ? liveNowMinutes : nowMinutes)
+      : null;
+    if (Number.isFinite(effectiveNowMin) && effectiveNowMin >= startMinBound && effectiveNowMin <= endMinBound) {
+      const nowTop = ((effectiveNowMin - startMinBound) / 60) * hourHeight;
       const nowLine = document.createElement('div');
       nowLine.className = 'agenda-now-line';
       nowLine.style.top = `${nowTop}px`;
       nowLine.dataset.agendaNowLine = 'true';
 
       const nowTag = document.createElement('span');
-      nowTag.className = 'agenda-now-tag';
-      nowTag.textContent = formatTime(nowMinutes);
+      nowTag.className = `agenda-now-tag${effectiveNowMin < 25 ? ' is-near-top' : ''}`;
+      nowTag.textContent = formatTime(effectiveNowMin);
       nowLine.appendChild(nowTag);
       trackCol.appendChild(nowLine);
     }
 
     for (const item of (colData.items || [])) {
+      earliestActiveMin = Math.min(earliestActiveMin, item.startMinutes);
       const clampedStart = Math.max(startMinBound, Math.min(endMinBound - 1, item.startMinutes));
       const rawEnd = Math.max(clampedStart + 1, item.endMinutes);
       const clampedEnd = Math.min(endMinBound, rawEnd);
       const durationPx = ((clampedEnd - clampedStart) / 60) * hourHeight;
-      const heightPx = Math.max(18, durationPx);
+      const heightPx = Math.max(20, durationPx);
       const topPx = Math.min(trackHeight - heightPx, ((clampedStart - startMinBound) / 60) * hourHeight);
 
       const laneCount = Math.max(1, item.laneCount || 1);
@@ -1067,15 +1117,15 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
       if (block.tagName === 'BUTTON') {
         block.type = 'button';
       }
-      block.className = `agenda-event-block${item.isLive ? ' is-live' : ''}${item.isAsync ? ' is-async' : ''}${heightPx < 30 ? ' is-compact-block' : ''}`;
+      block.className = `agenda-event-block${item.isLive ? ' is-live' : ''}${item.isAsync ? ' is-async' : ''}${heightPx < 32 ? ' is-compact-block' : ''}`;
       block.dataset.agendaEventId = item.id;
       block.dataset.agendaActivity = item.activity;
       block.style.top = `${Math.round(topPx * 10) / 10}px`;
       block.style.height = `${Math.round(heightPx * 10) / 10}px`;
       block.style.left = `calc(${leftPct}% + 2px)`;
       block.style.width = `calc(${widthPct}% - 4px)`;
-      block.style.backgroundColor = hexToRgba(item.categoryColor, item.isLive ? 0.2 : 0.14);
-      block.style.borderColor = hexToRgba(item.categoryColor, item.isLive ? 0.85 : 0.55);
+      block.style.backgroundColor = hexToRgba(item.categoryColor, item.isLive ? 0.24 : 0.16);
+      block.style.borderColor = hexToRgba(item.categoryColor, item.isLive ? 0.9 : 0.65);
 
       const swatch = document.createElement('span');
       swatch.className = 'agenda-event-swatch';
@@ -1092,31 +1142,44 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
       titleEl.textContent = item.activity;
       titleLine.append(swatch, titleEl);
 
-      const metaParts = [
-        `${item.start}–${item.end}`,
-        item.formattedDuration,
-      ];
-      if (item.isLive) metaParts.push('En cours');
-      if (item.isAsync) metaParts.push('Parallèle');
+      const timeRangeText = `${item.start}–${item.end}`;
 
-      if (heightPx < 30) {
+      if (heightPx < 32) {
+        const inlineDur = document.createElement('span');
+        inlineDur.className = 'agenda-event-inline-dur';
+        inlineDur.textContent = item.formattedDuration;
+
         const inlineMeta = document.createElement('span');
         inlineMeta.className = 'agenda-event-inline-meta';
-        inlineMeta.textContent = `${item.start}–${item.end} · ${item.formattedDuration}`;
-        titleLine.appendChild(inlineMeta);
+        inlineMeta.textContent = timeRangeText;
+
+        titleLine.append(inlineDur, inlineMeta);
         body.appendChild(titleLine);
       } else {
+        const inlineDur = document.createElement('span');
+        inlineDur.className = 'agenda-event-inline-dur';
+        inlineDur.textContent = item.formattedDuration;
+        titleLine.appendChild(inlineDur);
         body.appendChild(titleLine);
-        const subParts = [...metaParts];
-        if (heightPx >= 50 && item.categoryLabel) {
-          subParts.push(item.categoryLabel);
-        }
-        const metaEl = document.createElement('div');
-        metaEl.className = 'agenda-event-meta';
-        metaEl.textContent = subParts.join(' · ');
-        body.appendChild(metaEl);
 
-        if (heightPx >= 72 && item.notes) {
+        const subRow = document.createElement('div');
+        subRow.className = 'agenda-event-subline';
+
+        const subAlways = document.createElement('span');
+        subAlways.className = 'agenda-event-cat-label';
+        const subParts = [item.categoryLabel];
+        if (item.isLive) subParts.push('En cours');
+        if (item.isAsync) subParts.push('Parallèle');
+        subAlways.textContent = subParts.filter(Boolean).join(' · ');
+
+        const metaEl = document.createElement('span');
+        metaEl.className = 'agenda-event-meta';
+        metaEl.textContent = timeRangeText;
+
+        subRow.append(subAlways, metaEl);
+        body.appendChild(subRow);
+
+        if (heightPx >= 68 && item.notes) {
           const noteEl = document.createElement('div');
           noteEl.className = 'agenda-event-note';
           noteEl.textContent = truncateText(item.notes, 70);
@@ -1138,7 +1201,12 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
       block.setAttribute('aria-label', tipText);
 
       block.addEventListener('mouseenter', (event) => {
-        tooltip.show(`${item.activity} · ${item.start}–${item.end} (${item.formattedDuration})`, event);
+        const hoverParts = [
+          `${item.activity} (${item.categoryLabel})`,
+          `${item.start}–${item.end} · ${item.formattedDuration}`,
+        ];
+        if (item.notes) hoverParts.push(truncateText(item.notes, 80));
+        tooltip.show(hoverParts.join(' · '), event);
       });
       block.addEventListener('mouseleave', () => tooltip.hide());
 
@@ -1163,29 +1231,39 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
     colContainer.appendChild(trackCol);
     grid.appendChild(colContainer);
   }
-  viewport.appendChild(grid);
+
+  board.appendChild(grid);
+  viewport.appendChild(board);
   wrap.appendChild(viewport);
 
+  // Category legend with cumulative durations
   const uniqueCategories = new Map();
   for (const c of cols) {
     for (const it of (c.items || [])) {
-      if (it.categoryId && it.categoryLabel) {
-        uniqueCategories.set(it.categoryId, { id: it.categoryId, label: it.categoryLabel, color: it.categoryColor });
+      const catKey = it.categoryId || it.categoryLabel || 'uncat';
+      if (!uniqueCategories.has(catKey)) {
+        uniqueCategories.set(catKey, {
+          id: catKey,
+          label: it.categoryLabel || 'Sans catégorie',
+          color: it.categoryColor || '#3F7068',
+          minutes: 0,
+        });
       }
+      uniqueCategories.get(catKey).minutes += Math.max(0, Number(it.mins) || 0);
     }
   }
   if (uniqueCategories.size > 0) {
     const legendBar = document.createElement('div');
     legendBar.className = 'agenda-legend-bar';
-    for (const cat of uniqueCategories.values()) {
+    for (const cat of [...uniqueCategories.values()].sort((a, b) => b.minutes - a.minutes)) {
       const itemEl = document.createElement('div');
       itemEl.className = 'agenda-legend-item';
       const dot = document.createElement('span');
       dot.className = 'agenda-legend-dot';
-      dot.style.backgroundColor = cat.color || '#3F7068';
+      dot.style.backgroundColor = cat.color;
       const label = document.createElement('span');
       label.className = 'agenda-legend-label';
-      label.textContent = cat.label;
+      label.textContent = `${cat.label} · ${formatDuration(cat.minutes)}`;
       itemEl.append(dot, label);
       legendBar.appendChild(itemEl);
     }
@@ -1193,6 +1271,20 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
   }
 
   container.appendChild(wrap);
+
+  // Auto-scroll smoothly to earliest active hour (or 07:00) so midnight empty space doesn't dominate
+  const targetStartMin = Number.isFinite(earliestActiveMin)
+    ? earliestActiveMin
+    : (Number.isFinite(liveNowMinutes) ? Math.max(0, liveNowMinutes - 120) : 7 * 60);
+  const focusHour = Math.max(startHour, Math.min(endHour - 4, Math.floor(targetStartMin / 60) - 0.5));
+  const targetScrollTop = Math.max(0, Math.round((focusHour - startHour) * hourHeight));
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      viewport.scrollTop = targetScrollTop;
+    });
+  } else {
+    viewport.scrollTop = targetScrollTop;
+  }
 }
 
 function formatGanttDayHeader(ymd) {
