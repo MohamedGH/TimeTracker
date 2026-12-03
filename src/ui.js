@@ -411,7 +411,7 @@ export function createUI({
   let manualDurationMins = 30;
   let manualDurationAnchorSide = 'start'; // 'start' | 'end'
   let manualDurationEditingId = null;
-  let todaySummaryView = 'grouped'; // 'grouped' | 'timeline' | 'agenda'
+  let todaySummaryView = 'grouped'; // 'grouped' | 'timeline' | 'agenda' | 'gantt'
   let todaySummaryExpanded = false;
   let todayAgendaFullDay = false;
   let dashboardAgendaDate = null;
@@ -3781,7 +3781,17 @@ export function createUI({
         rerender();
       };
 
-      viewToggle.append(groupedBtn, timelineBtn, agendaBtn);
+      const ganttBtn = document.createElement('button');
+      ganttBtn.type = 'button';
+      ganttBtn.className = `mode-toggle-btn ${todaySummaryView === 'gantt' ? 'active' : ''}`.trim();
+      ganttBtn.dataset.behaviorTarget = 'today-view-gantt';
+      ganttBtn.textContent = 'Gantt';
+      ganttBtn.onclick = () => {
+        todaySummaryView = 'gantt';
+        rerender();
+      };
+
+      viewToggle.append(groupedBtn, timelineBtn, agendaBtn, ganttBtn);
 
       const quickLinks = node('div', 'today-summary-links');
       const openEntriesBtn = button('Entrées du jour →', 'small secondary', 'today-open-entries');
@@ -3899,7 +3909,7 @@ export function createUI({
           }
           listEl.appendChild(rollupBlock);
         }
-      } else if (todaySummaryView === 'agenda') {
+      } else if (todaySummaryView === 'agenda' || todaySummaryView === 'gantt') {
         const agendaWrap = node('div', 'today-agenda-host');
         const agendaDataset = buildDailyAgendaDataset({
           entries: state.entries,
@@ -3912,7 +3922,7 @@ export function createUI({
           nowTs: Date.now(),
           fullDay: todayAgendaFullDay,
         });
-        renderCustomChart(agendaWrap, agendaDataset, 'agenda', {
+        renderCustomChart(agendaWrap, agendaDataset, todaySummaryView, {
           showDateNav: false,
           compact: true,
           onToggleFullDay: (nextFull) => {

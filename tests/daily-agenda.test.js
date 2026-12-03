@@ -246,4 +246,80 @@ describe('UI integration: Agenda view in Activités du jour & Dashboard', () => 
     ui.destroy();
     root.remove();
   });
+
+  it('renders horizontal Gantt chart in Activités du jour (Gantt tab) and in Dashboard w-gantt widget', async () => {
+    const onSelectEntry = vi.fn();
+    const multiDayDataset = buildDailyAgendaDataset({
+      entries: [
+        { id: 'g1', activity: 'Analyse', categoryId: 'travail', date: '2026-12-01', start: '09:00', end: '11:00', mins: 120 },
+        { id: 'g2', activity: 'Sport', categoryId: 'sport', date: '2026-12-02', start: '18:00', end: '19:00', mins: 60 },
+      ],
+      categories: DEFAULT_CATEGORIES,
+      period: PERIODS.DAYS_7,
+      refDate: '2026-12-02',
+      nowTs: new Date('2026-12-02T19:30:00').getTime(),
+    });
+
+    const ganttHost = document.createElement('div');
+    renderCustomChart(ganttHost, multiDayDataset, 'gantt', {
+      showDateNav: true,
+      onSelectEntry,
+    });
+
+    expect(ganttHost.querySelector('[data-gantt-chart="true"]')).toBeTruthy();
+    expect(ganttHost.querySelectorAll('[data-gantt-row]').length).toBe(2);
+    const barG1 = ganttHost.querySelector('[data-gantt-bar-id="g1"]');
+    expect(barG1).toBeTruthy();
+    barG1.click();
+    expect(onSelectEntry).toHaveBeenCalledWith('g1');
+
+    // Toggle to 24h single-day mode inside multi-day Gantt
+    const scopeBtn = ganttHost.querySelector('[data-behavior-target="gantt-toggle-scope"]');
+    expect(scopeBtn).toBeTruthy();
+    scopeBtn.click();
+    expect(ganttHost.querySelectorAll('[data-gantt-hour]').length).toBe(24);
+    expect(ganttHost.querySelector('[data-gantt-bar-id="g2"]')).toBeTruthy();
+
+    // Full UI check: Gantt tab in Activités du jour + w-gantt in Dashboard
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+
+    const app = await createAppState();
+    const todayStr = today();
+    app.state.entries = [
+      { id: 'gt-1', activity: 'Architecture', categoryId: 'travail', date: todayStr, start: '08:30', end: '10:30', mins: 120 },
+      { id: 'gt-2', activity: 'Footing', categoryId: 'sport', date: todayStr, start: '12:00', end: '12:45', mins: 45 },
+    ];
+    await app.persist();
+
+    const ui = createUI({
+      root,
+      state: app.state,
+      stateManager: app.stateManager,
+      persist: app.persist,
+      authClient: { isConfigured: () => false, signOut: async () => {} },
+    });
+
+    const ganttTabBtn = root.querySelector('[data-behavior-target="today-view-gantt"]');
+    expect(ganttTabBtn).toBeTruthy();
+    ganttTabBtn.click();
+
+    await vi.waitFor(() => {
+      const ganttEl = root.querySelector('[data-today-summary-list="gantt"] [data-gantt-chart="true"]');
+      expect(ganttEl).toBeTruthy();
+      expect(ganttEl.querySelector('[data-gantt-bar-id="gt-1"]')).toBeTruthy();
+      expect(ganttEl.querySelector('[data-gantt-bar-id="gt-2"]')).toBeTruthy();
+    });
+
+    root.querySelector('#nav-dashboard').click();
+    await vi.waitFor(() => {
+      const widget = root.querySelector('[data-dashboard-widget-id="w-gantt"]');
+      expect(widget).toBeTruthy();
+      expect(widget.querySelector('[data-gantt-chart="true"]')).toBeTruthy();
+      expect(widget.querySelector('[data-gantt-bar-id="gt-1"]')).toBeTruthy();
+    });
+
+    ui.destroy();
+    root.remove();
+  });
 });

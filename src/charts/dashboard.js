@@ -73,7 +73,7 @@ export async function renderCharts({
         ? null
         : customRange;
 
-      if (widget.dataSource === 'agenda' || widget.chartType === 'agenda') {
+      if (widget.dataSource === 'agenda' || widget.dataSource === 'gantt' || widget.chartType === 'agenda' || widget.chartType === 'gantt') {
         const dataset = buildDailyAgendaDataset({
           entries: sourceEntries,
           categories,

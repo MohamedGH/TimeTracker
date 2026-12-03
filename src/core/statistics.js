@@ -945,7 +945,7 @@ export function buildCustomDashboardDataset({
     return { dataSource, ...finalizeSeries(items, metric) };
   }
 
-  if (dataSource === 'agenda') {
+  if (dataSource === 'agenda' || dataSource === 'gantt') {
     return buildDailyAgendaDataset({
       entries,
       categories,
@@ -1079,10 +1079,10 @@ export function buildDailyAgendaDataset({
   categoryFilter = 'global',
   activityFilter = 'global',
   metric = 'minutes',
-  _activeTimer = null,
-  _activeAsyncTimers = [],
+  activeTimer = null,
+  activeAsyncTimers = [],
   refDate = today(),
-  _nowTs = Date.now(),
+  nowTs = Date.now(),
   fullDay = false,
 } = {}) {
   const categoryList = Array.isArray(categories) ? categories : [];
@@ -1091,6 +1091,67 @@ export function buildDailyAgendaDataset({
   const catFiltered = filterEntriesByCategorySubtree(entries, categoryList, categoryFilter);
   const actFiltered = filterEntriesByActivity(catFiltered, activityFilter);
   const periodEntries = filterEntriesByPeriod(actFiltered, period, refDate, customRange);
+  const dateRange = getDateRangeForPeriod(period, refDate, customRange);
+
+  const safeNowTs = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
+  const nowDateObj = new Date(safeNowTs);
+  const liveNowMinutes = nowDateObj.getHours() * 60 + nowDateObj.getMinutes();
+
+  const liveRawItems = [];
+  const pushLiveTimer = (timer, isAsync) => {
+    if (!timer || !timer.activity) return;
+    const tDate = timer.date || refDate;
+    if (dateRange) {
+      if (dateRange.min && tDate < dateRange.min) return;
+      if (dateRange.max && tDate > dateRange.max) return;
+    }
+    const candidate = {
+      activity: String(timer.activity || '').trim() || 'Activité',
+      categoryId: timer.categoryId ?? timer.cat ?? null,
+    };
+    if (filterEntriesByActivity(filterEntriesByCategorySubtree([candidate], categoryList, categoryFilter), activityFilter).length === 0) {
+      return;
+    }
+    let startMins = parseTime(timer.startTime);
+    if (startMins === null && Number.isFinite(Number(timer.startTs))) {
+      const sd = new Date(Number(timer.startTs));
+      startMins = sd.getHours() * 60 + sd.getMinutes();
+    }
+    if (startMins === null) return;
+    const endMins = tDate === refDate ? Math.max(startMins + 1, liveNowMinutes) : MINUTES_PER_DAY;
+    const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
+    const mins = Number.isFinite(Number(timer.startTs))
+      ? Math.max(1, Math.floor((safeNowTs - Number(timer.startTs) - pausedMs) / 60000))
+      : Math.max(1, endMins - startMins);
+    const catMeta = resolveAgendaCategoryMeta(candidate.categoryId, categoryMap);
+    liveRawItems.push({
+      id: timer.id || `live-${isAsync ? 'async' : 'main'}-${tDate}-${startMins}`,
+      date: tDate,
+      activity: candidate.activity,
+      categoryId: catMeta.id,
+      categoryLabel: catMeta.label,
+      categoryColor: catMeta.color,
+      start: timer.startTime || formatTime(startMins),
+      end: formatTime(endMins === MINUTES_PER_DAY ? 0 : endMins),
+      startMinutes: startMins,
+      endMinutes: Math.min(MINUTES_PER_DAY, endMins),
+      mins,
+      formattedDuration: formatDuration(mins),
+      isAsync,
+      appUsage: false,
+      isLive: true,
+      notes: typeof timer.content === 'string' ? timer.content.trim() : '',
+    });
+  };
+
+  if (activeTimer) {
+    pushLiveTimer(activeTimer, false);
+  }
+  if (Array.isArray(activeAsyncTimers)) {
+    for (const asyncT of activeAsyncTimers) {
+      pushLiveTimer(asyncT, true);
+    }
+  }
 
   const byDateSummary = new Map();
   for (const seg of periodEntries) {
@@ -1123,41 +1184,50 @@ export function buildDailyAgendaDataset({
     }
   }
 
-  const columns = availableDates.length > 0
-    ? availableDates.map(d => ({
-        date: d.date,
-        label: formatAgendaDateLabel(d.date),
-        shortLabel: d.date.slice(5).replace('-', '/'),
-        items: assignAgendaOverlapLanes(
-          periodEntries
-            .filter(seg => seg.date === d.date)
-            .map(seg => {
-              const startMins = Number.isFinite(seg.startMinutes) ? seg.startMinutes : parseTime(seg.start);
-              const endMins = Number.isFinite(seg.endMinutes) ? seg.endMinutes : parseTime(seg.end);
-              if (startMins === null || endMins === null) return null;
-              const mins = Math.max(0, Number(seg.mins) || (endMins - startMins));
-              const catMeta = resolveAgendaCategoryMeta(seg.categoryId ?? seg.cat ?? null, categoryMap);
-              return {
-                id: seg.id || `${d.date}-${startMins}-${seg.activity || 'act'}`,
-                activity: String(seg.activity || '').trim() || 'Activité',
-                categoryId: catMeta.id,
-                categoryLabel: catMeta.label,
-                categoryColor: catMeta.color,
-                start: seg.start || formatTime(startMins),
-                end: seg.end || formatTime(endMins === MINUTES_PER_DAY ? 0 : endMins),
-                startMinutes: startMins,
-                endMinutes: endMins >= startMins ? endMins : MINUTES_PER_DAY,
-                mins,
-                formattedDuration: formatDuration(mins),
-                isAsync: Boolean(seg.isAsync),
-                appUsage: Boolean(seg.appUsage),
-                isLive: false,
-                notes: typeof seg.notes === 'string' ? seg.notes.trim() : '',
-              };
-            })
-            .filter(Boolean)
-        ),
-      }))
+  const columnDatesSet = new Set(availableDates.map(d => d.date));
+  for (const live of liveRawItems) {
+    columnDatesSet.add(live.date);
+  }
+  const columnDates = [...columnDatesSet].sort((a, b) => a.localeCompare(b));
+
+  const columns = columnDates.length > 0
+    ? columnDates.map(dateStr => {
+        const dayRecorded = periodEntries
+          .filter(seg => seg.date === dateStr)
+          .map(seg => {
+            const startMins = Number.isFinite(seg.startMinutes) ? seg.startMinutes : parseTime(seg.start);
+            const endMins = Number.isFinite(seg.endMinutes) ? seg.endMinutes : parseTime(seg.end);
+            if (startMins === null || endMins === null) return null;
+            const mins = Math.max(0, Number(seg.mins) || (endMins - startMins));
+            const catMeta = resolveAgendaCategoryMeta(seg.categoryId ?? seg.cat ?? null, categoryMap);
+            return {
+              id: seg.id || `${dateStr}-${startMins}-${seg.activity || 'act'}`,
+              date: dateStr,
+              activity: String(seg.activity || '').trim() || 'Activité',
+              categoryId: catMeta.id,
+              categoryLabel: catMeta.label,
+              categoryColor: catMeta.color,
+              start: seg.start || formatTime(startMins),
+              end: seg.end || formatTime(endMins === MINUTES_PER_DAY ? 0 : endMins),
+              startMinutes: startMins,
+              endMinutes: endMins >= startMins ? endMins : MINUTES_PER_DAY,
+              mins,
+              formattedDuration: formatDuration(mins),
+              isAsync: Boolean(seg.isAsync),
+              appUsage: Boolean(seg.appUsage),
+              isLive: false,
+              notes: typeof seg.notes === 'string' ? seg.notes.trim() : '',
+            };
+          })
+          .filter(Boolean);
+        const dayLive = liveRawItems.filter(l => l.date === dateStr);
+        return {
+          date: dateStr,
+          label: formatAgendaDateLabel(dateStr),
+          shortLabel: dateStr.slice(5).replace('-', '/'),
+          items: assignAgendaOverlapLanes([...dayRecorded, ...dayLive]),
+        };
+      })
     : [{
         date: selectedDate,
         label: formatAgendaDateLabel(selectedDate),
@@ -1165,7 +1235,7 @@ export function buildDailyAgendaDataset({
         items: [],
       }];
 
-  const selectedCol = columns.find(c => c.date === selectedDate) || columns[0] || { items: [] };
+  const selectedCol = columns.find(c => c.date === selectedDate) || { items: [] };
   const items = selectedCol.items;
 
   const startHour = 0;
@@ -1175,11 +1245,10 @@ export function buildDailyAgendaDataset({
     .filter(seg => seg.date === selectedDate)
     .reduce((acc, seg) => acc + (Number(seg.mins) || 0), 0);
 
-  const nowMinutes = (() => {
-    const now = new Date();
-    if (selectedDate !== refDate) return null;
-    return now.getHours() * 60 + now.getMinutes();
-  })();
+  const periodTotalMinutes = periodEntries
+    .reduce((acc, seg) => acc + (Number(seg.mins) || 0), 0);
+
+  const nowMinutes = selectedDate === refDate ? liveNowMinutes : null;
 
   const seriesItems = items
     .filter(item => !item.isLive)
@@ -1205,12 +1274,16 @@ export function buildDailyAgendaDataset({
     endHour,
     fullDay: Boolean(fullDay),
     nowMinutes,
+    liveNowMinutes,
     totalMinutes,
-    sessionCount: periodEntries.filter(seg => seg.date === selectedDate).length,
+    periodTotalMinutes,
+    formattedPeriodTotal: formatDuration(periodTotalMinutes),
+    sessionCount: items.filter(i => !i.isLive).length,
+    periodSessionCount: periodEntries.length,
     liveCount: items.filter(i => i.isLive).length,
     items,
     ...finalizeSeries(seriesItems, metric),
-    empty: periodEntries.length === 0 && items.length === 0,
+    empty: periodEntries.length === 0 && liveRawItems.length === 0,
     formattedTotal: formatDuration(totalMinutes),
   };
 }

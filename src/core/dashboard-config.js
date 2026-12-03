@@ -37,7 +37,7 @@ export const DASHBOARD_CHART_TYPE_DEFS = Object.freeze([
   { id: 'heatmap', label: 'Carte thermique' },
   { id: 'treemap', label: 'Treemap' },
   { id: 'agenda', label: 'Agenda horaire' },
-  { id: 'gantt', label: 'Diagramme de Gantt / Chronologie' },
+  { id: 'gantt', label: 'Diagramme de Gantt' },
   { id: 'table', label: 'Tableau chiffré' },
 ]);
 
@@ -48,6 +48,7 @@ export const DASHBOARD_DATA_SOURCES = Object.freeze({
   ACTIVITIES: 'activities',
   HOURLY: 'hourly',
   AGENDA: 'agenda',
+  GANTT: 'gantt',
   WEEKDAY: 'weekday',
   HEATMAP: 'heatmap',
   MODE: 'mode',
@@ -100,7 +101,15 @@ export const DASHBOARD_DATA_SOURCE_DEFS = Object.freeze([
     label: 'Agenda de la journée',
     description: 'Visualisation horaire des sessions sur une frise agenda',
     defaultChartType: 'agenda',
-    compatibleCharts: ['agenda', 'table'],
+    compatibleCharts: ['agenda', 'gantt', 'table'],
+    compatibleMetrics: ['minutes', 'count'],
+  },
+  {
+    id: 'gantt',
+    label: 'Diagramme de Gantt',
+    description: 'Chronologie horizontale des activités et sessions parallèles',
+    defaultChartType: 'gantt',
+    compatibleCharts: ['gantt', 'agenda', 'table'],
     compatibleMetrics: ['minutes', 'count'],
   },
   {
@@ -204,6 +213,18 @@ export const DASHBOARD_PRESETS = Object.freeze([
         visible: true,
       },
       {
+        id: 'w-gantt',
+        kind: 'chart',
+        title: 'Diagramme de Gantt',
+        dataSource: 'gantt',
+        chartType: 'gantt',
+        metric: 'minutes',
+        period: '7',
+        categoryFilter: 'global',
+        width: 'full',
+        visible: true,
+      },
+      {
         id: 'w-daily',
         kind: 'chart',
         title: 'Temps par jour',
@@ -265,6 +286,18 @@ export const DASHBOARD_PRESETS = Object.freeze([
         chartType: 'agenda',
         metric: 'minutes',
         period: 'today',
+        categoryFilter: 'global',
+        width: 'full',
+        visible: true,
+      },
+      {
+        id: 'w-gantt',
+        kind: 'chart',
+        title: 'Diagramme de Gantt',
+        dataSource: 'gantt',
+        chartType: 'gantt',
+        metric: 'minutes',
+        period: '7',
         categoryFilter: 'global',
         width: 'full',
         visible: true,
@@ -399,6 +432,15 @@ export const QUICK_CHART_TEMPLATES = Object.freeze([
     chartType: 'agenda',
     metric: 'minutes',
     period: 'today',
+    width: 'full',
+  },
+  {
+    id: 'tpl-gantt-timeline',
+    label: 'Diagramme de Gantt (Chronologie)',
+    dataSource: 'gantt',
+    chartType: 'gantt',
+    metric: 'minutes',
+    period: '7',
     width: 'full',
   },
   {
@@ -541,6 +583,9 @@ export function getDefaultTitleForChart({ dataSource, chartType: _chartType, met
     if (metric === 'avg') return 'Moyenne par jour';
     if (metric === 'max') return 'Session max par jour';
     return 'Temps par jour';
+  }
+  if (dataSource === 'gantt' || _chartType === 'gantt') {
+    return 'Diagramme de Gantt';
   }
   if (dataSource === 'agenda') {
     return 'Agenda de la journée';
