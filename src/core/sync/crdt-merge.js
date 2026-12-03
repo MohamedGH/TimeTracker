@@ -5,6 +5,15 @@
  */
 
 import { DEFAULT_CATEGORIES } from '../model.js';
+import {
+  MAX_DURATION_MINS,
+  MAX_IMPORT_BYTES,
+  MAX_IMPORT_CATEGORIES,
+  MAX_IMPORT_ITEMS,
+  MAX_IMPORT_TEMPLATES,
+  hasSafeObjectStructure,
+} from '../validation.js';
+import { ENTRY_KINDS } from '../entry-provenance.js';
 
 export const SYNC_FORMAT = 'timetracker-sync-v1';
 
@@ -316,9 +325,61 @@ export function serializeSyncPayload({
   };
 }
 
+function assertSyncItemsValid(items, label, maxLen, itemValidator) {
+  if (items === undefined) return [];
+  if (!Array.isArray(items)) {
+    throw new Error(`Collection ${label} invalide dans le message de synchronisation.`);
+  }
+  if (items.length > maxLen) {
+    throw new Error(`Collection ${label} dépasse la limite autorisée.`);
+  }
+  const clean = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`Élément malformé dans ${label}.`);
+    }
+    if (typeof item.id !== 'string' || !item.id.trim() || item.id.length > 200) {
+      throw new Error(`Identifiant invalide dans ${label}.`);
+    }
+    if (itemValidator && !itemValidator(item)) {
+      throw new Error(`Données invalides dans ${label}.`);
+    }
+    clean.push(item);
+  }
+  return clean;
+}
+
+function isValidSyncEntryShape(entry) {
+  if (entry.activity !== undefined && (typeof entry.activity !== 'string' || entry.activity.length > 500)) return false;
+  if (entry.mins !== undefined && (typeof entry.mins !== 'number' || !Number.isFinite(entry.mins) || entry.mins < 0 || entry.mins > MAX_DURATION_MINS)) {
+    return false;
+  }
+  if (entry.entryKind !== undefined && entry.entryKind !== ENTRY_KINDS.PRIMARY && entry.entryKind !== ENTRY_KINDS.APP_OBSERVATION) {
+    return false;
+  }
+  return true;
+}
+
+function isValidSyncCategoryShape(cat) {
+  if (cat.label !== undefined && (typeof cat.label !== 'string' || cat.label.length > 200)) return false;
+  if (cat.parentId !== undefined && cat.parentId !== null && (typeof cat.parentId !== 'string' || cat.parentId.length > 200)) {
+    return false;
+  }
+  return true;
+}
+
+function isValidSyncTemplateShape(tpl) {
+  if (tpl.name !== undefined && (typeof tpl.name !== 'string' || tpl.name.length > 300)) return false;
+  if (tpl.steps !== undefined && (!Array.isArray(tpl.steps) || tpl.steps.length > 500)) return false;
+  return true;
+}
+
 export function parseSyncPayload(raw) {
   let parsed = raw;
   if (typeof raw === 'string') {
+    if (raw.length > MAX_IMPORT_BYTES) {
+      throw new Error('Données de synchronisation trop volumineuses.');
+    }
     try {
       parsed = JSON.parse(raw);
     } catch {
@@ -328,19 +389,26 @@ export function parseSyncPayload(raw) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('Format de synchronisation invalide.');
   }
+  if (!hasSafeObjectStructure(parsed)) {
+    throw new Error('Structure de synchronisation non sécurisée.');
+  }
+
+  const rawActivities = parsed.savedActivities !== undefined ? parsed.savedActivities : parsed.activities;
+  const rawTemplates = parsed.templates !== undefined ? parsed.templates : parsed.activityTemplates;
+
+  const entries = assertSyncItemsValid(parsed.entries, 'entries', MAX_IMPORT_ITEMS, isValidSyncEntryShape);
+  const activities = assertSyncItemsValid(rawActivities, 'activities', MAX_IMPORT_ITEMS);
+  const categories = assertSyncItemsValid(parsed.categories, 'categories', MAX_IMPORT_CATEGORIES, isValidSyncCategoryShape);
+  const templates = assertSyncItemsValid(rawTemplates, 'templates', MAX_IMPORT_TEMPLATES, isValidSyncTemplateShape);
 
   return {
-    format: parsed.format || SYNC_FORMAT,
-    deviceId: typeof parsed.deviceId === 'string' ? parsed.deviceId : 'remote',
+    format: typeof parsed.format === 'string' ? parsed.format : SYNC_FORMAT,
+    deviceId: typeof parsed.deviceId === 'string' ? parsed.deviceId.slice(0, 128) : 'remote',
     exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null,
-    entries: Array.isArray(parsed.entries) ? parsed.entries : [],
-    activities: Array.isArray(parsed.savedActivities)
-      ? parsed.savedActivities
-      : (Array.isArray(parsed.activities) ? parsed.activities : []),
-    categories: Array.isArray(parsed.categories) ? parsed.categories : [],
-    templates: Array.isArray(parsed.templates)
-      ? parsed.templates
-      : (Array.isArray(parsed.activityTemplates) ? parsed.activityTemplates : []),
+    entries,
+    activities,
+    categories,
+    templates,
     tombstones: normalizeTombstones(parsed.tombstones),
   };
 }

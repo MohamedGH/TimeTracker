@@ -68,8 +68,13 @@ export async function removeValue(key) {
 export async function clearAllData() {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).clear();
+    const storeNames = db.objectStoreNames.contains(BEHAVIOR_STORE_NAME)
+      ? [STORE_NAME, BEHAVIOR_STORE_NAME]
+      : [STORE_NAME];
+    const tx = db.transaction(storeNames, 'readwrite');
+    for (const storeName of storeNames) {
+      tx.objectStore(storeName).clear();
+    }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error || new Error('Impossible d’effacer toutes les données.'));
   });

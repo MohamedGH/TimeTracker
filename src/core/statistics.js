@@ -6,6 +6,7 @@
 import { addDays, formatTime, MINUTES_PER_DAY, parseTime, splitEntryByDay, today } from './time.js';
 import { getDescendants } from './category-tree.js';
 import { normalizeSearchText } from './ui-state.js';
+import { isAppObservationEntry, partitionEntriesByKind } from './entry-provenance.js';
 
 
 export const PERIODS = Object.freeze({
@@ -110,15 +111,21 @@ export function getPreviousDateRangeForPeriod(period, refDate = today(), customR
 }
 
 /**
- * Aggregates duration by category, rolling up sub-category minutes to their ancestors.
- * Pure function: (entries, categories) -> CategoryAggregate[]
+ * Aggregates duration by category, rolling up sub-category minutes to their ancestors
+ * in a single O(C + E) memoized pass with cycle protection.
+ * Pure function: (entries, categories, options) -> CategoryAggregate[]
  */
-export function aggregateCategoryBreakdown(entries = [], categories = []) {
+export function aggregateCategoryBreakdown(entries = [], categories = [], { includeAppObservations = false } = {}) {
+  const safeCategories = Array.isArray(categories) ? categories : [];
+  const sourceEntries = includeAppObservations
+    ? (Array.isArray(entries) ? entries : [])
+    : partitionEntriesByKind(entries).primaryEntries;
+
   const directMinsMap = new Map();
   const directCountMap = new Map();
   const directMaxMap = new Map();
 
-  for (const entry of entries) {
+  for (const entry of sourceEntries) {
     const mins = Math.max(0, Number(entry.mins) || 0);
     const catId = entry.categoryId || '__uncategorized__';
     directMinsMap.set(catId, (directMinsMap.get(catId) || 0) + mins);
@@ -126,26 +133,44 @@ export function aggregateCategoryBreakdown(entries = [], categories = []) {
     directMaxMap.set(catId, Math.max(directMaxMap.get(catId) || 0, mins));
   }
 
-  const totalPeriodMins = [...directMinsMap.values()].reduce((sum, v) => sum + v, 0);
+  let totalPeriodMins = 0;
+  for (const mins of directMinsMap.values()) totalPeriodMins += mins;
 
-  // For each category, compute its total (direct + all its descendants)
-  const result = categories.map(cat => {
-    const descendantIds = new Set(getDescendants(categories, cat.id).map(d => d.id));
-    descendantIds.add(cat.id);
+  const childrenMap = new Map();
+  for (const cat of safeCategories) {
+    if (!cat?.id || !cat.parentId || cat.parentId === cat.id) continue;
+    if (!childrenMap.has(cat.parentId)) childrenMap.set(cat.parentId, []);
+    childrenMap.get(cat.parentId).push(cat.id);
+  }
 
-    let recursiveMins = 0;
-    let recursiveCount = 0;
-    let recursiveMax = 0;
-    for (const [id, mins] of directMinsMap.entries()) {
-      if (descendantIds.has(id)) {
-        recursiveMins += mins;
-        recursiveCount += directCountMap.get(id) || 0;
-        recursiveMax = Math.max(recursiveMax, directMaxMap.get(id) || 0);
-      }
+  const rollupCache = new Map();
+  const resolveRollup = (catId, ancestors = new Set()) => {
+    if (rollupCache.has(catId)) return rollupCache.get(catId);
+    if (ancestors.has(catId)) return { mins: 0, count: 0, max: 0 };
+
+    ancestors.add(catId);
+    let mins = directMinsMap.get(catId) || 0;
+    let count = directCountMap.get(catId) || 0;
+    let max = directMaxMap.get(catId) || 0;
+
+    const childIds = childrenMap.get(catId) || [];
+    for (const childId of childIds) {
+      const childRollup = resolveRollup(childId, ancestors);
+      mins += childRollup.mins;
+      count += childRollup.count;
+      max = Math.max(max, childRollup.max);
     }
+    ancestors.delete(catId);
 
+    const out = { mins, count, max };
+    rollupCache.set(catId, out);
+    return out;
+  };
+
+  const result = safeCategories.map(cat => {
+    const agg = resolveRollup(cat.id);
     const directMins = directMinsMap.get(cat.id) || 0;
-    const percentage = totalPeriodMins > 0 ? (recursiveMins / totalPeriodMins) * 100 : 0;
+    const percentage = totalPeriodMins > 0 ? (agg.mins / totalPeriodMins) * 100 : 0;
 
     return {
       id: cat.id,
@@ -153,13 +178,13 @@ export function aggregateCategoryBreakdown(entries = [], categories = []) {
       color: cat.color || '#948C7E',
       parentId: cat.parentId ?? null,
       directMins,
-      totalMins: recursiveMins,
-      count: recursiveCount,
-      max: recursiveMax,
+      totalMins: agg.mins,
+      count: agg.count,
+      max: agg.max,
       percentage: Math.round(percentage * 10) / 10,
       percentageFormatted: `${(Math.round(percentage * 10) / 10).toFixed(1)}%`,
-      formattedTotal: formatDuration(recursiveMins),
-      hasChildren: categories.some(c => c.parentId === cat.id),
+      formattedTotal: formatDuration(agg.mins),
+      hasChildren: (childrenMap.get(cat.id)?.length || 0) > 0,
     };
   });
 
@@ -175,6 +200,7 @@ export function aggregateCategoryBreakdown(entries = [], categories = []) {
       directMins: uncategorizedMins,
       totalMins: uncategorizedMins,
       count: directCountMap.get('__uncategorized__') || 0,
+      max: directMaxMap.get('__uncategorized__') || 0,
       percentage: Math.round(pct * 10) / 10,
       percentageFormatted: `${(Math.round(pct * 10) / 10).toFixed(1)}%`,
       formattedTotal: formatDuration(uncategorizedMins),
@@ -182,7 +208,6 @@ export function aggregateCategoryBreakdown(entries = [], categories = []) {
     });
   }
 
-  // Filter to roots or categories with activity, sorted descending by total time
   return result
     .filter(c => c.totalMins > 0)
     .sort((a, b) => b.totalMins - a.totalMins);
@@ -311,11 +336,45 @@ export function calculateDashboardStats(
   refDate = today(),
   options = {}
 ) {
-  const { customRange = null, categoryFilter = 'all', activityFilter = 'all' } = options || {};
+  const {
+    customRange = null,
+    categoryFilter = 'all',
+    activityFilter = 'all',
+    includeAppObservations = false,
+  } = options || {};
   const catScoped = filterEntriesByCategorySubtree(allEntries, categories, categoryFilter);
   const scopedEntries = filterEntriesByActivity(catScoped, activityFilter);
-  const periodEntries = filterEntriesByPeriod(scopedEntries, period, refDate, customRange);
-  const todayEntries = filterEntriesByPeriod(scopedEntries, PERIODS.TODAY, refDate);
+  const { primaryEntries: primaryScoped, observationEntries: observationScoped } = includeAppObservations
+    ? { primaryEntries: scopedEntries, observationEntries: [] }
+    : partitionEntriesByKind(scopedEntries);
+
+  const currentRange = getDateRangeForPeriod(period, refDate, customRange);
+  const prevRange = getPreviousDateRangeForPeriod(period, refDate, customRange);
+
+  // Single-pass split across days for current period, today, and comparison previous period
+  const allPrimarySplits = primaryScoped.flatMap(splitEntryByDay);
+  const periodEntries = [];
+  const todayEntries = [];
+  const prevEntries = [];
+
+  for (const entry of allPrimarySplits) {
+    if (!entry?.date) continue;
+    if (entry.date === refDate) todayEntries.push(entry);
+    if (!currentRange || ((!currentRange.min || entry.date >= currentRange.min) && (!currentRange.max || entry.date <= currentRange.max))) {
+      periodEntries.push(entry);
+    }
+    if (prevRange && entry.date >= prevRange.min && entry.date <= prevRange.max) {
+      prevEntries.push(entry);
+    }
+  }
+
+  const observationSplits = observationScoped.flatMap(splitEntryByDay).filter(entry => {
+    if (!entry?.date) return false;
+    if (!currentRange) return true;
+    return (!currentRange.min || entry.date >= currentRange.min) && (!currentRange.max || entry.date <= currentRange.max);
+  });
+  const appObservationMinutes = observationSplits.reduce((sum, e) => sum + (Math.max(0, Number(e.mins) || 0)), 0);
+  const appObservationCount = observationSplits.length;
 
   const totalMinutes = periodEntries.reduce((sum, e) => sum + (Math.max(0, Number(e.mins) || 0)), 0);
   const todayMinutes = todayEntries.reduce((sum, e) => sum + (Math.max(0, Number(e.mins) || 0)), 0);
@@ -325,20 +384,15 @@ export function calculateDashboardStats(
   const dailyAverageMinutes = activeDaysCount > 0 ? Math.round(totalMinutes / activeDaysCount) : 0;
   const averageSessionMinutes = periodEntries.length > 0 ? Math.round(totalMinutes / periodEntries.length) : 0;
 
-  const currentRange = getDateRangeForPeriod(period, refDate, customRange);
   const periodDaysCount = currentRange && currentRange.min !== '0000-01-01' && currentRange.max !== '9999-12-31'
     ? Math.max(1, Math.round((new Date(`${currentRange.max}T12:00:00`).getTime() - new Date(`${currentRange.min}T12:00:00`).getTime()) / 86400000) + 1)
     : null;
 
-  const prevRange = getPreviousDateRangeForPeriod(period, refDate, customRange);
   let previousTotalMinutes = null;
   let previousEntryCount = null;
   let deltaMinutes = null;
   let deltaPct = null;
   if (prevRange) {
-    const prevEntries = scopedEntries.flatMap(splitEntryByDay).filter(
-      e => e?.date && e.date >= prevRange.min && e.date <= prevRange.max
-    );
     previousTotalMinutes = prevEntries.reduce((sum, e) => sum + (Math.max(0, Number(e.mins) || 0)), 0);
     previousEntryCount = prevEntries.length;
     deltaMinutes = totalMinutes - previousTotalMinutes;
@@ -347,7 +401,7 @@ export function calculateDashboardStats(
       : null;
   }
 
-  const categoryBreakdown = aggregateCategoryBreakdown(periodEntries, categories);
+  const categoryBreakdown = aggregateCategoryBreakdown(periodEntries, categories, { includeAppObservations: true });
   const rootCategoryBreakdown = categoryBreakdown.filter(c => !c.parentId);
   const topActivities = aggregateTopActivities(periodEntries, categories, 6);
 
@@ -379,6 +433,9 @@ export function calculateDashboardStats(
     formattedTotal: formatDuration(totalMinutes),
     todayMinutes,
     formattedToday: formatDuration(todayMinutes),
+    appObservationMinutes,
+    appObservationCount,
+    formattedAppObservation: formatDuration(appObservationMinutes),
     activeDaysCount,
     periodDaysCount,
     dailyAverageMinutes,
@@ -489,11 +546,26 @@ export function buildCustomDashboardDataset({
   activityFilter = 'global',
   timeGrain = 'day',
   refDate = today(),
+  includeAppObservations = false,
 } = {}) {
+  if (dataSource === 'agenda' || dataSource === 'gantt') {
+    return buildDailyAgendaDataset({
+      entries,
+      categories,
+      period,
+      customRange,
+      categoryFilter,
+      activityFilter,
+      metric,
+      refDate,
+    });
+  }
+
   const catFiltered = filterEntriesByCategorySubtree(entries, categories, categoryFilter);
   const actFiltered = filterEntriesByActivity(catFiltered, activityFilter);
+  const primaryOnly = includeAppObservations ? actFiltered : partitionEntriesByKind(actFiltered).primaryEntries;
   const periodEntries = filterEntriesByPeriod(
-    actFiltered,
+    primaryOnly,
     period,
     refDate,
     customRange
@@ -1083,6 +1155,13 @@ function formatAgendaShortLabel(ymd) {
   }
 }
 
+function localDateYmd(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 /**
  * Builds an hourly day-agenda dataset for visualizing recordings like a calendar schedule.
  */
@@ -1113,51 +1192,98 @@ export function buildDailyAgendaDataset({
   const nowDateObj = new Date(safeNowTs);
   const liveNowMinutes = nowDateObj.getHours() * 60 + nowDateObj.getMinutes();
 
+  const recordedKeySet = new Set(
+    periodEntries
+      .filter(seg => seg?.id && seg?.date)
+      .map(seg => `${seg.id}::${seg.date}`)
+  );
+
   const liveRawItems = [];
+  const seenLiveIds = new Set();
+
   const pushLiveTimer = (timer, isAsync) => {
     if (!timer || !timer.activity) return;
-    const tDate = timer.date || refDate;
-    if (dateRange) {
-      if (dateRange.min && tDate < dateRange.min) return;
-      if (dateRange.max && tDate > dateRange.max) return;
-    }
     const candidate = {
       activity: String(timer.activity || '').trim() || 'Activité',
       categoryId: timer.categoryId ?? timer.cat ?? null,
     };
+    const liveKey = timer.id
+      ? `id:${timer.id}`
+      : `anon:${candidate.activity.toLowerCase()}::${timer.date || ''}::${timer.startTime || ''}::${Number(timer.startTs) || ''}`;
+    if (seenLiveIds.has(liveKey)) return;
+    seenLiveIds.add(liveKey);
+
     if (filterEntriesByActivity(filterEntriesByCategorySubtree([candidate], categoryList, categoryFilter), activityFilter).length === 0) {
       return;
     }
-    let startMins = parseTime(timer.startTime);
-    if (startMins === null && Number.isFinite(Number(timer.startTs))) {
-      const sd = new Date(Number(timer.startTs));
-      startMins = sd.getHours() * 60 + sd.getMinutes();
+
+    const startTsNum = Number(timer.startTs);
+    let initialDate = typeof timer.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(timer.date)
+      ? timer.date
+      : null;
+    let initialStartMins = parseTime(timer.startTime);
+
+    if (Number.isFinite(startTsNum) && startTsNum > 0) {
+      const sd = new Date(startTsNum);
+      if (!initialDate) initialDate = localDateYmd(sd);
+      if (initialStartMins === null) {
+        initialStartMins = sd.getHours() * 60 + sd.getMinutes();
+      }
     }
-    if (startMins === null) return;
-    const endMins = tDate === refDate ? Math.max(startMins + 1, liveNowMinutes) : MINUTES_PER_DAY;
-    const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
-    const mins = Number.isFinite(Number(timer.startTs))
-      ? Math.max(1, Math.floor((safeNowTs - Number(timer.startTs) - pausedMs) / 60000))
-      : Math.max(1, endMins - startMins);
+
+    if (!initialDate) initialDate = refDate;
+    if (initialStartMins === null) return;
+
+    const effectiveEndDate = initialDate <= refDate ? refDate : initialDate;
     const catMeta = resolveAgendaCategoryMeta(candidate.categoryId, categoryMap);
-    liveRawItems.push({
-      id: timer.id || `live-${isAsync ? 'async' : 'main'}-${tDate}-${startMins}`,
-      date: tDate,
-      activity: candidate.activity,
-      categoryId: catMeta.id,
-      categoryLabel: catMeta.label,
-      categoryColor: catMeta.color,
-      start: timer.startTime || formatTime(startMins),
-      end: formatTime(endMins === MINUTES_PER_DAY ? 0 : endMins),
-      startMinutes: startMins,
-      endMinutes: Math.min(MINUTES_PER_DAY, endMins),
-      mins,
-      formattedDuration: formatDuration(mins),
-      isAsync,
-      appUsage: false,
-      isLive: true,
-      notes: typeof timer.content === 'string' ? timer.content.trim() : '',
-    });
+    const totalElapsedMins = Number.isFinite(startTsNum) && startTsNum > 0
+      ? Math.max(1, Math.floor((safeNowTs - startTsNum - Math.max(0, Number(timer.pausedMs) || 0)) / 60000))
+      : null;
+
+    let cursorDate = initialDate;
+    let guard = 0;
+    while (cursorDate <= effectiveEndDate && guard < 14) {
+      guard += 1;
+      const sliceStart = cursorDate === initialDate ? initialStartMins : 0;
+      const sliceEnd = cursorDate === refDate
+        ? Math.max(sliceStart + 1, liveNowMinutes)
+        : MINUTES_PER_DAY;
+      const sliceMins = cursorDate === initialDate && cursorDate === refDate && totalElapsedMins !== null
+        ? totalElapsedMins
+        : Math.max(1, sliceEnd - sliceStart);
+
+      const withinRange = !dateRange
+        || ((!dateRange.min || cursorDate >= dateRange.min) && (!dateRange.max || cursorDate <= dateRange.max));
+
+      const baseId = timer.id || `live-${isAsync ? 'async' : 'main'}-${initialDate}-${initialStartMins}`;
+      const alreadyRecordedOnSlice = timer.id && recordedKeySet.has(`${timer.id}::${cursorDate}`);
+
+      if (withinRange && !alreadyRecordedOnSlice) {
+        liveRawItems.push({
+          id: cursorDate === initialDate ? baseId : `${baseId}::${cursorDate}`,
+          baseTimerId: baseId,
+          date: cursorDate,
+          activity: candidate.activity,
+          categoryId: catMeta.id,
+          categoryLabel: catMeta.label,
+          categoryColor: catMeta.color,
+          start: cursorDate === initialDate ? (timer.startTime || formatTime(sliceStart)) : '00:00',
+          end: sliceEnd >= MINUTES_PER_DAY ? '00:00' : formatTime(sliceEnd),
+          startMinutes: sliceStart,
+          endMinutes: Math.min(MINUTES_PER_DAY, sliceEnd),
+          mins: sliceMins,
+          formattedDuration: formatDuration(sliceMins),
+          isAsync: Boolean(isAsync || timer.isAsync),
+          appUsage: false,
+          isAppObservation: false,
+          isLive: true,
+          notes: typeof timer.content === 'string' ? timer.content.trim() : '',
+        });
+      }
+
+      if (cursorDate === effectiveEndDate) break;
+      cursorDate = addDays(cursorDate, 1);
+    }
   };
 
   if (activeTimer) {
@@ -1172,16 +1298,21 @@ export function buildDailyAgendaDataset({
   const byDateSummary = new Map();
   for (const seg of periodEntries) {
     if (!seg?.date) continue;
-    const prev = byDateSummary.get(seg.date) || { date: seg.date, minutes: 0, count: 0 };
-    prev.minutes += Math.max(0, Number(seg.mins) || 0);
-    prev.count += 1;
+    const prev = byDateSummary.get(seg.date) || { date: seg.date, minutes: 0, count: 0, allCount: 0 };
+    prev.allCount += 1;
+    if (!isAppObservationEntry(seg)) {
+      prev.minutes += Math.max(0, Number(seg.mins) || 0);
+      prev.count += 1;
+    }
     byDateSummary.set(seg.date, prev);
   }
 
   const availableDates = [...byDateSummary.values()]
     .sort((a, b) => a.date.localeCompare(b.date))
     .map(d => ({
-      ...d,
+      date: d.date,
+      minutes: d.minutes,
+      count: d.count,
       formattedMinutes: formatDuration(d.minutes),
     }));
 
@@ -1216,6 +1347,7 @@ export function buildDailyAgendaDataset({
             if (startMins === null || endMins === null) return null;
             const mins = Math.max(0, Number(seg.mins) || (endMins - startMins));
             const catMeta = resolveAgendaCategoryMeta(seg.categoryId ?? seg.cat ?? null, categoryMap);
+            const isObs = isAppObservationEntry(seg);
             return {
               id: seg.id || `${dateStr}-${startMins}-${seg.activity || 'act'}`,
               date: dateStr,
@@ -1231,20 +1363,22 @@ export function buildDailyAgendaDataset({
               formattedDuration: formatDuration(mins),
               isAsync: Boolean(seg.isAsync),
               appUsage: Boolean(seg.appUsage),
+              isAppObservation: isObs,
               isLive: false,
               notes: typeof seg.notes === 'string' ? seg.notes.trim() : '',
             };
           })
           .filter(Boolean);
         const dayLive = liveRawItems.filter(l => l.date === dateStr);
-        const colTotalMins = dayRecorded.reduce((acc, s) => acc + (Number(s.mins) || 0), 0);
+        const primaryDayRecorded = dayRecorded.filter(s => !s.isAppObservation);
+        const colTotalMins = primaryDayRecorded.reduce((acc, s) => acc + (Number(s.mins) || 0), 0);
         return {
           date: dateStr,
           label: formatAgendaDateLabel(dateStr),
           shortLabel: formatAgendaShortLabel(dateStr),
           totalMinutes: colTotalMins,
           formattedMinutes: formatDuration(colTotalMins),
-          sessionCount: dayRecorded.length,
+          sessionCount: primaryDayRecorded.length,
           items: assignAgendaOverlapLanes([...dayRecorded, ...dayLive]),
         };
       })
@@ -1258,23 +1392,55 @@ export function buildDailyAgendaDataset({
         items: [],
       }];
 
-  const selectedCol = columns.find(c => c.date === selectedDate) || { items: [] };
+  const selectedCol = columns.find(c => c.date === selectedDate) || { items: [], totalMinutes: 0, sessionCount: 0 };
   const items = selectedCol.items;
 
-  const startHour = 0;
-  const endHour = 24;
+  let startHour = 0;
+  let endHour = 24;
+  if (!fullDay) {
+    const visibleItems = columns.flatMap(col => col.items || []);
+    if (visibleItems.length > 0) {
+      let minStart = Infinity;
+      let maxEnd = -Infinity;
+      for (const it of visibleItems) {
+        minStart = Math.min(minStart, Number(it.startMinutes) || 0);
+        maxEnd = Math.max(maxEnd, Number(it.endMinutes) || Number(it.startMinutes) || 0);
+      }
+      if (selectedDate === refDate && visibleItems.some(it => it.isLive) && Number.isFinite(liveNowMinutes)) {
+        maxEnd = Math.max(maxEnd, liveNowMinutes);
+      }
+      let sHour = Math.max(0, Math.floor(minStart / 60) - 1);
+      let eHour = Math.min(24, Math.ceil((maxEnd + 60) / 60));
+      if (eHour - sHour < 6) {
+        const deficit = 6 - (eHour - sHour);
+        const padAfter = Math.min(24 - eHour, Math.ceil(deficit / 2));
+        eHour += padAfter;
+        sHour = Math.max(0, sHour - (deficit - padAfter));
+      }
+      startHour = sHour;
+      endHour = Math.max(sHour + 1, eHour);
+    } else if (selectedDate === refDate && Number.isFinite(liveNowMinutes)) {
+      const centerHour = Math.floor(liveNowMinutes / 60);
+      startHour = Math.max(0, Math.min(16, centerHour - 3));
+      endHour = Math.min(24, Math.max(startHour + 6, centerHour + 3));
+    } else {
+      startHour = 7;
+      endHour = 21;
+    }
+  }
 
   const totalMinutes = periodEntries
-    .filter(seg => seg.date === selectedDate)
+    .filter(seg => seg.date === selectedDate && !isAppObservationEntry(seg))
     .reduce((acc, seg) => acc + (Number(seg.mins) || 0), 0);
 
   const periodTotalMinutes = periodEntries
+    .filter(seg => !isAppObservationEntry(seg))
     .reduce((acc, seg) => acc + (Number(seg.mins) || 0), 0);
 
   const nowMinutes = selectedDate === refDate ? liveNowMinutes : null;
 
   const seriesItems = items
-    .filter(item => !item.isLive)
+    .filter(item => !item.isLive && !item.isAppObservation)
     .map(item => ({
       key: item.id,
       label: `${item.start}–${item.end} · ${item.activity}`,
@@ -1301,8 +1467,8 @@ export function buildDailyAgendaDataset({
     totalMinutes,
     periodTotalMinutes,
     formattedPeriodTotal: formatDuration(periodTotalMinutes),
-    sessionCount: items.filter(i => !i.isLive).length,
-    periodSessionCount: periodEntries.length,
+    sessionCount: items.filter(i => !i.isLive && !i.isAppObservation).length,
+    periodSessionCount: periodEntries.filter(seg => !isAppObservationEntry(seg)).length,
     liveCount: items.filter(i => i.isLive).length,
     items,
     ...finalizeSeries(seriesItems, metric),

@@ -7,11 +7,28 @@ import {
   isEnvScriptRequest,
   isNonHtmlAssetRequest,
   resolveDevServiceWorkerCleanupKind,
+  resolveLocalServerOptions,
   shouldRejectSpaFallbackForRequest,
   stripQueryAndHash,
 } from '../src/core/dev-server-guards.js';
 
 describe('Vite dev/preview request guards (prevent HTML fallback SyntaxError)', () => {
+  it('enforces localhost (127.0.0.1), cors: false, and no wildcard allowedHosts by default', () => {
+    const devOpts = resolveLocalServerOptions({ port: 3000 });
+    expect(devOpts).toEqual({
+      host: '127.0.0.1',
+      port: 3000,
+      strictPort: true,
+      cors: false,
+    });
+    expect('allowedHosts' in devOpts).toBe(false);
+
+    const customHost = resolveLocalServerOptions({ host: '::1', port: 4173 });
+    expect(customHost.host).toBe('::1');
+    expect(customHost.port).toBe(4173);
+    expect(customHost.cors).toBe(false);
+  });
+
   it('strips query strings and hashes cleanly', () => {
     expect(stripQueryAndHash('/env.js?v=123#hash')).toBe('/env.js');
     expect(stripQueryAndHash('/assets/index-abc.js?import')).toBe('/assets/index-abc.js');

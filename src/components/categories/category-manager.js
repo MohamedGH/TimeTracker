@@ -1106,21 +1106,39 @@ export function renderCategoryDeleteConfirmModal({
   if (descendants.length > 0) {
     const subNotice = document.createElement('div');
     subNotice.className = 'impact-item impact-warning';
-    subNotice.innerHTML = `⚠️ <strong>${descendants.length} sous-catégorie${descendants.length > 1 ? 's' : ''}</strong> seront également supprimées en cascade (${descendants.map(d => d.label).join(', ')}).`;
+    const strong = document.createElement('strong');
+    strong.textContent = `${descendants.length} sous-catégorie${descendants.length > 1 ? 's' : ''}`;
+    subNotice.append(
+      document.createTextNode('⚠️ '),
+      strong,
+      document.createTextNode(` seront également supprimées en cascade (${descendants.map(d => d.label).join(', ')}).`),
+    );
     impactList.appendChild(subNotice);
   }
 
   if (entryCount > 0) {
     const entryNotice = document.createElement('div');
     entryNotice.className = 'impact-item';
-    entryNotice.innerHTML = `⏱️ <strong>${entryCount} entrée${entryCount > 1 ? 's' : ''} de temps</strong> associée${entryCount > 1 ? 's' : ''} deviendront non catégorisées (vos données temporelles restent conservées).`;
+    const strong = document.createElement('strong');
+    strong.textContent = `${entryCount} entrée${entryCount > 1 ? 's' : ''} de temps`;
+    entryNotice.append(
+      document.createTextNode('⏱️ '),
+      strong,
+      document.createTextNode(` associée${entryCount > 1 ? 's' : ''} deviendront non catégorisées (vos données temporelles restent conservées).`),
+    );
     impactList.appendChild(entryNotice);
   }
 
   if (activityCount > 0) {
     const actNotice = document.createElement('div');
     actNotice.className = 'impact-item';
-    actNotice.innerHTML = `📋 <strong>${activityCount} activité${activityCount > 1 ? 's' : ''} enregistrée${activityCount > 1 ? 's' : ''}</strong> seront dissociée${activityCount > 1 ? 's' : ''}.`;
+    const strong = document.createElement('strong');
+    strong.textContent = `${activityCount} activité${activityCount > 1 ? 's' : ''} enregistrée${activityCount > 1 ? 's' : ''}`;
+    actNotice.append(
+      document.createTextNode('📋 '),
+      strong,
+      document.createTextNode(` seront dissociée${activityCount > 1 ? 's' : ''}.`),
+    );
     impactList.appendChild(actNotice);
   }
 

@@ -91,3 +91,19 @@ export function buildRuntimeEnvScript(env = {}) {
 export function buildInlineRuntimeEnvObjectLiteral(env = {}) {
   return JSON.stringify(env ?? {}).replace(/</g, '\\u003c');
 }
+
+export const DEFAULT_LOCAL_SERVER_HOST = '127.0.0.1';
+export const DEFAULT_LOCAL_SERVER_PORT = 3000;
+
+export function resolveLocalServerOptions({ port = DEFAULT_LOCAL_SERVER_PORT, host = DEFAULT_LOCAL_SERVER_HOST } = {}) {
+  const cleanHost = typeof host === 'string' && host.trim() ? host.trim() : DEFAULT_LOCAL_SERVER_HOST;
+  const safePort = Number.isInteger(Number(port)) && Number(port) > 0 ? Number(port) : DEFAULT_LOCAL_SERVER_PORT;
+  return {
+    host: cleanHost,
+    port: safePort,
+    strictPort: true,
+    cors: false,
+  };
+}
+
+

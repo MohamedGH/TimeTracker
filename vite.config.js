@@ -7,6 +7,7 @@ import {
   buildRuntimeEnvScript,
   isEnvScriptRequest,
   resolveDevServiceWorkerCleanupKind,
+  resolveLocalServerOptions,
   shouldRejectSpaFallbackForRequest,
 } from './src/core/dev-server-guards.js';
 
@@ -237,19 +238,7 @@ export default defineConfig(({ mode, command }) => {
         },
       }),
     ],
-    server: {
-      host: '0.0.0.0',
-      port: 3000,
-      strictPort: true,
-      cors: true,
-      allowedHosts: true,
-    },
-    preview: {
-      host: '0.0.0.0',
-      port: 3000,
-      strictPort: true,
-      cors: true,
-      allowedHosts: true,
-    },
+    server: resolveLocalServerOptions(),
+    preview: resolveLocalServerOptions(),
   };
 });

@@ -60,7 +60,8 @@ export function migrateCategoryTree(customCategories = [], subCategories = []) {
 }
 
 export function getChildren(nodes, parentId = null) {
-  return nodes.filter(node => (node.parentId ?? null) === parentId);
+  if (!Array.isArray(nodes)) return [];
+  return nodes.filter(node => node && (node.parentId ?? null) === parentId);
 }
 
 export function getRoots(nodes) {
@@ -68,9 +69,10 @@ export function getRoots(nodes) {
 }
 
 export function getAncestors(nodes, nodeId) {
-  const byId = new Map(nodes.map(node => [node.id, node]));
+  if (!Array.isArray(nodes) || !nodeId) return [];
+  const byId = new Map(nodes.filter(n => n?.id).map(node => [node.id, node]));
   const result = [];
-  const visited = new Set();
+  const visited = new Set([nodeId]);
   let current = byId.get(nodeId);
   while (current?.parentId && !visited.has(current.parentId)) {
     visited.add(current.parentId);
@@ -82,17 +84,23 @@ export function getAncestors(nodes, nodeId) {
 }
 
 export function getDescendants(nodes, nodeId) {
+  if (!Array.isArray(nodes) || !nodeId) return [];
   const result = [];
   const queue = [nodeId];
+  const visited = new Set([nodeId]);
   const childrenByParent = new Map();
   for (const node of nodes) {
+    if (!node?.id) continue;
     const key = node.parentId ?? null;
     if (!childrenByParent.has(key)) childrenByParent.set(key, []);
     childrenByParent.get(key).push(node);
   }
-  while (queue.length) {
-    const parentId = queue.shift();
+  let head = 0;
+  while (head < queue.length) {
+    const parentId = queue[head++];
     for (const child of childrenByParent.get(parentId) ?? []) {
+      if (!child?.id || visited.has(child.id)) continue;
+      visited.add(child.id);
       result.push(child);
       queue.push(child.id);
     }
@@ -101,12 +109,28 @@ export function getDescendants(nodes, nodeId) {
 }
 
 export function wouldCreateCycle(nodes, nodeId, newParentId) {
-  if (!newParentId || nodeId === newParentId) return true;
-  return getDescendants(nodes, nodeId).some(node => node.id === newParentId);
+  if (!newParentId || !nodeId || nodeId === newParentId) return true;
+  if (!Array.isArray(nodes)) return false;
+  if (getDescendants(nodes, nodeId).some(node => node.id === newParentId)) {
+    return true;
+  }
+  // Walk ancestors of newParentId safely to catch any pre-existing cycle
+  const byId = new Map(nodes.filter(n => n?.id).map(n => [n.id, n]));
+  const visited = new Set([nodeId]);
+  let cursorId = newParentId;
+  let steps = 0;
+  while (cursorId && steps <= nodes.length) {
+    if (visited.has(cursorId)) return true;
+    visited.add(cursorId);
+    cursorId = byId.get(cursorId)?.parentId ?? null;
+    steps += 1;
+  }
+  return false;
 }
 
 export function getCategoryPath(nodes, nodeId) {
-  return [...getAncestors(nodes, nodeId), ...nodes.filter(node => node.id === nodeId)];
+  if (!Array.isArray(nodes) || !nodeId) return [];
+  return [...getAncestors(nodes, nodeId), ...nodes.filter(node => node?.id === nodeId)];
 }
 
 export function formatCategoryPath(nodes, nodeId, separator = ' > ') {
@@ -114,14 +138,44 @@ export function formatCategoryPath(nodes, nodeId, separator = ' > ') {
 }
 
 export function validateCategoryTree(nodes) {
-  const ids = new Set();
+  if (!Array.isArray(nodes)) return false;
+  const byId = new Map();
   for (const node of nodes) {
-    if (!node?.id || !node?.label || ids.has(node.id)) return false;
-    ids.add(node.id);
+    if (!node || typeof node !== 'object') return false;
+    if (typeof node.id !== 'string' || !node.id.trim()) return false;
+    if (typeof node.label !== 'string' || !node.label.trim()) return false;
+    if (node.parentId !== null && node.parentId !== undefined && typeof node.parentId !== 'string') {
+      return false;
+    }
+    if (byId.has(node.id)) return false;
+    byId.set(node.id, node);
   }
+
   for (const node of nodes) {
-    if (node.parentId && !ids.has(node.parentId)) return false;
-    if (node.parentId && wouldCreateCycle(nodes, node.id, node.parentId)) return false;
+    const parentId = node.parentId ?? null;
+    if (parentId !== null) {
+      if (parentId === node.id || !byId.has(parentId)) return false;
+    }
+  }
+
+  // O(N) iterative 3-state cycle detection (0 = unvisited, 1 = visiting, 2 = verified acyclic)
+  const state = new Map();
+  for (const node of nodes) {
+    if (state.get(node.id) === 2) continue;
+    const path = [];
+    let current = node;
+    while (current) {
+      const s = state.get(current.id) || 0;
+      if (s === 1) return false;
+      if (s === 2) break;
+      state.set(current.id, 1);
+      path.push(current.id);
+      const pid = current.parentId ?? null;
+      current = pid ? byId.get(pid) : null;
+    }
+    for (const id of path) {
+      state.set(id, 2);
+    }
   }
   return true;
 }

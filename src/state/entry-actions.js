@@ -3,6 +3,7 @@ import { addDays, formatTime, parseTime } from '../core/time.js';
 import { isDate, isTime } from '../core/validation.js';
 import { resolveEntryGeoLocations } from '../core/geo/geo-location.js';
 import { formatCategoryPath, getDescendants } from '../core/category-tree.js';
+import { isAppObservationEntry } from '../core/entry-provenance.js';
 import { normalizeSearchText } from '../core/ui-state.js';
 import { ensureSavedActivity, findSavedActivityMatch } from './activity-actions.js';
 
@@ -277,6 +278,14 @@ export function splitTimeEntryState(
     categoryId: secondCatId,
   });
 
+  const sharedMeta = {
+    ...(typeof target.viaTimer === 'boolean' ? { viaTimer: target.viaTimer } : {}),
+    ...(typeof target.isAsync === 'boolean' ? { isAsync: target.isAsync } : {}),
+    ...(typeof target.appUsage === 'boolean' ? { appUsage: target.appUsage } : {}),
+    ...(target.entryKind ? { entryKind: target.entryKind } : {}),
+    ...(target.provenance ? { provenance: target.provenance } : {}),
+  };
+
   const firstEntry = createTimeEntry({
     id: target.id,
     activity: check.firstActivity,
@@ -286,7 +295,10 @@ export function splitTimeEntryState(
     end: check.splitTime,
     ...(check.splitDate !== check.startDate || target.endDate ? { endDate: check.splitDate } : {}),
     mins: check.part1Mins,
-    ...(typeof target.viaTimer === 'boolean' ? { viaTimer: target.viaTimer } : {}),
+    ...sharedMeta,
+    ...(Array.isArray(target.navigationContext) && target.navigationContext.length
+      ? { navigationContext: target.navigationContext }
+      : {}),
     startLocation: geo.startLocation,
     endLocation: null,
     content: firstActivityChanged ? (savedFirst?.content || '') : target.content,
@@ -303,7 +315,7 @@ export function splitTimeEntryState(
     end: check.endTime,
     ...(check.endDate !== check.splitDate || target.endDate ? { endDate: check.endDate } : {}),
     mins: check.part2Mins,
-    ...(typeof target.viaTimer === 'boolean' ? { viaTimer: target.viaTimer } : {}),
+    ...sharedMeta,
     startLocation: null,
     endLocation: geo.endLocation,
     content: savedSecond?.content || '',
@@ -372,7 +384,7 @@ export function sortEntriesChronologically(
   const items = [];
   for (const entry of safeEntries) {
     if (!entry || (excludeId && entry.id === excludeId)) continue;
-    if (excludeAppUsage && entry.appUsage === true) continue;
+    if (excludeAppUsage && isAppObservationEntry(entry)) continue;
     const bounds = resolveEntryTimeBounds(entry);
     if (!bounds.valid) continue;
     items.push({ entry, bounds });

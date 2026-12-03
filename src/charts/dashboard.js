@@ -1,6 +1,7 @@
 import { getValue, STORAGE_KEYS } from '../core/storage.js';
 import { DEFAULT_CATEGORIES } from '../core/model.js';
 import { buildCustomDashboardDataset, buildDailyAgendaDataset } from '../core/statistics.js';
+import { partitionEntriesByKind } from '../core/entry-provenance.js';
 import { renderCustomChart } from './custom-charts.js';
 
 let dayChart;
@@ -131,7 +132,8 @@ export async function renderCharts({
       return current?.id || catId;
     };
 
-    for (const entry of entries) {
+    const primaryChartEntries = partitionEntriesByKind(entries).primaryEntries;
+    for (const entry of primaryChartEntries) {
       const mins = Math.max(0, Number(entry.mins) || 0);
       byDay.set(entry.date, (byDay.get(entry.date) || 0) + mins);
       const hour = Number(String(entry.start).slice(0, 2));
@@ -191,7 +193,8 @@ export async function renderCharts({
   const treeHost = categoryTreeContainer || categoryCanvas;
   if (treeHost) {
     const { renderCategoryHierarchy } = await import('./category-hierarchy.js');
-    categoryTreeController = await renderCategoryHierarchy(treeHost, entries, {
+    const primaryTreeEntries = partitionEntriesByKind(entries).primaryEntries;
+    categoryTreeController = await renderCategoryHierarchy(treeHost, primaryTreeEntries, {
       categories,
       activities: suppliedActivities,
       initialCollapsedIds,

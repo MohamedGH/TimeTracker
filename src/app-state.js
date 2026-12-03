@@ -342,6 +342,26 @@ export async function createAppState() {
     await removeValue(STORAGE_KEYS.authSession);
   }
 
+  async function resetSyncState({ persistMeta = false } = {}) {
+    currentTombstones = emptyTombstones();
+    lastPersistedSnapshot = {
+      entries: [],
+      activities: [],
+      categories: DEFAULT_CATEGORIES.map(c => stampItem({ ...c }, 1)),
+      templates: [],
+    };
+    currentSyncMeta = {
+      deviceId: `dev_${crypto.randomUUID().slice(0, 8)}`,
+      lastDriveSyncAt: null,
+      driveAutoSync: false,
+      lastP2pSyncAt: null,
+    };
+    if (persistMeta) {
+      await setValue(STORAGE_KEYS.syncMeta, currentSyncMeta);
+    }
+    return { ...currentSyncMeta };
+  }
+
   const stateManager = createStateManager({
     initialState: initialRawState,
     persistFn: persist,
@@ -357,6 +377,7 @@ export async function createAppState() {
     applyMergedSyncState,
     getSyncMeta,
     saveSyncMeta,
+    resetSyncState,
   };
 }
 

@@ -203,12 +203,14 @@ describe('renderCustomChart agenda rendering & interactions', () => {
 
     const colTracks = [...container.querySelectorAll('.agenda-day-column')];
     expect(colTracks).toHaveLength(2);
-    expect(container.querySelector('.agenda-grid').style.height).toBe(`${24 * 52}px`);
-    expect(container.querySelector('[data-behavior-target="agenda-toggle-fullday"]')?.textContent).toBe('Vue compacte');
+    expect(dataset.startHour).toBe(7);
+    expect(dataset.endHour).toBe(13);
+    expect(container.querySelector('.agenda-grid').style.height).toBe(`${(dataset.endHour - dataset.startHour) * 52}px`);
+    expect(container.querySelector('[data-behavior-target="agenda-toggle-fullday"]')?.textContent).toBe('00h–24h');
 
-    // Compact mode keeps all 24 hours with tighter row height
-    const compactContainer = document.createElement('div');
-    const compactDataset = buildDailyAgendaDataset({
+    // Full-day mode renders all 24 hours with tighter row height and offers Plage active switch
+    const fullDayContainer = document.createElement('div');
+    const fullDayDataset = buildDailyAgendaDataset({
       entries: [
         { id: 'd2', activity: 'Code', categoryId: 'travail', date: '2026-12-02', start: '10:00', end: '12:00', mins: 120 },
       ],
@@ -217,10 +219,10 @@ describe('renderCustomChart agenda rendering & interactions', () => {
       refDate: '2026-12-02',
       fullDay: true,
     });
-    renderCustomChart(compactContainer, compactDataset, 'agenda', { showDateNav: false });
-    expect(compactContainer.querySelector('.agenda-grid').style.height).toBe(`${24 * 32}px`);
-    expect(compactContainer.querySelector('[data-behavior-target="agenda-toggle-fullday"]')?.textContent).toBe('Vue détaillée');
-    expect(compactContainer.querySelector('.agenda-event-inline-dur')?.textContent).toBe('2 h');
+    renderCustomChart(fullDayContainer, fullDayDataset, 'agenda', { showDateNav: false });
+    expect(fullDayContainer.querySelector('.agenda-grid').style.height).toBe(`${24 * 32}px`);
+    expect(fullDayContainer.querySelector('[data-behavior-target="agenda-toggle-fullday"]')?.textContent).toBe('Plage active');
+    expect(fullDayContainer.querySelector('.agenda-event-inline-dur')?.textContent).toBe('2 h');
   });
 });
 

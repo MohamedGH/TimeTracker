@@ -32,6 +32,7 @@ async function bootstrap() {
       applyMergedSyncState,
       getSyncMeta,
       saveSyncMeta,
+      resetSyncState,
     } = await createAppState();
     createUI({
       root,
@@ -44,6 +45,7 @@ async function bootstrap() {
       applyMergedSyncState,
       getSyncMeta,
       saveSyncMeta,
+      resetSyncState,
     });
     installCategorySelectors(root);
   } catch (error) {

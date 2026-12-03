@@ -1,4 +1,11 @@
-import { validateImportData } from './validation.js';
+import {
+  MAX_IMPORT_BYTES,
+  MAX_IMPORT_ITEMS,
+  MAX_IMPORT_CATEGORIES,
+  MAX_IMPORT_TEMPLATES,
+  hasSafeObjectStructure,
+  validateImportData,
+} from './validation.js';
 import { migrateBackupToCategoryTree } from './category-migration.js';
 
 export const VALID_EXPORT_FORMATS = Object.freeze(['json', 'csv']);
@@ -29,11 +36,69 @@ export function buildExportPayload({
   };
 }
 
+function assertPreMigrationArraySafe(items, label, maxLen) {
+  if (items === undefined) return;
+  if (!Array.isArray(items)) {
+    throw new Error(`${label} invalide.`);
+  }
+  if (items.length > maxLen) {
+    throw new Error(`${label} dépasse la taille maximale autorisée.`);
+  }
+  const seenIds = new Set();
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`${label} contient un élément malformé.`);
+    }
+    if (typeof item.id === 'string') {
+      if (seenIds.has(item.id)) {
+        throw new Error(`Identifiant dupliqué dans ${label}.`);
+      }
+      seenIds.add(item.id);
+    }
+  }
+}
+
 export function parseImportPayload(raw) {
   let parsed;
-  try { parsed = typeof raw === 'string' ? JSON.parse(raw) : raw; }
-  catch { throw new Error('Le fichier JSON est invalide.'); }
-  return validateImportData(migrateBackupToCategoryTree(parsed));
+  if (typeof raw === 'string') {
+    if (raw.length > MAX_IMPORT_BYTES) {
+      throw new Error('Le fichier JSON dépasse la taille maximale autorisée (10 Mo).');
+    }
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error('Le fichier JSON est invalide.');
+    }
+  } else {
+    parsed = raw;
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Format JSON invalide.');
+  }
+  if (!hasSafeObjectStructure(parsed)) {
+    throw new Error('Structure JSON non sécurisée.');
+  }
+
+  assertPreMigrationArraySafe(parsed.categories, 'categories', MAX_IMPORT_CATEGORIES);
+  assertPreMigrationArraySafe(parsed.customCategories, 'customCategories', MAX_IMPORT_CATEGORIES);
+  assertPreMigrationArraySafe(parsed.subCategories, 'subCategories', MAX_IMPORT_CATEGORIES);
+  assertPreMigrationArraySafe(parsed.entries, 'entries', MAX_IMPORT_ITEMS);
+  assertPreMigrationArraySafe(parsed.savedActivities, 'savedActivities', MAX_IMPORT_ITEMS);
+  assertPreMigrationArraySafe(parsed.activities, 'activities', MAX_IMPORT_ITEMS);
+  assertPreMigrationArraySafe(parsed.activityTemplates, 'activityTemplates', MAX_IMPORT_TEMPLATES);
+  assertPreMigrationArraySafe(parsed.templates, 'templates', MAX_IMPORT_TEMPLATES);
+
+  const normalizedTemplatesSource = Array.isArray(parsed.activityTemplates)
+    ? parsed.activityTemplates
+    : parsed.templates;
+
+  const migrated = migrateBackupToCategoryTree(
+    normalizedTemplatesSource !== undefined && parsed.activityTemplates === undefined
+      ? { ...parsed, activityTemplates: normalizedTemplatesSource }
+      : parsed
+  );
+  return validateImportData(migrated);
 }
 
 export function sanitizeExportFilename(rawName, format = 'json', fallbackDate = '') {
@@ -53,12 +118,15 @@ export function sanitizeExportFilename(rawName, format = 'json', fallbackDate = 
   return `${base}.${safeFormat}`;
 }
 
-function escapeCsvCell(value) {
+export function escapeCsvCell(value) {
   const raw = String(value ?? '');
-  if (/[",\n\r]/.test(raw)) {
-    return `"${raw.replace(/"/g, '""')}"`;
+  const trimmedLeading = raw.replace(/^ +/, '');
+  const hasFormulaPrefix = /^[=+\-@\t\r]/.test(raw) || /^[=+\-@]/.test(trimmedLeading);
+  const neutralized = hasFormulaPrefix ? `'${raw}` : raw;
+  if (/[",\n\r]/.test(neutralized)) {
+    return `"${neutralized.replace(/"/g, '""')}"`;
   }
-  return raw;
+  return neutralized;
 }
 
 export function buildExportCsv({ entries = [], categories = [] } = {}) {

@@ -1,4 +1,5 @@
 import { filterEntriesByPeriod, formatDuration } from '../core/statistics.js';
+import { partitionEntriesByKind, isAppObservationEntry } from '../core/entry-provenance.js';
 import { today } from '../core/time.js';
 import { elapsedSeconds } from '../core/timer.js';
 import { normalizeAsyncTimersList, computeAsyncTimerProgress } from './async-timer-actions.js';
@@ -51,11 +52,14 @@ export function buildTodaySummary({
     resolvedRefDate
   );
 
+  const { primaryEntries: todayPrimarySegments, observationEntries: todayObservationSegments } = partitionEntriesByKind(todaySegments);
+
   let recordedMins = 0;
+  const observationMins = todayObservationSegments.reduce((sum, seg) => sum + Math.max(0, Number(seg.mins) || 0), 0);
   const byCategory = new Map();
   const byActivity = new Map();
 
-  for (const seg of todaySegments) {
+  for (const seg of todayPrimarySegments) {
     const mins = Math.max(0, Number(seg.mins) || 0);
     recordedMins += mins;
 
@@ -180,7 +184,7 @@ export function buildTodaySummary({
     }));
 
   const todayRollups = activityList.length > 0
-    ? computeActivityRollups({ activities: activityList, entries: todaySegments })
+    ? computeActivityRollups({ activities: activityList, entries: todayPrimarySegments })
     : new Map();
   const parentRollups = getActivityRoots(activityList)
     .map((parentAct) => {
@@ -238,6 +242,7 @@ export function buildTodaySummary({
         formattedDuration: formatDuration(seg.mins),
         isAsync: Boolean(seg.isAsync),
         appUsage: Boolean(seg.appUsage),
+        isAppObservation: isAppObservationEntry(seg),
       };
     });
 
@@ -245,7 +250,10 @@ export function buildTodaySummary({
     refDate: resolvedRefDate,
     recordedMins,
     formattedRecorded: formatDuration(recordedMins),
-    sessionCount: todaySegments.length,
+    observationMins,
+    formattedObservation: formatDuration(observationMins),
+    observationCount: todayObservationSegments.length,
+    sessionCount: todayPrimarySegments.length,
     activityCount: activityGroups.length,
     liveCount: liveItems.length,
     liveItems,

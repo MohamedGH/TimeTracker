@@ -1,5 +1,11 @@
 import { durationBetween, parseTime } from './time.js';
 import { isValidCoordinates, normalizeLocation } from './geo/geo-location.js';
+import {
+  ENTRY_KINDS,
+  isAppObservationEntry,
+  normalizeNavigationContext,
+  normalizeProvenance,
+} from './entry-provenance.js';
 
 function computeDurationWithEndDate(date, start, endDate, end) {
   if (
@@ -46,12 +52,16 @@ export function createTimeEntry({
   viaTimer,
   isAsync,
   appUsage,
+  entryKind,
+  provenance,
+  navigationContext,
   startLocation,
   endLocation,
   location,
   content,
   startContent,
   endContent,
+  updatedAt,
 } = {}) {
   const duration = Number.isFinite(mins)
     ? Math.max(0, mins)
@@ -61,6 +71,15 @@ export function createTimeEntry({
   const resolvedContent = typeof content === 'string' ? content.trim() : '';
   const resolvedStartContent = typeof startContent === 'string' ? startContent.trim() : '';
   const resolvedEndContent = typeof endContent === 'string' ? endContent.trim() : '';
+  const isObservation = isAppObservationEntry({ appUsage, entryKind, provenance });
+  const resolvedKind = entryKind === ENTRY_KINDS.APP_OBSERVATION || entryKind === ENTRY_KINDS.PRIMARY
+    ? entryKind
+    : (isObservation ? ENTRY_KINDS.APP_OBSERVATION : undefined);
+  const resolvedProvenance = normalizeProvenance(provenance, {
+    defaultKind: resolvedKind || undefined,
+    defaultSource: appUsage === true ? 'app_usage' : (provenance?.source || undefined),
+  });
+  const resolvedNavContext = normalizeNavigationContext(navigationContext);
 
   return {
     id,
@@ -74,11 +93,15 @@ export function createTimeEntry({
     ...(typeof viaTimer === 'boolean' ? { viaTimer } : {}),
     ...(isAsync === true ? { isAsync: true } : {}),
     ...(appUsage === true ? { appUsage: true } : {}),
+    ...(resolvedKind ? { entryKind: resolvedKind } : {}),
+    ...(resolvedProvenance ? { provenance: resolvedProvenance } : {}),
+    ...(resolvedNavContext ? { navigationContext: resolvedNavContext } : {}),
     ...(resolvedStartLoc ? { startLocation: resolvedStartLoc } : {}),
     ...(resolvedEndLoc ? { endLocation: resolvedEndLoc } : {}),
     ...(resolvedContent ? { content: resolvedContent } : {}),
     ...(resolvedStartContent ? { startContent: resolvedStartContent } : {}),
     ...(resolvedEndContent ? { endContent: resolvedEndContent } : {}),
+    ...(Number.isFinite(Number(updatedAt)) && Number(updatedAt) > 0 ? { updatedAt: Number(updatedAt) } : {}),
   };
 }
 
@@ -99,10 +122,14 @@ export function isTimeEntry(value) {
     typeof value.start === 'string' &&
     typeof value.end === 'string' &&
     Number.isFinite(value.mins) &&
+    value.mins >= 0 &&
     (value.categoryId === null || typeof value.categoryId === 'string') &&
     (value.viaTimer === undefined || typeof value.viaTimer === 'boolean') &&
     (value.isAsync === undefined || typeof value.isAsync === 'boolean') &&
     (value.appUsage === undefined || typeof value.appUsage === 'boolean') &&
+    (value.entryKind === undefined || value.entryKind === ENTRY_KINDS.PRIMARY || value.entryKind === ENTRY_KINDS.APP_OBSERVATION) &&
+    (value.provenance === undefined || value.provenance === null || (typeof value.provenance === 'object' && !Array.isArray(value.provenance))) &&
+    (value.navigationContext === undefined || value.navigationContext === null || Array.isArray(value.navigationContext)) &&
     (value.startLocation === undefined || value.startLocation === null || isValidCoordinates(value.startLocation)) &&
     (value.endLocation === undefined || value.endLocation === null || isValidCoordinates(value.endLocation)) &&
     (value.location === undefined || value.location === null || isValidCoordinates(value.location)) &&

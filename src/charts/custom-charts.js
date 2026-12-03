@@ -950,8 +950,8 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
   rangeBtn.className = `btn small secondary agenda-range-toggle${fullDay ? ' active' : ''}`;
   rangeBtn.dataset.behaviorTarget = 'agenda-toggle-fullday';
   rangeBtn.setAttribute('aria-pressed', String(Boolean(fullDay)));
-  rangeBtn.textContent = fullDay ? 'Vue détaillée' : 'Vue compacte';
-  rangeBtn.title = fullDay ? 'Agrandir les créneaux horaires' : 'Condenser les 24 heures sur un écran';
+  rangeBtn.textContent = fullDay ? 'Plage active' : '00h–24h';
+  rangeBtn.title = fullDay ? 'Recentrer sur la plage horaire active' : 'Afficher toute la journée (00h–24h)';
   rangeBtn.onclick = () => options.onToggleFullDay?.(!fullDay);
 
   toolsGroup.append(summaryEl, rangeBtn);
@@ -1117,7 +1117,7 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
       if (block.tagName === 'BUTTON') {
         block.type = 'button';
       }
-      block.className = `agenda-event-block${item.isLive ? ' is-live' : ''}${item.isAsync ? ' is-async' : ''}${heightPx < 32 ? ' is-compact-block' : ''}`;
+      block.className = `agenda-event-block${item.isLive ? ' is-live' : ''}${item.isAsync ? ' is-async' : ''}${item.isAppObservation ? ' is-app-observation' : ''}${heightPx < 32 ? ' is-compact-block' : ''}`;
       block.dataset.agendaEventId = item.id;
       block.dataset.agendaActivity = item.activity;
       block.style.top = `${Math.round(topPx * 10) / 10}px`;
@@ -1236,10 +1236,11 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
   viewport.appendChild(board);
   wrap.appendChild(viewport);
 
-  // Category legend with cumulative durations
+  // Category legend with cumulative durations (excluding automatic app observations from totals)
   const uniqueCategories = new Map();
   for (const c of cols) {
     for (const it of (c.items || [])) {
+      if (it.isAppObservation) continue;
       const catKey = it.categoryId || it.categoryLabel || 'uncat';
       if (!uniqueCategories.has(catKey)) {
         uniqueCategories.set(catKey, {

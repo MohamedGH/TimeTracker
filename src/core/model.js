@@ -1,6 +1,12 @@
 import { migrateCategoryTree } from './category-tree.js';
 import { migrateEntriesToCategoryId } from './entry-migration.js';
 import { isValidCoordinates, normalizeLocation } from './geo/geo-location.js';
+import {
+  ENTRY_KINDS,
+  isAppObservationEntry,
+  normalizeNavigationContext,
+  normalizeProvenance,
+} from './entry-provenance.js';
 
 export const DEFAULT_CATEGORIES = Object.freeze([
   { id: 'travail', label: 'Travail', color: '#4A5A75', parentId: null, builtin: true },
@@ -21,10 +27,13 @@ export function slugify(value) {
 export function isValidEntry(entry) {
   return Boolean(entry && typeof entry.id === 'string' && typeof entry.activity === 'string' &&
     (entry.categoryId === null || typeof entry.categoryId === 'string') && typeof entry.date === 'string' &&
-    typeof entry.start === 'string' && typeof entry.end === 'string' && Number.isFinite(entry.mins) &&
+    typeof entry.start === 'string' && typeof entry.end === 'string' && Number.isFinite(entry.mins) && entry.mins >= 0 &&
     (entry.viaTimer === undefined || typeof entry.viaTimer === 'boolean') &&
     (entry.isAsync === undefined || typeof entry.isAsync === 'boolean') &&
     (entry.appUsage === undefined || typeof entry.appUsage === 'boolean') &&
+    (entry.entryKind === undefined || entry.entryKind === ENTRY_KINDS.PRIMARY || entry.entryKind === ENTRY_KINDS.APP_OBSERVATION) &&
+    (entry.provenance === undefined || entry.provenance === null || (typeof entry.provenance === 'object' && !Array.isArray(entry.provenance))) &&
+    (entry.navigationContext === undefined || entry.navigationContext === null || Array.isArray(entry.navigationContext)) &&
     (entry.startLocation === undefined || entry.startLocation === null || isValidCoordinates(entry.startLocation)) &&
     (entry.endLocation === undefined || entry.endLocation === null || isValidCoordinates(entry.endLocation)) &&
     (entry.location === undefined || entry.location === null || isValidCoordinates(entry.location)) &&
@@ -43,6 +52,15 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
       const content = typeof entry.content === 'string' ? entry.content.trim() : '';
       const startContent = typeof entry.startContent === 'string' ? entry.startContent.trim() : '';
       const endContent = typeof entry.endContent === 'string' ? entry.endContent.trim() : '';
+      const isObservation = isAppObservationEntry(entry);
+      const entryKind = entry.entryKind === ENTRY_KINDS.PRIMARY || entry.entryKind === ENTRY_KINDS.APP_OBSERVATION
+        ? entry.entryKind
+        : (isObservation ? ENTRY_KINDS.APP_OBSERVATION : undefined);
+      const provenance = normalizeProvenance(entry.provenance, {
+        defaultKind: entryKind || undefined,
+        defaultSource: entry.appUsage === true ? 'app_usage' : undefined,
+      });
+      const navigationContext = normalizeNavigationContext(entry.navigationContext);
       const {
         location: _rawLocation,
         startLocation: _rawStart,
@@ -50,6 +68,9 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
         content: _rawContent,
         startContent: _rawStartContent,
         endContent: _rawEndContent,
+        entryKind: _rawKind,
+        provenance: _rawProvenance,
+        navigationContext: _rawNavContext,
         ...rest
       } = entry;
       return {
@@ -60,6 +81,9 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
         ...(typeof entry.viaTimer === 'boolean' ? { viaTimer: entry.viaTimer } : {}),
         ...(entry.isAsync === true ? { isAsync: true } : {}),
         ...(entry.appUsage === true ? { appUsage: true } : {}),
+        ...(entryKind ? { entryKind } : {}),
+        ...(provenance ? { provenance } : {}),
+        ...(navigationContext ? { navigationContext } : {}),
         ...(normalizedStart ? { startLocation: normalizedStart } : {}),
         ...(normalizedEnd ? { endLocation: normalizedEnd } : {}),
         ...(content ? { content } : {}),

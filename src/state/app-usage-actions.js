@@ -1,4 +1,6 @@
 import { createTimeEntry } from '../core/time-entry.js';
+import { ENTRY_KINDS } from '../core/entry-provenance.js';
+
 
 export const MIN_INPUT_CONFIRM_MS = 5000;
 export const MAX_INACTIVITY_ACCRUAL_MS = 5000;
@@ -330,6 +332,12 @@ export function flushAppUsageSessionToEntry(
     viaTimer: true,
     isAsync: true,
     appUsage: true,
+    entryKind: ENTRY_KINDS.APP_OBSERVATION,
+    provenance: {
+      kind: ENTRY_KINDS.APP_OBSERVATION,
+      source: 'app_usage',
+      automatic: true,
+    },
   });
 
   return {

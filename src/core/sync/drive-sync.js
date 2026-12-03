@@ -18,6 +18,15 @@ export const DRIVE_ENDPOINTS = Object.freeze({
   upload: 'https://www.googleapis.com/upload/drive/v3/files',
 });
 
+export class DriveConflictError extends Error {
+  constructor(message = 'Conflit de version détecté sur Google Drive.', status = 412) {
+    super(message);
+    this.name = 'DriveConflictError';
+    this.code = 'DRIVE_CONFLICT';
+    this.status = status;
+  }
+}
+
 export function buildDriveMultipartBody({ metadata, contentJson, boundary }) {
   return [
     `--${boundary}`,
@@ -35,7 +44,7 @@ export function buildDriveMultipartBody({ metadata, contentJson, boundary }) {
 
 export async function findDriveSyncFile({ accessToken, fetchImpl = globalThis.fetch, fileName = DRIVE_SYNC_FILENAME }) {
   const query = encodeURIComponent(`name='${fileName}' and trashed=false`);
-  const url = `${DRIVE_ENDPOINTS.files}?spaces=appDataFolder&q=${query}&fields=files(id,name,modifiedTime)&pageSize=1`;
+  const url = `${DRIVE_ENDPOINTS.files}?spaces=appDataFolder&q=${query}&fields=files(id,name,modifiedTime,version,headRevisionId,md5Checksum)&pageSize=1`;
   const res = await fetchImpl(url, {
     method: 'GET',
     headers: {
@@ -52,7 +61,7 @@ export async function findDriveSyncFile({ accessToken, fetchImpl = globalThis.fe
   return files[0] || null;
 }
 
-export async function downloadDriveSyncFile({ fileId, accessToken, fetchImpl = globalThis.fetch }) {
+export async function downloadDriveSyncFileWithMeta({ fileId, accessToken, fetchImpl = globalThis.fetch }) {
   const url = `${DRIVE_ENDPOINTS.files}/${encodeURIComponent(fileId)}?alt=media`;
   const res = await fetchImpl(url, {
     method: 'GET',
@@ -66,13 +75,23 @@ export async function downloadDriveSyncFile({ fileId, accessToken, fetchImpl = g
   }
 
   const text = await res.text();
-  return parseSyncPayload(text);
+  const etag = typeof res.headers?.get === 'function' ? (res.headers.get('etag') || res.headers.get('ETag') || null) : null;
+  return {
+    payload: parseSyncPayload(text),
+    etag,
+  };
+}
+
+export async function downloadDriveSyncFile({ fileId, accessToken, fetchImpl = globalThis.fetch }) {
+  const { payload } = await downloadDriveSyncFileWithMeta({ fileId, accessToken, fetchImpl });
+  return payload;
 }
 
 export async function uploadDriveSyncFile({
   payload,
   accessToken,
   existingFileId = null,
+  expectedEtag = null,
   fetchImpl = globalThis.fetch,
   fileName = DRIVE_SYNC_FILENAME,
 }) {
@@ -88,31 +107,55 @@ export async function uploadDriveSyncFile({
   });
 
   const url = existingFileId
-    ? `${DRIVE_ENDPOINTS.upload}/${encodeURIComponent(existingFileId)}?uploadType=multipart&fields=id,modifiedTime`
-    : `${DRIVE_ENDPOINTS.upload}?uploadType=multipart&fields=id,modifiedTime`;
+    ? `${DRIVE_ENDPOINTS.upload}/${encodeURIComponent(existingFileId)}?uploadType=multipart&fields=id,modifiedTime,version,headRevisionId,md5Checksum`
+    : `${DRIVE_ENDPOINTS.upload}?uploadType=multipart&fields=id,modifiedTime,version,headRevisionId,md5Checksum`;
+
+  const headers = {
+    Authorization: `Bearer ${accessToken}`,
+    'Content-Type': `multipart/related; boundary=${boundary}`,
+  };
+  if (existingFileId && expectedEtag) {
+    headers['If-Match'] = expectedEtag;
+  }
 
   const res = await fetchImpl(url, {
     method: existingFileId ? 'PATCH' : 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': `multipart/related; boundary=${boundary}`,
-    },
+    headers,
     body,
   });
+
+  if (res.status === 409 || res.status === 412) {
+    throw new DriveConflictError(
+      `Conflit d’écriture concurrente détecté sur Google Drive (HTTP ${res.status}).`,
+      res.status
+    );
+  }
 
   if (!res.ok) {
     throw new Error(`Impossible d’enregistrer la sauvegarde sur Google Drive (HTTP ${res.status}).`);
   }
 
-  return res.json();
+  const nextMeta = await res.json();
+  const nextEtag = typeof res.headers?.get === 'function' ? (res.headers.get('etag') || res.headers.get('ETag') || null) : null;
+  return nextEtag && nextMeta && typeof nextMeta === 'object'
+    ? { ...nextMeta, etag: nextEtag }
+    : nextMeta;
 }
 
+/**
+ * Synchronizes local state with Google Drive appDataFolder.
+ * Note on concurrency: uses HTTP conditional `If-Match` when the Drive response provides
+ * an `ETag` (retrying on HTTP 409/412 by re-downloading and CRDT-merging). When Drive API
+ * responses omit ETag headers, concurrent writes cannot be strictly serialized by Drive and
+ * fall back to last-writer CRDT merge.
+ */
 export async function syncWithGoogleDrive({
   authClient,
   getLocalPayload,
   applyMergedPayload,
   fetchImpl = typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null,
   fileName = DRIVE_SYNC_FILENAME,
+  maxConflictRetries = 2,
 } = {}) {
   if (!authClient) {
     throw new Error('Client d’authentification Google indisponible.');
@@ -126,54 +169,78 @@ export async function syncWithGoogleDrive({
     prompt: '',
   });
 
-  const localRaw = getLocalPayload();
-  const remoteFile = await findDriveSyncFile({ accessToken, fetchImpl, fileName });
-
-  let merged;
+  const maxAttempts = Math.max(1, Number(maxConflictRetries) + 1);
+  let remoteFile = await findDriveSyncFile({ accessToken, fetchImpl, fileName });
   let hadRemote = false;
 
-  if (remoteFile?.id) {
-    const remoteRaw = await downloadDriveSyncFile({
-      fileId: remoteFile.id,
-      accessToken,
-      fetchImpl,
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const localRaw = getLocalPayload();
+    let merged;
+    let expectedEtag = remoteFile?.etag || null;
+
+    if (remoteFile?.id) {
+      const downloaded = await downloadDriveSyncFileWithMeta({
+        fileId: remoteFile.id,
+        accessToken,
+        fetchImpl,
+      });
+      if (downloaded.etag) {
+        expectedEtag = downloaded.etag;
+      }
+      merged = mergeSyncPayloads(localRaw, downloaded.payload);
+      hadRemote = true;
+      await applyMergedPayload(merged);
+    } else {
+      merged = mergeSyncPayloads(localRaw, {
+        entries: [],
+        activities: [],
+        categories: [],
+        templates: [],
+        tombstones: {},
+      });
+    }
+
+    const serialized = serializeSyncPayload({
+      entries: merged.entries,
+      activities: merged.activities,
+      categories: merged.categories,
+      templates: merged.templates,
+      tombstones: merged.tombstones,
+      deviceId: localRaw.deviceId || 'local',
     });
-    merged = mergeSyncPayloads(localRaw, remoteRaw);
-    hadRemote = true;
-    await applyMergedPayload(merged);
-  } else {
-    merged = mergeSyncPayloads(localRaw, {
-      entries: [],
-      activities: [],
-      categories: [],
-      tombstones: {},
-    });
+
+    try {
+      const uploaded = await uploadDriveSyncFile({
+        payload: serialized,
+        accessToken,
+        existingFileId: remoteFile?.id || null,
+        expectedEtag,
+        fetchImpl,
+        fileName,
+      });
+
+      return {
+        syncedAt: new Date().toISOString(),
+        fileId: uploaded?.id || remoteFile?.id || null,
+        etag: uploaded?.etag || expectedEtag || null,
+        version: uploaded?.version ?? remoteFile?.version ?? null,
+        hadRemote,
+        conflictRetries: attempt,
+        counts: {
+          entries: merged.entries.length,
+          activities: merged.activities.length,
+          categories: merged.categories.length,
+          templates: merged.templates.length,
+        },
+      };
+    } catch (err) {
+      const isConflict = err?.code === 'DRIVE_CONFLICT' || err?.status === 409 || err?.status === 412;
+      if (!isConflict || attempt >= maxAttempts - 1) {
+        throw err;
+      }
+      remoteFile = await findDriveSyncFile({ accessToken, fetchImpl, fileName });
+    }
   }
 
-  const serialized = serializeSyncPayload({
-    entries: merged.entries,
-    activities: merged.activities,
-    categories: merged.categories,
-    tombstones: merged.tombstones,
-    deviceId: localRaw.deviceId || 'local',
-  });
-
-  const uploaded = await uploadDriveSyncFile({
-    payload: serialized,
-    accessToken,
-    existingFileId: remoteFile?.id || null,
-    fetchImpl,
-    fileName,
-  });
-
-  return {
-    syncedAt: new Date().toISOString(),
-    fileId: uploaded?.id || remoteFile?.id || null,
-    hadRemote,
-    counts: {
-      entries: merged.entries.length,
-      activities: merged.activities.length,
-      categories: merged.categories.length,
-    },
-  };
+  throw new DriveConflictError('Conflit persistant lors de la synchronisation Google Drive.');
 }

@@ -20,7 +20,13 @@ import {
 } from './core/import-export.js';
 import { renderCharts, destroyCharts } from './charts/dashboard.js';
 import { renderCustomChart } from './charts/custom-charts.js';
-import { clearAllData } from './core/storage.js';
+import { performCompleteLocalDataReset } from './core/data-reset.js';
+import {
+  isAppObservationEntry,
+  partitionEntriesByKind,
+  sanitizeContextUrl,
+  extractNavigationDomain,
+} from './core/entry-provenance.js';
 import { DEFAULT_CATEGORIES } from './core/model.js';
 import { trackEvent, trackPageView, initAnalytics } from './core/analytics/analytics.js';
 import { hasConsentDecision, isConsentGranted, setConsentStatus } from './core/analytics/consent.js';
@@ -247,6 +253,7 @@ export function createUI({
     entries: state.entries,
     activities: state.activities,
     categories: state.categories,
+    templates: state.activityTemplates || [],
     tombstones: {},
     deviceId: 'local',
   }),
@@ -254,10 +261,14 @@ export function createUI({
     state.entries = merged.entries;
     state.activities = merged.activities;
     state.categories = merged.categories;
+    if (Array.isArray(merged?.templates)) {
+      state.activityTemplates = normalizeTemplatesList(merged.templates, state.categories);
+    }
     await persistRaw?.(state);
   },
   getSyncMeta = () => ({ deviceId: 'local', lastDriveSyncAt: null, driveAutoSync: false, lastP2pSyncAt: null }),
   saveSyncMeta = async (patch) => ({ ...getSyncMeta(), ...patch }),
+  resetSyncState: resetSyncStateRaw = null,
   authClient = createGoogleOidcAuth(),
   driveSyncFn = syncWithGoogleDrive,
   p2pManagerFactory = createP2PSyncManager,
@@ -5615,6 +5626,37 @@ export function createUI({
     );
 
     form.append(activity.wrap, category.wrap, newActivityNotice, associatedHint, contentDetails, manualFieldsWrap);
+    if (Array.isArray(old?.navigationContext) && old.navigationContext.length > 0) {
+      const navDetails = document.createElement('details');
+      navDetails.className = 'entry-content-details entry-nav-context-details';
+      const navSummary = document.createElement('summary');
+      navSummary.className = 'entry-content-summary';
+      navSummary.textContent = `Contexte de navigation associé (${old.navigationContext.length})`;
+      navDetails.appendChild(navSummary);
+      const navList = node('ul', 'entry-nav-context-list');
+      for (const ctxItem of old.navigationContext.slice(0, 12)) {
+        const li = document.createElement('li');
+        const safeUrl = sanitizeContextUrl(ctxItem?.url);
+        const labelText = ctxItem?.title || ctxItem?.domain || extractNavigationDomain(safeUrl) || safeUrl || ctxItem?.note || 'Visite';
+        if (safeUrl) {
+          const anchor = document.createElement('a');
+          anchor.href = safeUrl;
+          anchor.target = '_blank';
+          anchor.rel = 'noopener noreferrer';
+          anchor.textContent = labelText;
+          li.appendChild(anchor);
+          const domain = ctxItem?.domain || extractNavigationDomain(safeUrl);
+          if (domain && domain !== labelText) {
+            li.appendChild(document.createTextNode(` (${domain})`));
+          }
+        } else {
+          li.textContent = labelText;
+        }
+        navList.appendChild(li);
+      }
+      navDetails.appendChild(navList);
+      form.appendChild(navDetails);
+    }
     refreshActivityHelpers();
 
     createNowBtn.onclick = async () => {
@@ -5704,6 +5746,13 @@ export function createUI({
         ...(resolvedEndDate ? { endDate: resolvedEndDate } : {}),
         ...(submitBounds.valid ? { mins: submitBounds.totalMins } : {}),
         viaTimer: old ? old.viaTimer : false,
+        ...(typeof old?.isAsync === 'boolean' ? { isAsync: old.isAsync } : {}),
+        ...(typeof old?.appUsage === 'boolean' ? { appUsage: old.appUsage } : {}),
+        ...(old?.entryKind ? { entryKind: old.entryKind } : {}),
+        ...(old?.provenance ? { provenance: old.provenance } : {}),
+        ...(Array.isArray(old?.navigationContext) && old.navigationContext.length
+          ? { navigationContext: old.navigationContext }
+          : {}),
         startLocation: resolvedStartLoc,
         endLocation: resolvedEndLoc,
         content: typedAlways,
@@ -6360,8 +6409,12 @@ export function createUI({
         });
         summarySpan.textContent = `Total du jour : ${todaySummary.formattedRecorded}`;
       } else {
-        const totalFilteredMins = filteredAll.reduce((sum, e) => sum + (Number(e.mins) || 0), 0);
-        summarySpan.textContent = `${filteredAll.length} session${filteredAll.length > 1 ? 's' : ''} · ${formatDuration(totalFilteredMins)}`;
+        const { primaryEntries: filteredPrimary, observationEntries: filteredObs } = partitionEntriesByKind(filteredAll);
+        const totalFilteredMins = filteredPrimary.reduce((sum, e) => sum + (Number(e.mins) || 0), 0);
+        const obsSuffix = filteredObs.length
+          ? ` (+ ${filteredObs.length} obs. app)`
+          : '';
+        summarySpan.textContent = `${filteredAll.length} session${filteredAll.length > 1 ? 's' : ''} · ${formatDuration(totalFilteredMins)}${obsSuffix}`;
       }
 
       resetBtn.hidden = !hasCustomFilter;
@@ -6429,7 +6482,10 @@ export function createUI({
 
         const meta = node('div', 'entry-meta');
         const asyncSuffix = e.isAsync ? ' · En parallèle' : '';
-        const appUsageSuffix = e.appUsage ? ' · Temps actif app' : '';
+        const obsEntry = isAppObservationEntry(e);
+        const appUsageSuffix = e.appUsage
+          ? ' · Temps actif app'
+          : (obsEntry ? ' · Observation app' : '');
         meta.appendChild(document.createTextNode(`${e.date} · ${e.start}–${e.end} · ${formatDuration(e.mins)}${asyncSuffix}${appUsageSuffix}`));
         if (hasEntryGeoLocations(e)) {
           const { startLocation, endLocation } = resolveEntryGeoLocations(e);
@@ -6493,6 +6549,31 @@ export function createUI({
           ].filter(Boolean);
           contentNote.textContent = parts.join(' · ');
           info.appendChild(contentNote);
+        }
+
+        if (Array.isArray(e.navigationContext) && e.navigationContext.length > 0) {
+          const navNote = node('div', 'entry-meta entry-nav-context-note');
+          navNote.appendChild(document.createTextNode('Contexte web : '));
+          e.navigationContext.slice(0, 3).forEach((ctxItem, idx) => {
+            if (idx > 0) navNote.appendChild(document.createTextNode(' · '));
+            const safeUrl = sanitizeContextUrl(ctxItem?.url);
+            const label = ctxItem?.domain || ctxItem?.title || extractNavigationDomain(safeUrl) || 'Visite';
+            if (safeUrl) {
+              const link = document.createElement('a');
+              link.href = safeUrl;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+              link.className = 'entry-nav-context-link';
+              link.textContent = label;
+              navNote.appendChild(link);
+            } else {
+              navNote.appendChild(document.createTextNode(label));
+            }
+          });
+          if (e.navigationContext.length > 3) {
+            navNote.appendChild(document.createTextNode(` (+${e.navigationContext.length - 3})`));
+          }
+          info.appendChild(navNote);
         }
 
         rowLead.append(checkbox, info);
@@ -10216,10 +10297,18 @@ export function createUI({
   async function clearData() {
     if (!window.confirm('Effacer toutes les données locales ? Cette action est irréversible.')) return;
     try {
-      await clearAllData();
-      await authClient.signOut();
+      await performCompleteLocalDataReset({
+        authClient,
+        resetSyncState: resetSyncStateRaw,
+      });
       _stateManager?.clearHistory?.();
       fallbackHistoryManager.clear();
+      pendingStartEntryByStartTs.clear();
+      selectedEntryIds.clear();
+      selectedTrashIds.clear();
+      collapsedActivityIds.clear();
+      exportDirectoryHandle = null;
+      lastExportMeta = null;
       lastCompletedEndPrompt = null;
       state.entries = [];
       state.activities = [];
@@ -10242,6 +10331,9 @@ export function createUI({
       searchLaunchMode = 'normal';
       searchCategoryFilter = 'all';
       searchTargetMins = '';
+      savedActivitiesFilterQuery = '';
+      trashSearchQuery = '';
+      trashKindFilter = 'all';
       syncPanelTab = 'drive';
       todaySummaryView = 'grouped';
       todaySummaryExpanded = false;
@@ -10249,6 +10341,10 @@ export function createUI({
       dashboardAgendaDate = null;
       dashboardAgendaFullDay = false;
       entriesDateFilter = 'all';
+      entriesCategoryFilter = 'all';
+      entriesActivityFilter = 'all';
+      entriesSearchQuery = '';
+      entriesShowAllUnfiltered = false;
       mapCategoryFilter = 'all';
       mapPeriodFilter = 'global';
       mapCustomStart = null;
@@ -10279,12 +10375,10 @@ export function createUI({
       await persist();
       await syncQuickTilesToNative();
       await pushActiveTimerToNative(null, state.timerUpdatedAt);
-      trackEvent('data_cleared');
       errorManager.notifyInfo('Toutes les données ont été réinitialisées.');
       rerender();
     } catch (e) {
       errorManager.handleError(e, 'storage');
-      getBehaviorTracking()?.tracker.trackError(e, { context: 'data' });
       rerender();
     }
   }
