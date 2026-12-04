@@ -3,6 +3,7 @@ import { DEFAULT_CATEGORIES } from '../core/model.js';
 import { buildCustomDashboardDataset, buildDailyAgendaDataset } from '../core/statistics.js';
 import { partitionEntriesByKind } from '../core/entry-provenance.js';
 import { renderCustomChart } from './custom-charts.js';
+import { renderCategoryHierarchy } from './category-hierarchy.js';
 
 let dayChart;
 let hourChart;
@@ -192,7 +193,6 @@ export async function renderCharts({
 
   const treeHost = categoryTreeContainer || categoryCanvas;
   if (treeHost) {
-    const { renderCategoryHierarchy } = await import('./category-hierarchy.js');
     const primaryTreeEntries = partitionEntriesByKind(entries).primaryEntries;
     categoryTreeController = await renderCategoryHierarchy(treeHost, primaryTreeEntries, {
       categories,
