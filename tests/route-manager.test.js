@@ -99,7 +99,7 @@ describe('route-manager', () => {
     const EXPECTED_PAGES = [
       { route: 'templates', heading: 'Gabarits d’activité' },
       { route: 'activities', heading: 'Activités enregistrées' },
-      { route: 'entries', heading: 'Dernières entrées' },
+      { route: 'entries', heading: 'Toutes les entrées (Filtres & Historique)' },
       { route: 'app-usage', heading: 'Temps actif sur l’application' },
       { route: 'data', heading: 'Gestion des données' },
       { route: 'sync', heading: 'Synchronisation multi-appareils' },

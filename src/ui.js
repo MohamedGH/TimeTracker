@@ -1239,7 +1239,9 @@ export function createUI({
   }
 
   function openActivityEditModal({ activityId = null, label = '', categoryId = null } = {}) {
-    const saved = findSavedActivityMatch(state.activities, { activityId, label, categoryId });
+    const saved = activityId
+      ? (state.activities || []).find(item => item?.id === activityId)
+      : findSavedActivityMatch(state.activities, { activityId, label, categoryId });
     const normLabel = String(label || saved?.label || '').trim().toLowerCase();
     const matchingEntry = !saved && normLabel
       ? (state.entries || []).find(e =>
@@ -3644,6 +3646,9 @@ export function createUI({
 
     box.appendChild(geoRow);
 
+    const isConfirmingStop = Boolean(t.confirmingStop);
+    const isConfirmingCancel = Boolean(t.confirmingCancel);
+
     if (runProgress) {
       const runnerActions = node('div', 'template-runner-actions');
       const primaryNext = button(
@@ -3659,38 +3664,114 @@ export function createUI({
       const secondaryRow = node('div', 'template-runner-secondary-actions');
       const skipBtn = button('Passer l’étape', 'small secondary', 'template-skip-step');
       skipBtn.onclick = () => handleAdvanceTemplateRun({ recordCurrent: false });
-      secondaryRow.appendChild(skipBtn);
-
       const pauseRunBtn = button('⏸ Mettre en pause', 'small secondary', 'timer-pause');
-      pauseRunBtn.title = 'Mettre ce chrono (et ce gabarit) en pause pour lancer une autre activité';
       pauseRunBtn.onclick = () => pauseActiveTimer();
-      secondaryRow.appendChild(pauseRunBtn);
+      secondaryRow.append(skipBtn, pauseRunBtn);
 
-      const stop = button('Arrêter le chrono', 'small danger', 'timer-stop');
-      stop.onclick = stopTimer;
+      const stop = button(
+        isConfirmingStop ? 'Confirmer l’arrêt ?' : 'Arrêter le chrono',
+        isConfirmingStop ? 'small primary' : 'small danger',
+        'timer-stop'
+      );
+      stop.onclick = () => {
+        if (!isConfirmingStop) {
+          t.confirmingStop = true;
+          rerender();
+        } else {
+          stopTimer();
+        }
+      };
       secondaryRow.appendChild(stop);
+      if (isConfirmingStop) {
+        const backStop = button('Annuler', 'small secondary', 'timer-stop-cancel');
+        backStop.onclick = () => {
+          t.confirmingStop = false;
+          rerender();
+        };
+        secondaryRow.appendChild(backStop);
+      }
 
-      const cancelRunChrono = button('✕ Annuler le chrono', 'small secondary', 'timer-cancel');
-      cancelRunChrono.title = 'Annuler ce chrono sans enregistrer d’entrée';
-      cancelRunChrono.onclick = () => cancelActiveTimer();
+      const cancelRunChrono = button(
+        isConfirmingCancel ? 'Confirmer l’annulation ?' : '✕ Annuler le chrono',
+        'small secondary',
+        'timer-cancel'
+      );
+      cancelRunChrono.onclick = () => {
+        if (!isConfirmingCancel) {
+          t.confirmingCancel = true;
+          rerender();
+        } else {
+          cancelActiveTimer();
+        }
+      };
       secondaryRow.appendChild(cancelRunChrono);
+      if (isConfirmingCancel) {
+        const backCancel = button('Retour', 'small secondary', 'timer-cancel-back');
+        backCancel.onclick = () => {
+          t.confirmingCancel = false;
+          rerender();
+        };
+        secondaryRow.appendChild(backCancel);
+      }
 
       runnerActions.appendChild(secondaryRow);
       box.appendChild(runnerActions);
     } else {
       const mainTimerActions = node('div', 'timer-main-actions');
-      const stop = button('Arrêter le chronomètre', 'danger', 'timer-stop');
-      stop.onclick = stopTimer;
+      const stop = button(
+        isConfirmingStop ? 'Confirmer l’arrêt ?' : 'Arrêter le chronomètre',
+        isConfirmingStop ? 'primary' : 'danger',
+        'timer-stop'
+      );
+      stop.onclick = () => {
+        if (!isConfirmingStop) {
+          t.confirmingStop = true;
+          rerender();
+        } else {
+          stopTimer();
+        }
+      };
+      mainTimerActions.appendChild(stop);
+      if (isConfirmingStop) {
+        const backStop = button('Annuler', 'secondary', 'timer-stop-cancel');
+        backStop.onclick = () => {
+          t.confirmingStop = false;
+          rerender();
+        };
+        mainTimerActions.appendChild(backStop);
+      }
+
       const pauseBtn = button('⏸ Mettre en pause', 'secondary', 'timer-pause');
       pauseBtn.title = 'Mettre ce chronomètre en pause pour en lancer un autre';
       pauseBtn.onclick = () => pauseActiveTimer();
       const demoteBtn = button('⇄ Mettre en parallèle', 'secondary', 'timer-demote-async');
       demoteBtn.title = 'Basculer ce chronomètre en arrière-plan pour lancer une autre activité';
       demoteBtn.onclick = () => handleDemoteActiveTimerToAsync();
-      const cancelBtn = button('✕ Annuler le chrono', 'secondary', 'timer-cancel');
-      cancelBtn.title = 'Annuler ce chronomètre sans enregistrer de session';
-      cancelBtn.onclick = () => cancelActiveTimer();
-      mainTimerActions.append(stop, pauseBtn, demoteBtn, cancelBtn);
+
+      const cancelBtn = button(
+        isConfirmingCancel ? 'Confirmer l’annulation ?' : '✕ Annuler le chrono',
+        'secondary',
+        'timer-cancel'
+      );
+      cancelBtn.onclick = () => {
+        if (!isConfirmingCancel) {
+          t.confirmingCancel = true;
+          rerender();
+        } else {
+          cancelActiveTimer();
+        }
+      };
+
+      mainTimerActions.append(pauseBtn, demoteBtn, cancelBtn);
+      if (isConfirmingCancel) {
+        const backCancel = button('Retour', 'secondary', 'timer-cancel-back');
+        backCancel.onclick = () => {
+          t.confirmingCancel = false;
+          rerender();
+        };
+        mainTimerActions.appendChild(backCancel);
+      }
+
       box.appendChild(mainTimerActions);
     }
 
@@ -5020,6 +5101,54 @@ export function createUI({
       excludeId: old?.id || null,
       excludeAppUsage: true,
     });
+    if (!isEditing && chronologicalRefs.length > 0) {
+      const anchorRow = node('div', 'field manual-preceding-anchor-field');
+      const anchorLabel = label('Insérer après une session précédente (ancrage de départ)');
+      const anchorSelect = document.createElement('select');
+      anchorSelect.className = 'manual-parallel-select';
+      anchorSelect.dataset.behaviorTarget = 'manual-preceding-anchor';
+      anchorSelect.dataset.categorySelector = 'false';
+      const defaultOpt = document.createElement('option');
+      defaultOpt.value = '';
+      defaultOpt.textContent = '— Choisir une session précédente (optionnel) —';
+      anchorSelect.appendChild(defaultOpt);
+      for (const ref of chronologicalRefs.slice(0, 20)) {
+        const entry = ref.entry;
+        const b = ref.bounds;
+        if (!b.valid) continue;
+        const opt = document.createElement('option');
+        opt.value = entry.id;
+        opt.textContent = `${b.startDate} (${b.startTime}–${b.endTime}) · ${entry.activity}`;
+        anchorSelect.appendChild(opt);
+      }
+      anchorSelect.onchange = () => {
+        const selectedId = anchorSelect.value;
+        if (!selectedId) return;
+        const targetRef = chronologicalRefs.find(r => r.entry.id === selectedId);
+        if (targetRef) {
+          const anchored = applyEntryTimeAnchor({
+            entry: targetRef.entry,
+            anchorMode: 'end-as-start',
+            currentDate: date.input.value,
+            currentStart: start.input.value,
+            currentEnd: end.input.value,
+          });
+          if (anchored) {
+            date.input.value = anchored.date;
+            date.input.dispatchEvent(new Event('input', { bubbles: true }));
+            start.input.value = anchored.start;
+            start.input.dispatchEvent(new Event('input', { bubbles: true }));
+            if (anchored.end) {
+              end.input.value = anchored.end;
+              end.input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            errorManager.notifySuccess(`Départ calé sur la fin de « ${targetRef.entry.activity} » (${anchored.start}).`);
+          }
+        }
+      };
+      anchorRow.append(anchorLabel, anchorSelect);
+      manualFieldsWrap.appendChild(anchorRow);
+    }
     const lastChrono = getChronologicalLastEntry(state.entries, {
       excludeId: old?.id || null,
       excludeAppUsage: true,
@@ -6468,8 +6597,8 @@ export function createUI({
         const resolvedEnd = a.endContent || dirItem?.endContent || '';
         const contentPreview = renderActivityContentPreview({
           content: resolvedContent,
-          startContent: resolvedStart,
-          endContent: resolvedEnd,
+          startContent: '',
+          endContent: '',
         });
         if (contentPreview) infoWrap.appendChild(contentPreview);
         r.appendChild(infoWrap);
@@ -6581,7 +6710,11 @@ export function createUI({
         ].filter(Boolean);
         infoWrap.appendChild(node('div', 'entry-meta activity-rollup-breakdown', summaryMeta.join(' · ')));
 
-        const contentPreview = renderActivityContentPreview(item);
+        const contentPreview = renderActivityContentPreview({
+          content: item.content || '',
+          startContent: '',
+          endContent: '',
+        });
         if (contentPreview) infoWrap.appendChild(contentPreview);
         r.appendChild(infoWrap);
 
@@ -6758,7 +6891,7 @@ export function createUI({
   function entriesCard() {
     const todayStr = today();
     const todayEntriesCount = state.entries.filter(e => e.date === todayStr || (e.endDate && e.endDate === todayStr)).length;
-    const c = card('Dernières entrées');
+    const c = card('Toutes les entrées (Filtres & Historique)');
     if (!state.entries.length) {
       c.appendChild(node('p', 'empty', 'Aucune session enregistrée.'));
       return c;

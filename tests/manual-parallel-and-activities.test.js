@@ -451,10 +451,9 @@ describe('UI integration: manual parallel entry, start/end texts in all lists, f
       expect(root.querySelector('[data-activities-filters]')).toBeTruthy();
       expect(root.querySelector('[data-activities-history-section]')).toBeTruthy();
       expect(root.textContent).toContain('Lecture Audio');
-      expect(root.textContent).toContain('Début : Doua ouverture matin');
-      expect(root.textContent).toContain('Fin : Doua clôture matin');
-      expect(root.textContent).toContain('Début : Mettre les écouteurs');
-      expect(root.textContent).toContain('Fin : Écrire une synthèse audio');
+      expect(root.textContent).toContain('Prière Doha');
+      expect(root.textContent).not.toContain('Début : Doua ouverture matin');
+      expect(root.textContent).not.toContain('Fin : Doua clôture matin');
     });
 
     // All filter selects stay un-hijacked by category-selector

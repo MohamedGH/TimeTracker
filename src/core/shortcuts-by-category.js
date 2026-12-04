@@ -316,7 +316,7 @@ export function searchLaunchableActivities({
   categories = [],
   allowedCategoryIds = null,
   prioritizeAsync = false,
-  limit = 12,
+  limit = 200,
 } = {}) {
   const safeCategories = Array.isArray(categories) ? categories : [];
   const safeActivities = Array.isArray(activities) ? activities : [];
