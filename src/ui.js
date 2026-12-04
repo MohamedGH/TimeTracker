@@ -135,6 +135,8 @@ import {
   formatActivityHierarchyPath,
   computeActivityRollups,
   deleteSavedActivityState,
+  collectAllActivitiesDirectory,
+  filterActivitiesDirectory,
 } from './state/activity-actions.js';
 import {
   splitTimeEntryState,
@@ -147,6 +149,7 @@ import {
   updateEntriesGroupCategoryState,
   estimateActivityDuration,
   computeEntryScheduleFromDuration,
+  collectParallelActivityCandidates,
 } from './state/entry-actions.js';
 import {
   createHistoryManager,
@@ -442,6 +445,11 @@ export function createUI({
   let searchCategoryFilter = 'all';
   let searchTargetMins = '';
   let savedActivitiesFilterQuery = '';
+  let activitiesCategoryFilter = 'all';
+  let activitiesModeFilter = 'all';
+  let activitiesContentFilter = 'all';
+  let activitiesOriginFilter = 'all';
+  let activitiesSortBy = 'hierarchy';
   const collapsedActivityIds = new Set();
   let exportDirectoryHandle = null;
   let lastExportMeta = null;
@@ -1202,8 +1210,47 @@ export function createUI({
     rerender();
   }
 
+  function renderActivityContentPreview(
+    { content = '', startContent = '', endContent = '' } = {},
+    { className = 'entry-meta activity-content-preview' } = {}
+  ) {
+    const cleanAlways = typeof content === 'string' ? content.trim() : '';
+    const cleanStart = typeof startContent === 'string' ? startContent.trim() : '';
+    const cleanEnd = typeof endContent === 'string' ? endContent.trim() : '';
+    if (!cleanAlways && !cleanStart && !cleanEnd) return null;
+
+    const wrap = node('div', className);
+    const items = [
+      cleanAlways ? { kind: 'always', prefix: 'Contenu', text: cleanAlways } : null,
+      cleanStart ? { kind: 'start', prefix: 'Début', text: cleanStart } : null,
+      cleanEnd ? { kind: 'end', prefix: 'Fin', text: cleanEnd } : null,
+    ].filter(Boolean);
+
+    for (const item of items) {
+      const line = node('div', 'activity-content-preview-line');
+      line.dataset.activityContentKind = item.kind;
+      line.append(
+        node('span', 'activity-content-prefix', `${item.prefix} : `),
+        document.createTextNode(item.text)
+      );
+      wrap.appendChild(line);
+    }
+    return wrap;
+  }
+
   function openActivityEditModal({ activityId = null, label = '', categoryId = null } = {}) {
     const saved = findSavedActivityMatch(state.activities, { activityId, label, categoryId });
+    const normLabel = String(label || saved?.label || '').trim().toLowerCase();
+    const matchingEntry = !saved && normLabel
+      ? (state.entries || []).find(e =>
+          String(e?.activity || '').trim().toLowerCase() === normLabel
+          && (categoryId == null || (e?.categoryId ?? null) === (categoryId ?? null))
+          && (e?.content || e?.startContent || e?.endContent)
+        ) || (state.entries || []).find(e =>
+          String(e?.activity || '').trim().toLowerCase() === normLabel
+          && (e?.content || e?.startContent || e?.endContent)
+        )
+      : null;
     state.modal = {
       type: 'activity',
       mode: 'edit',
@@ -1213,9 +1260,9 @@ export function createUI({
       label: label || saved?.label || '',
       categoryId: categoryId ?? saved?.categoryId ?? null,
       parentId: saved?.parentId || null,
-      content: saved?.content || '',
-      startContent: saved?.startContent || '',
-      endContent: saved?.endContent || '',
+      content: saved?.content || matchingEntry?.content || '',
+      startContent: saved?.startContent || matchingEntry?.startContent || '',
+      endContent: saved?.endContent || matchingEntry?.endContent || '',
       isAsync: Boolean(saved?.isAsync),
       defaultTargetMins: saved?.defaultTargetMins ? String(saved.defaultTargetMins) : '',
     };
@@ -2300,6 +2347,7 @@ export function createUI({
       state.tab === 'activities' ? renderWidgetSubpage('activities', activitiesCard()) :
       state.tab === 'entries' ? entriesPage() :
       state.tab === 'insights' ? renderWidgetSubpage('insights', insightsCard()) :
+      state.tab === 'app-usage' ? renderWidgetSubpage('app-usage', appUsageCard()) :
       state.tab === 'data' ? dataPage() :
       state.tab === 'sync' ? renderWidgetSubpage('sync', syncCard()) :
       state.tab === 'account' ? renderWidgetSubpage('account', accountCard()) :
@@ -2638,6 +2686,9 @@ export function createUI({
       <path d="M10 22h4"/>
       <path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/>
     </svg>`,
+    'app-usage': `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+    </svg>`,
     data: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
       <ellipse cx="12" cy="5" rx="9" ry="3"/>
       <path d="M3 5v14a9 3 0 0 0 18 0V5"/>
@@ -2901,7 +2952,6 @@ export function createUI({
       activitySearchCard(),
       timerCard(),
       todaySummaryCard(),
-      appUsageCard(),
       entryCard()
     );
     return f;
@@ -2951,6 +3001,14 @@ export function createUI({
       return candidates > 0
         ? `Habitudes · ${candidates} piste${candidates > 1 ? 's' : ''} locale${candidates > 1 ? 's' : ''}`
         : 'Habitudes & suggestions locales';
+    }
+    if (pageId === 'app-usage') {
+      const cfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
+      const session = normalizeAppUsageSession(state.appUsageSession);
+      const todaySecs = computeTodayAppUsageSeconds(state.entries, cfg, session, today());
+      return cfg.enabled
+        ? `Actif · ${clock(todaySecs)} aujourd’hui`
+        : `Désactivé · ${clock(todaySecs)} aujourd’hui`;
     }
     if (pageId === 'data') {
       const trashCount = state.deletedItems?.length || 0;
@@ -3805,6 +3863,12 @@ export function createUI({
       viewToggle.append(groupedBtn, timelineBtn, agendaBtn, ganttBtn);
 
       const quickLinks = node('div', 'today-summary-links');
+      const openActivitiesBtn = button('Activités →', 'small secondary', 'today-open-activities');
+      openActivitiesBtn.title = 'Accéder à toutes les activités et filtres';
+      openActivitiesBtn.onclick = () => {
+        routeManager.navigate('activities');
+        rerender();
+      };
       const openEntriesBtn = button('Entrées du jour →', 'small secondary', 'today-open-entries');
       openEntriesBtn.onclick = () => {
         entriesDateFilter = 'today';
@@ -3818,7 +3882,7 @@ export function createUI({
         routeManager.navigate('dashboard');
         rerender();
       };
-      quickLinks.append(openEntriesBtn, openDashBtn);
+      quickLinks.append(openActivitiesBtn, openEntriesBtn, openDashBtn);
 
       toolbar.append(viewToggle, quickLinks);
       c.appendChild(toolbar);
@@ -3849,10 +3913,15 @@ export function createUI({
           const metaParts = [
             group.categoryLabel,
             group.parentName ? `Sous-activité de ${group.parentName}` : null,
+            group.hasAsync ? (group.parallelWith ? `En parallèle (${group.parallelWith})` : 'En parallèle') : null,
             `${group.count} session${group.count > 1 ? 's' : ''}`,
             group.firstStart && group.latestEnd ? `${group.firstStart}–${group.latestEnd}` : null,
           ].filter(Boolean);
           const metaLine = node('div', 'today-activity-meta', metaParts.join(' · '));
+
+          const contentPreview = renderActivityContentPreview(group, {
+            className: 'today-activity-content-preview activity-content-preview',
+          });
 
           const shareTrack = node('div', 'today-activity-share-track');
           const shareFill = node('div', 'today-activity-share-fill');
@@ -3860,7 +3929,9 @@ export function createUI({
           shareFill.style.backgroundColor = group.categoryColor;
           shareTrack.appendChild(shareFill);
 
-          left.append(titleLine, metaLine, shareTrack);
+          left.append(titleLine, metaLine);
+          if (contentPreview) left.appendChild(contentPreview);
+          left.appendChild(shareTrack);
 
           const right = node('div', 'today-activity-right');
           const metricsCol = node('div', 'today-activity-metrics');
@@ -3966,10 +4037,14 @@ export function createUI({
           );
           const detailParts = [
             item.categoryLabel,
-            item.isAsync ? 'En parallèle' : null,
+            item.isAsync ? (item.parallelWith ? `En parallèle avec « ${item.parallelWith} »` : 'En parallèle') : null,
             item.appUsage ? 'Temps actif app' : null,
           ].filter(Boolean);
           infoCol.append(nameLine, node('div', 'today-activity-meta', detailParts.join(' · ')));
+          const timelineContent = renderActivityContentPreview(item, {
+            className: 'today-activity-content-preview activity-content-preview',
+          });
+          if (timelineContent) infoCol.appendChild(timelineContent);
 
           const rightCol = node('div', 'today-timeline-right');
           rightCol.appendChild(node('strong', 'today-activity-duration', item.formattedDuration));
@@ -4521,16 +4596,12 @@ export function createUI({
         if (item.defaultTargetMins) metaParts.push(`${item.defaultTargetMins} min`);
         if (item.count > 0) metaParts.push(`${item.count}×`);
         if (item.avgDurationMins) metaParts.push(`~${formatDuration(item.avgDurationMins)}`);
-        if (item.content || item.startContent || item.endContent) {
-          const contentHints = [
-            item.content ? 'permanent' : null,
-            item.startContent ? 'début' : null,
-            item.endContent ? 'fin' : null,
-          ].filter(Boolean).join('/');
-          metaParts.push(`Contenu ${contentHints}`);
-        }
         const metaEl = node('div', 'activity-search-result-meta', metaParts.join(' · '));
         main.append(titleRow, metaEl);
+        const searchContentPreview = renderActivityContentPreview(item, {
+          className: 'entry-meta activity-content-preview activity-search-content-preview',
+        });
+        if (searchContentPreview) main.appendChild(searchContentPreview);
 
         const btnCluster = node('div', 'activity-search-row-actions');
         const isParallelPrimary = searchLaunchMode === 'parallel';
@@ -5579,6 +5650,207 @@ export function createUI({
       })
     );
 
+    // Parallel / Async toggle & parallelized activity selector
+    const parallelBlock = node('div', 'manual-parallel-block');
+    parallelBlock.dataset.manualParallelBlock = 'true';
+
+    const parallelToggleLabel = document.createElement('label');
+    parallelToggleLabel.className = 'entry-remember-content-label manual-parallel-toggle-row';
+    const isParallelCheckbox = document.createElement('input');
+    isParallelCheckbox.type = 'checkbox';
+    isParallelCheckbox.checked = Boolean(old?.isAsync);
+    isParallelCheckbox.dataset.behaviorField = 'entry-is-async';
+    parallelToggleLabel.append(
+      isParallelCheckbox,
+      document.createTextNode('Activité en parallèle (réalisée en même temps qu’une autre)')
+    );
+
+    const parallelDetails = node('div', 'manual-parallel-details');
+    parallelDetails.dataset.manualParallelDetails = 'true';
+    parallelDetails.hidden = !isParallelCheckbox.checked;
+
+    const parallelFieldWrap = node('div', 'field manual-parallel-field');
+    const parallelSelectLabel = label('Activité parallélisée');
+    const parallelSelect = document.createElement('select');
+    parallelSelect.className = 'manual-parallel-select';
+    parallelSelect.dataset.behaviorField = 'entry-parallel-with';
+    parallelSelect.dataset.categorySelector = 'false';
+    parallelSelect.setAttribute('aria-label', 'Activité parallélisée');
+    parallelFieldWrap.append(parallelSelectLabel, parallelSelect);
+
+    const parallelCustomWrap = node('div', 'field manual-parallel-custom-wrap');
+    const parallelCustomInput = document.createElement('input');
+    parallelCustomInput.type = 'text';
+    parallelCustomInput.className = 'manual-parallel-custom-input';
+    parallelCustomInput.placeholder = 'Nom de l’activité parallélisée…';
+    parallelCustomInput.dataset.behaviorField = 'entry-parallel-custom';
+    parallelCustomInput.setAttribute('aria-label', 'Nom de l’activité parallélisée');
+    parallelCustomWrap.appendChild(parallelCustomInput);
+    parallelCustomWrap.hidden = true;
+
+    const parallelHintEl = node('div', 'entry-meta manual-parallel-hint', '');
+    parallelHintEl.dataset.manualParallelHint = 'true';
+    parallelHintEl.hidden = true;
+
+    parallelDetails.append(parallelFieldWrap, parallelCustomWrap, parallelHintEl);
+    parallelBlock.append(parallelToggleLabel, parallelDetails);
+    manualFieldsWrap.appendChild(parallelBlock);
+
+    let parallelInitializedFromOld = false;
+    const syncParallelSelectionUi = () => {
+      const val = parallelSelect.value;
+      const isCustom = val === '__custom__';
+      parallelCustomWrap.hidden = !isCustom;
+      if (isCustom) {
+        parallelHintEl.textContent = parallelCustomInput.value.trim()
+          ? `En parallèle avec « ${parallelCustomInput.value.trim()} »`
+          : 'Saisissez le nom de l’activité réalisée en parallèle.';
+        parallelHintEl.hidden = false;
+      } else if (val.startsWith('entry:')) {
+        const chosenOpt = parallelSelect.selectedOptions?.[0];
+        const chosenRange = chosenOpt?.dataset?.parallelRange || '';
+        const chosenLabel = chosenOpt?.dataset?.parallelLabel || '';
+        parallelHintEl.textContent = chosenRange
+          ? `Chevauchement détecté (${chosenRange}) avec « ${chosenLabel} ».`
+          : `Associée à la session « ${chosenLabel} ».`;
+        parallelHintEl.hidden = false;
+      } else if (val) {
+        const chosenOpt = parallelSelect.selectedOptions?.[0];
+        const chosenLabel = chosenOpt?.dataset?.parallelLabel || '';
+        parallelHintEl.textContent = `Activité parallélisée sélectionnée : « ${chosenLabel} ».`;
+        parallelHintEl.hidden = false;
+      } else {
+        parallelHintEl.textContent = '';
+        parallelHintEl.hidden = true;
+      }
+    };
+
+    const rebuildParallelCandidates = (preserveCurrent = true) => {
+      const prevSelectVal = parallelInitializedFromOld && preserveCurrent ? parallelSelect.value : null;
+      const prevCustomVal = parallelInitializedFromOld && preserveCurrent ? parallelCustomInput.value : '';
+
+      const { overlappingSessions, runningTimers, knownActivities } = collectParallelActivityCandidates({
+        entries: state.entries,
+        activities: state.activities,
+        activeTimer: state.activeTimer,
+        pausedTimers: state.pausedTimers,
+        activeAsyncTimers: state.activeAsyncTimers,
+        date: date.input.value,
+        start: start.input.value,
+        endDate: endDate.input.value || date.input.value,
+        end: end.input.value,
+        excludeEntryId: old?.id || null,
+      });
+
+      parallelSelect.replaceChildren();
+      const emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.textContent = '— Choisir une activité parallélisée (optionnel) —';
+      parallelSelect.appendChild(emptyOpt);
+
+      if (overlappingSessions.length > 0) {
+        const grp = document.createElement('optgroup');
+        grp.label = 'Sessions simultanées sur ce créneau';
+        for (const s of overlappingSessions) {
+          const opt = document.createElement('option');
+          opt.value = `entry:${s.entryId}`;
+          opt.dataset.parallelLabel = s.label;
+          opt.dataset.parallelEntryId = s.entryId;
+          opt.dataset.parallelRange = `${s.start}–${s.end}`;
+          opt.textContent = `${s.start}–${s.end} · ${s.label} (${formatDuration(s.overlapMins)} en commun)`;
+          grp.appendChild(opt);
+        }
+        parallelSelect.appendChild(grp);
+      }
+
+      if (runningTimers.length > 0) {
+        const grp = document.createElement('optgroup');
+        grp.label = 'Chronos en cours / en pause';
+        for (const t of runningTimers) {
+          const opt = document.createElement('option');
+          opt.value = `timer:${t.label}`;
+          opt.dataset.parallelLabel = t.label;
+          const kindLabel = t.kind === 'paused' ? 'en pause' : (t.kind === 'async' ? 'en parallèle' : 'actif');
+          opt.textContent = `${t.label} (${kindLabel})`;
+          grp.appendChild(opt);
+        }
+        parallelSelect.appendChild(grp);
+      }
+
+      if (knownActivities.length > 0) {
+        const grp = document.createElement('optgroup');
+        grp.label = 'Toutes les activités';
+        for (const ka of knownActivities) {
+          const opt = document.createElement('option');
+          opt.value = `activity:${ka.label}`;
+          opt.dataset.parallelLabel = ka.label;
+          opt.textContent = ka.label;
+          grp.appendChild(opt);
+        }
+        parallelSelect.appendChild(grp);
+      }
+
+      const customOpt = document.createElement('option');
+      customOpt.value = '__custom__';
+      customOpt.textContent = 'Autre activité (saisie libre)…';
+      parallelSelect.appendChild(customOpt);
+
+      if (!parallelInitializedFromOld) {
+        parallelInitializedFromOld = true;
+        if (old?.parallelEntryId && [...parallelSelect.options].some(o => o.value === `entry:${old.parallelEntryId}`)) {
+          parallelSelect.value = `entry:${old.parallelEntryId}`;
+        } else if (old?.parallelWith) {
+          const matchedOpt = [...parallelSelect.options].find(
+            o => o.dataset?.parallelLabel && normalizeSearchText(o.dataset.parallelLabel) === normalizeSearchText(old.parallelWith)
+          );
+          if (matchedOpt) {
+            parallelSelect.value = matchedOpt.value;
+          } else {
+            parallelSelect.value = '__custom__';
+            parallelCustomInput.value = old.parallelWith;
+          }
+        } else {
+          parallelSelect.value = '';
+        }
+      } else if (prevSelectVal !== null) {
+        if ([...parallelSelect.options].some(o => o.value === prevSelectVal)) {
+          parallelSelect.value = prevSelectVal;
+        } else {
+          parallelSelect.value = '';
+        }
+        if (prevSelectVal === '__custom__') {
+          parallelCustomInput.value = prevCustomVal;
+        }
+      }
+
+      syncParallelSelectionUi();
+    };
+
+    rebuildParallelCandidates(false);
+
+    isParallelCheckbox.onchange = () => {
+      parallelDetails.hidden = !isParallelCheckbox.checked;
+      if (isParallelCheckbox.checked) {
+        rebuildParallelCandidates(true);
+      }
+    };
+    parallelSelect.onchange = () => {
+      syncParallelSelectionUi();
+      if (parallelSelect.value === '__custom__') {
+        parallelCustomInput.focus();
+      }
+    };
+    parallelCustomInput.addEventListener('input', syncParallelSelectionUi);
+
+    const refreshParallelScheduleCandidates = () => {
+      rebuildParallelCandidates(true);
+    };
+    date.input.addEventListener('input', refreshParallelScheduleCandidates);
+    start.input.addEventListener('input', refreshParallelScheduleCandidates);
+    endDate.input.addEventListener('input', refreshParallelScheduleCandidates);
+    end.input.addEventListener('input', refreshParallelScheduleCandidates);
+    activity.input.addEventListener('input', refreshParallelScheduleCandidates);
+
     // Optional Permanent / Start & End Content
     const contentDetails = document.createElement('details');
     contentDetails.className = 'entry-content-details';
@@ -5736,6 +6008,19 @@ export function createUI({
       const resolvedEndDate = submitBounds.valid && submitBounds.endDate !== submitBounds.startDate
         ? submitBounds.endDate
         : undefined;
+      const resolvedIsAsync = Boolean(isParallelCheckbox.checked);
+      let resolvedParallelWith = '';
+      let resolvedParallelEntryId = '';
+      if (resolvedIsAsync) {
+        const pVal = parallelSelect.value;
+        if (pVal === '__custom__') {
+          resolvedParallelWith = parallelCustomInput.value.trim();
+        } else if (pVal) {
+          const chosenOpt = parallelSelect.selectedOptions?.[0];
+          resolvedParallelWith = chosenOpt?.dataset?.parallelLabel?.trim() || '';
+          resolvedParallelEntryId = chosenOpt?.dataset?.parallelEntryId?.trim() || '';
+        }
+      }
       const value = createTimeEntry({
         id: old?.id || crypto.randomUUID(),
         activity: activity.input.value,
@@ -5746,7 +6031,9 @@ export function createUI({
         ...(resolvedEndDate ? { endDate: resolvedEndDate } : {}),
         ...(submitBounds.valid ? { mins: submitBounds.totalMins } : {}),
         viaTimer: old ? old.viaTimer : false,
-        ...(typeof old?.isAsync === 'boolean' ? { isAsync: old.isAsync } : {}),
+        ...(resolvedIsAsync ? { isAsync: true } : {}),
+        ...(resolvedParallelWith ? { parallelWith: resolvedParallelWith } : {}),
+        ...(resolvedParallelEntryId ? { parallelEntryId: resolvedParallelEntryId } : {}),
         ...(typeof old?.appUsage === 'boolean' ? { appUsage: old.appUsage } : {}),
         ...(old?.entryKind ? { entryKind: old.entryKind } : {}),
         ...(old?.provenance ? { provenance: old.provenance } : {}),
@@ -5951,14 +6238,129 @@ export function createUI({
     actionRow.append(add, mergeActivitiesBtn);
     c.appendChild(actionRow);
 
+    const filtersBar = node('div', 'activities-filters-bar');
+    filtersBar.dataset.activitiesFilters = 'true';
+
     const filterInput = document.createElement('input');
     filterInput.type = 'search';
     filterInput.className = 'activities-filter-input';
     filterInput.value = savedActivitiesFilterQuery;
-    filterInput.placeholder = 'Rechercher une activité, sous-activité ou contenu…';
-    filterInput.setAttribute('aria-label', 'Rechercher dans les activités enregistrées');
+    filterInput.placeholder = 'Rechercher une activité, sous-activité ou texte début/fin…';
+    filterInput.setAttribute('aria-label', 'Rechercher dans toutes les activités');
     filterInput.dataset.behaviorTarget = 'activities-search';
-    c.appendChild(filterInput);
+
+    const filterSelectsGrid = node('div', 'activities-filters-grid');
+
+    const catFilterSelect = document.createElement('select');
+    catFilterSelect.className = 'activities-filter-select';
+    catFilterSelect.dataset.behaviorTarget = 'activities-category-filter';
+    catFilterSelect.dataset.categorySelector = 'false';
+    catFilterSelect.setAttribute('aria-label', 'Filtrer par catégorie');
+    const allCatOpt = document.createElement('option');
+    allCatOpt.value = 'all';
+    allCatOpt.textContent = 'Toutes les catégories';
+    catFilterSelect.appendChild(allCatOpt);
+    for (const cat of (state.categories || [])) {
+      const opt = document.createElement('option');
+      opt.value = cat.id;
+      opt.textContent = formatCategoryPath(state.categories, cat.id) || cat.label;
+      catFilterSelect.appendChild(opt);
+    }
+    const uncatOpt = document.createElement('option');
+    uncatOpt.value = '__uncategorized__';
+    uncatOpt.textContent = 'Sans catégorie';
+    catFilterSelect.appendChild(uncatOpt);
+    if (![...catFilterSelect.options].some(o => o.value === activitiesCategoryFilter)) {
+      activitiesCategoryFilter = 'all';
+    }
+    catFilterSelect.value = activitiesCategoryFilter;
+
+    const modeFilterSelect = document.createElement('select');
+    modeFilterSelect.className = 'activities-filter-select';
+    modeFilterSelect.dataset.behaviorTarget = 'activities-mode-filter';
+    modeFilterSelect.dataset.categorySelector = 'false';
+    modeFilterSelect.setAttribute('aria-label', 'Filtrer par mode');
+    [
+      { value: 'all', label: 'Tous les modes' },
+      { value: 'parallel', label: 'En parallèle uniquement' },
+      { value: 'standard', label: 'Classiques uniquement' },
+    ].forEach(({ value, label: lbl }) => {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = lbl;
+      modeFilterSelect.appendChild(opt);
+    });
+    modeFilterSelect.value = activitiesModeFilter;
+
+    const contentFilterSelect = document.createElement('select');
+    contentFilterSelect.className = 'activities-filter-select';
+    contentFilterSelect.dataset.behaviorTarget = 'activities-content-filter';
+    contentFilterSelect.dataset.categorySelector = 'false';
+    contentFilterSelect.setAttribute('aria-label', 'Filtrer par textes début/fin');
+    [
+      { value: 'all', label: 'Tous les contenus' },
+      { value: 'with-start-end', label: 'Avec texte début ou fin' },
+      { value: 'with-any-content', label: 'Avec contenu (tout type)' },
+    ].forEach(({ value, label: lbl }) => {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = lbl;
+      contentFilterSelect.appendChild(opt);
+    });
+    contentFilterSelect.value = activitiesContentFilter;
+
+    const originFilterSelect = document.createElement('select');
+    originFilterSelect.className = 'activities-filter-select';
+    originFilterSelect.dataset.behaviorTarget = 'activities-origin-filter';
+    originFilterSelect.dataset.categorySelector = 'false';
+    originFilterSelect.setAttribute('aria-label', 'Filtrer par origine');
+    [
+      { value: 'all', label: 'Toutes (enregistrées + historique)' },
+      { value: 'saved', label: 'Enregistrées uniquement' },
+      { value: 'history', label: 'Historique non enregistrées' },
+    ].forEach(({ value, label: lbl }) => {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = lbl;
+      originFilterSelect.appendChild(opt);
+    });
+    originFilterSelect.value = activitiesOriginFilter;
+
+    const sortSelect = document.createElement('select');
+    sortSelect.className = 'activities-filter-select';
+    sortSelect.dataset.behaviorTarget = 'activities-sort-select';
+    sortSelect.dataset.categorySelector = 'false';
+    sortSelect.setAttribute('aria-label', 'Trier les activités');
+    [
+      { value: 'hierarchy', label: 'Tri : Arborescence' },
+      { value: 'duration', label: 'Tri : Plus de temps' },
+      { value: 'count', label: 'Tri : Plus fréquentes' },
+      { value: 'recent', label: 'Tri : Plus récentes' },
+      { value: 'alpha', label: 'Tri : Alphabétique (A–Z)' },
+    ].forEach(({ value, label: lbl }) => {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = lbl;
+      sortSelect.appendChild(opt);
+    });
+    sortSelect.value = activitiesSortBy;
+
+    filterSelectsGrid.append(
+      catFilterSelect,
+      modeFilterSelect,
+      contentFilterSelect,
+      originFilterSelect,
+      sortSelect
+    );
+
+    const filterMetaRow = node('div', 'activities-filters-meta');
+    const summarySpan = node('span', 'entry-meta activities-summary-count', '');
+    summarySpan.dataset.activitiesSummary = 'true';
+    const resetFiltersBtn = button('Réinitialiser les filtres', 'small secondary', 'activities-filter-reset');
+    filterMetaRow.append(summarySpan, resetFiltersBtn);
+
+    filtersBar.append(filterInput, filterSelectsGrid, filterMetaRow);
+    c.appendChild(filtersBar);
 
     c.appendChild(renderDelayShortcutBar({ title: 'Retard au démarrage', compact: true }));
 
@@ -5968,12 +6370,29 @@ export function createUI({
     const renderActivitiesList = () => {
       listHost.replaceChildren();
       const q = normalizeSearchText(savedActivitiesFilterQuery);
+      const directory = collectAllActivitiesDirectory({
+        activities: state.activities,
+        entries: state.entries,
+        categories: state.categories,
+      });
+      const directoryById = new Map(directory.filter(item => item.id).map(item => [item.id, item]));
       const rollups = computeActivityRollups({
         activities: state.activities,
         entries: state.entries,
       });
 
-      const buildActivityRow = (a, depth = 0, { showHierarchyBreadcrumb = false } = {}) => {
+      const hasActiveFilters = Boolean(
+        q
+        || activitiesCategoryFilter !== 'all'
+        || activitiesModeFilter !== 'all'
+        || activitiesContentFilter !== 'all'
+        || activitiesOriginFilter !== 'all'
+        || activitiesSortBy !== 'hierarchy'
+      );
+      resetFiltersBtn.hidden = !hasActiveFilters;
+
+      const buildSavedActivityRow = (a, depth = 0, { showHierarchyBreadcrumb = false } = {}) => {
+        const dirItem = directoryById.get(a.id) || null;
         const rollup = rollups.get(a.id) || {
           directMins: 0,
           directCount: 0,
@@ -6037,19 +6456,22 @@ export function createUI({
           summaryMeta.push(`${rollup.totalCount} session${rollup.totalCount > 1 ? 's' : ''}`);
         }
         if (a.isAsync) summaryMeta.push('Asynchrone par défaut');
+        else if (dirItem?.isAsync) summaryMeta.push('Utilisée en parallèle');
         if (a.defaultTargetMins) summaryMeta.push(`Cible ${a.defaultTargetMins} min`);
+        if (dirItem?.lastUsedDate) summaryMeta.push(`Dernière : ${dirItem.lastUsedDate}`);
         if (summaryMeta.length > 0) {
           infoWrap.appendChild(node('div', 'entry-meta activity-rollup-breakdown', summaryMeta.join(' · ')));
         }
 
-        if (a.content || a.startContent || a.endContent) {
-          const contentSummaryParts = [
-            a.content ? `Contenu : ${a.content}` : null,
-            a.startContent ? `Début : ${a.startContent}` : null,
-            a.endContent ? `Fin : ${a.endContent}` : null,
-          ].filter(Boolean);
-          infoWrap.appendChild(node('div', 'entry-meta activity-content-preview', contentSummaryParts.join(' · ')));
-        }
+        const resolvedContent = a.content || dirItem?.content || '';
+        const resolvedStart = a.startContent || dirItem?.startContent || '';
+        const resolvedEnd = a.endContent || dirItem?.endContent || '';
+        const contentPreview = renderActivityContentPreview({
+          content: resolvedContent,
+          startContent: resolvedStart,
+          endContent: resolvedEnd,
+        });
+        if (contentPreview) infoWrap.appendChild(contentPreview);
         r.appendChild(infoWrap);
 
         const rowActions = node('div', 'entry-row-actions');
@@ -6060,9 +6482,9 @@ export function createUI({
             trackEvent('saved_activity_started');
             startTimer(a.label || a.activity, a.categoryId, today(), nowTime(), {
               activityId: a.id,
-              content: a.content || '',
-              startContent: a.startContent || '',
-              endContent: a.endContent || '',
+              content: resolvedContent,
+              startContent: resolvedStart,
+              endContent: resolvedEnd,
               pauseCurrent: true,
             });
           };
@@ -6073,9 +6495,9 @@ export function createUI({
           trackEvent('saved_activity_started');
           startTimer(a.label || a.activity, a.categoryId, today(), nowTime(), {
             activityId: a.id,
-            content: a.content || '',
-            startContent: a.startContent || '',
-            endContent: a.endContent || '',
+            content: resolvedContent,
+            startContent: resolvedStart,
+            endContent: resolvedEnd,
           });
         };
         const goAsync = button('⏳ Parallèle', 'small secondary', 'activity-start-async');
@@ -6084,9 +6506,9 @@ export function createUI({
           handleStartAsyncTimer(a.label || a.activity, a.categoryId, {
             activityId: a.id,
             targetMins: a.defaultTargetMins ?? null,
-            content: a.content || '',
-            startContent: a.startContent || '',
-            endContent: a.endContent || '',
+            content: resolvedContent,
+            startContent: resolvedStart,
+            endContent: resolvedEnd,
           });
         };
         const addSubBtn = button('+ Sous-activité', 'small secondary', 'activity-add-sub');
@@ -6131,7 +6553,7 @@ export function createUI({
           const children = getActivityChildren(state.activities, a.id);
           const childrenWrap = node('div', 'activity-tree-children');
           for (const child of children) {
-            childrenWrap.appendChild(buildActivityRow(child, depth + 1, { showHierarchyBreadcrumb: false }));
+            childrenWrap.appendChild(buildSavedActivityRow(child, depth + 1, { showHierarchyBreadcrumb: false }));
           }
           rowWrap.appendChild(childrenWrap);
         }
@@ -6139,36 +6561,153 @@ export function createUI({
         return rowWrap;
       };
 
-      if (q) {
-        const filtered = state.activities.filter((a) => {
-          const lbl = normalizeSearchText(a.label || a.activity || '');
-          const ac = normalizeSearchText(a.content || '');
-          const sc = normalizeSearchText(a.startContent || '');
-          const ec = normalizeSearchText(a.endContent || '');
-          const catPath = normalizeSearchText(a.categoryId ? formatCategoryPath(state.categories, a.categoryId) : '');
-          const hierarchyPath = normalizeSearchText(formatActivityHierarchyPath(state.activities, a.id));
-          return lbl.includes(q) || ac.includes(q) || sc.includes(q) || ec.includes(q) || catPath.includes(q) || hierarchyPath.includes(q);
-        });
+      const buildHistoryActivityRow = (item) => {
+        const rowWrap = node('div', 'activity-tree-node is-history-activity');
+        rowWrap.dataset.historyActivityKey = item.key;
 
-        if (!filtered.length) {
-          listHost.appendChild(node('p', 'empty', 'Aucune activité ne correspond à votre recherche.'));
+        const r = node('div', 'entry-row activity-tree-row');
+        const infoWrap = node('div', 'activity-tree-info');
+        const headerRow = node('div', 'entry-header');
+        headerRow.appendChild(node('strong', null, item.label));
+        headerRow.appendChild(createCategoryBadge(item.categoryId, state.categories, { showPath: true, size: 'small' }));
+        headerRow.appendChild(node('span', 'activity-origin-tag', 'Historique'));
+        headerRow.appendChild(node('span', 'activity-rollup-time', formatDuration(item.totalMins)));
+        infoWrap.appendChild(headerRow);
+
+        const summaryMeta = [
+          `${item.entryCount} session${item.entryCount > 1 ? 's' : ''}`,
+          item.isAsync ? 'En parallèle' : null,
+          item.lastUsedDate ? `Dernière : ${item.lastUsedDate}` : null,
+        ].filter(Boolean);
+        infoWrap.appendChild(node('div', 'entry-meta activity-rollup-breakdown', summaryMeta.join(' · ')));
+
+        const contentPreview = renderActivityContentPreview(item);
+        if (contentPreview) infoWrap.appendChild(contentPreview);
+        r.appendChild(infoWrap);
+
+        const rowActions = node('div', 'entry-row-actions');
+        if (state.activeTimer) {
+          const pauseGo = button('⏸ Pause & démarrer', 'small primary', 'activity-pause-and-start');
+          pauseGo.onclick = () => {
+            trackEvent('saved_activity_started');
+            startTimer(item.label, item.categoryId, today(), nowTime(), {
+              content: item.content || '',
+              startContent: item.startContent || '',
+              endContent: item.endContent || '',
+              pauseCurrent: true,
+            });
+          };
+          rowActions.appendChild(pauseGo);
+        }
+        const go = button('▶ Démarrer', 'small', 'activity-start');
+        go.onclick = () => {
+          trackEvent('saved_activity_started');
+          startTimer(item.label, item.categoryId, today(), nowTime(), {
+            content: item.content || '',
+            startContent: item.startContent || '',
+            endContent: item.endContent || '',
+          });
+        };
+        const goAsync = button('⏳ Parallèle', 'small secondary', 'activity-start-async');
+        goAsync.onclick = () => {
+          handleStartAsyncTimer(item.label, item.categoryId, {
+            content: item.content || '',
+            startContent: item.startContent || '',
+            endContent: item.endContent || '',
+          });
+        };
+        const saveBtn = button('+ Enregistrer', 'small secondary', 'activity-save-from-history');
+        saveBtn.title = 'Ajouter au catalogue des activités enregistrées';
+        saveBtn.onclick = async () => {
+          recordUndoCheckpoint(`Enregistrement « ${item.label} »`);
+          const ensured = ensureSavedActivity(
+            { activities: state.activities, entries: state.entries, activeTimer: state.activeTimer },
+            {
+              label: item.label,
+              categoryId: item.categoryId,
+              content: item.content,
+              startContent: item.startContent,
+              endContent: item.endContent,
+              rememberContent: true,
+            }
+          );
+          state.activities = ensured.activities;
+          state.activeTimer = ensured.activeTimer;
+          await persist();
+          syncQuickTilesToNative();
+          errorManager.notifySuccess(`Activité « ${item.label} » enregistrée dans le catalogue.`);
+          rerender();
+        };
+        const editBtn = button('Modifier', 'small secondary', 'activity-edit');
+        editBtn.onclick = () => openActivityEditModal({
+          label: item.label,
+          categoryId: item.categoryId ?? null,
+        });
+        rowActions.append(go, goAsync, saveBtn, editBtn);
+        r.appendChild(rowActions);
+        rowWrap.appendChild(r);
+        return rowWrap;
+      };
+
+      if (hasActiveFilters) {
+        const matched = filterActivitiesDirectory(directory, {
+          query: savedActivitiesFilterQuery,
+          categoryFilter: activitiesCategoryFilter,
+          modeFilter: activitiesModeFilter,
+          contentFilter: activitiesContentFilter,
+          originFilter: activitiesOriginFilter,
+          sortBy: activitiesSortBy,
+          categories: state.categories,
+        });
+        const totalFilteredMins = matched.reduce((sum, item) => sum + (Number(item.directMins) || 0), 0);
+        summarySpan.textContent = `${matched.length} activité${matched.length > 1 ? 's' : ''} sur ${directory.length} · ${formatDuration(totalFilteredMins)}`;
+
+        if (!matched.length) {
+          listHost.appendChild(node('p', 'empty', 'Aucune activité ne correspond aux filtres sélectionnés.'));
           return;
         }
 
-        for (const a of filtered) {
-          listHost.appendChild(buildActivityRow(a, 0, { showHierarchyBreadcrumb: true }));
+        for (const item of matched) {
+          if (item.isSaved && item.raw) {
+            listHost.appendChild(buildSavedActivityRow(item.raw, 0, { showHierarchyBreadcrumb: true }));
+          } else {
+            listHost.appendChild(buildHistoryActivityRow(item));
+          }
         }
         return;
       }
 
+      const historyOnly = directory.filter(item => !item.isSaved);
+      const savedCount = state.activities.length;
+      const historyCount = historyOnly.length;
+      summarySpan.textContent = historyCount > 0
+        ? `${savedCount} enregistrée${savedCount > 1 ? 's' : ''} · ${historyCount} issue${historyCount > 1 ? 's' : ''} de l’historique`
+        : `${savedCount} activité${savedCount > 1 ? 's' : ''} enregistrée${savedCount > 1 ? 's' : ''}`;
+
       const roots = getActivityRoots(state.activities);
-      if (!roots.length) {
+      if (!roots.length && !historyOnly.length) {
         listHost.appendChild(node('p', 'empty', 'Aucune activité enregistrée.'));
         return;
       }
 
       for (const rootAct of roots) {
-        listHost.appendChild(buildActivityRow(rootAct, 0, { showHierarchyBreadcrumb: false }));
+        listHost.appendChild(buildSavedActivityRow(rootAct, 0, { showHierarchyBreadcrumb: false }));
+      }
+
+      if (historyOnly.length > 0) {
+        const histSection = node('div', 'activities-history-section');
+        histSection.dataset.activitiesHistorySection = 'true';
+        histSection.appendChild(
+          node(
+            'div',
+            'activities-section-heading',
+            `Activités issues de l’historique (${historyOnly.length})`
+          )
+        );
+        for (const hItem of historyOnly) {
+          histSection.appendChild(buildHistoryActivityRow(hItem));
+        }
+        listHost.appendChild(histSection);
       }
     };
 
@@ -6176,6 +6715,41 @@ export function createUI({
       savedActivitiesFilterQuery = filterInput.value;
       renderActivitiesList();
     });
+    catFilterSelect.addEventListener('change', () => {
+      activitiesCategoryFilter = catFilterSelect.value || 'all';
+      renderActivitiesList();
+    });
+    modeFilterSelect.addEventListener('change', () => {
+      activitiesModeFilter = modeFilterSelect.value || 'all';
+      renderActivitiesList();
+    });
+    contentFilterSelect.addEventListener('change', () => {
+      activitiesContentFilter = contentFilterSelect.value || 'all';
+      renderActivitiesList();
+    });
+    originFilterSelect.addEventListener('change', () => {
+      activitiesOriginFilter = originFilterSelect.value || 'all';
+      renderActivitiesList();
+    });
+    sortSelect.addEventListener('change', () => {
+      activitiesSortBy = sortSelect.value || 'hierarchy';
+      renderActivitiesList();
+    });
+    resetFiltersBtn.onclick = () => {
+      savedActivitiesFilterQuery = '';
+      activitiesCategoryFilter = 'all';
+      activitiesModeFilter = 'all';
+      activitiesContentFilter = 'all';
+      activitiesOriginFilter = 'all';
+      activitiesSortBy = 'hierarchy';
+      filterInput.value = '';
+      catFilterSelect.value = 'all';
+      modeFilterSelect.value = 'all';
+      contentFilterSelect.value = 'all';
+      originFilterSelect.value = 'all';
+      sortSelect.value = 'hierarchy';
+      renderActivitiesList();
+    };
 
     renderActivitiesList();
     return c;
@@ -6481,7 +7055,9 @@ export function createUI({
         info.appendChild(headerRow);
 
         const meta = node('div', 'entry-meta');
-        const asyncSuffix = e.isAsync ? ' · En parallèle' : '';
+        const asyncSuffix = e.isAsync
+          ? (e.parallelWith ? ` · En parallèle (avec « ${e.parallelWith} »)` : ' · En parallèle')
+          : '';
         const obsEntry = isAppObservationEntry(e);
         const appUsageSuffix = e.appUsage
           ? ' · Temps actif app'
@@ -6540,16 +7116,18 @@ export function createUI({
         }
         info.appendChild(meta);
 
-        if (e.content || e.startContent || e.endContent) {
-          const contentNote = node('div', 'entry-meta entry-content-note');
-          const parts = [
-            e.content ? `Contenu : ${e.content}` : null,
-            e.startContent ? `Début : ${e.startContent}` : null,
-            e.endContent ? `Fin : ${e.endContent}` : null,
-          ].filter(Boolean);
-          contentNote.textContent = parts.join(' · ');
-          info.appendChild(contentNote);
-        }
+        const matchedSavedForEntry = findSavedActivityMatch(state.activities, {
+          label: e.activity,
+          categoryId: e.categoryId ?? null,
+        });
+        const entryContentNote = renderActivityContentPreview({
+          content: e.content || matchedSavedForEntry?.content || '',
+          startContent: e.startContent || matchedSavedForEntry?.startContent || '',
+          endContent: e.endContent || matchedSavedForEntry?.endContent || '',
+        }, {
+          className: 'entry-meta entry-content-note activity-content-preview',
+        });
+        if (entryContentNote) info.appendChild(entryContentNote);
 
         if (Array.isArray(e.navigationContext) && e.navigationContext.length > 0) {
           const navNote = node('div', 'entry-meta entry-nav-context-note');

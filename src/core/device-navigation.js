@@ -40,7 +40,7 @@ export const WIDGET_PAGES = Object.freeze([
     id: 'activities',
     label: 'Activités enregistrées',
     shortLabel: 'Activités',
-    description: 'Catalogue réutilisable et fusion d’activités',
+    description: 'Toutes les activités (enregistrées et historique) avec filtres, textes et fusion',
   },
   {
     id: 'entries',
@@ -53,6 +53,12 @@ export const WIDGET_PAGES = Object.freeze([
     label: 'Observations & Suggestions personnalisées',
     shortLabel: 'Observations',
     description: 'Habitudes personnelles, pistes d’organisation et utilisation locale',
+  },
+  {
+    id: 'app-usage',
+    label: 'Temps actif sur l’application',
+    shortLabel: 'Temps app',
+    description: 'Suivi automatique et journalisation du temps actif dans TimeTracker',
   },
   {
     id: 'data',

@@ -351,6 +351,12 @@ function assertSyncItemsValid(items, label, maxLen, itemValidator) {
 
 function isValidSyncEntryShape(entry) {
   if (entry.activity !== undefined && (typeof entry.activity !== 'string' || entry.activity.length > 500)) return false;
+  if (entry.parallelWith !== undefined && entry.parallelWith !== null && (typeof entry.parallelWith !== 'string' || entry.parallelWith.length > 500)) {
+    return false;
+  }
+  if (entry.parallelEntryId !== undefined && entry.parallelEntryId !== null && (typeof entry.parallelEntryId !== 'string' || entry.parallelEntryId.length > 200)) {
+    return false;
+  }
   if (entry.mins !== undefined && (typeof entry.mins !== 'number' || !Number.isFinite(entry.mins) || entry.mins < 0 || entry.mins > MAX_DURATION_MINS)) {
     return false;
   }

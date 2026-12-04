@@ -151,7 +151,7 @@ export function buildExportCsv({ entries = [], categories = [] } = {}) {
       Number.isFinite(Number(entry.mins)) ? String(Math.round(Number(entry.mins))) : '0',
       entry.activity || '',
       catLabel,
-      entry.isAsync ? 'Oui' : 'Non',
+      entry.isAsync ? (entry.parallelWith ? `Oui (${entry.parallelWith})` : 'Oui') : 'Non',
       source,
       entry.content || '',
     ];

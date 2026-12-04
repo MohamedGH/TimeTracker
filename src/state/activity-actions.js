@@ -3,6 +3,10 @@
  * matching time entries and active timer references.
  */
 
+import { formatCategoryPath, getDescendants } from '../core/category-tree.js';
+import { getCategoryColor } from '../core/category-palette.js';
+import { normalizeSearchText } from '../core/ui-state.js';
+
 function normalizeKey(value) {
   return String(value || '').trim().toLowerCase();
 }
@@ -957,6 +961,242 @@ export function mergeActivitiesState(
       quickTilesCount: impact.quickTilesCount,
     },
   };
+}
+
+/**
+ * Collects a unified directory of ALL activities (saved catalog + historical entry-only activities),
+ * enriched with rollups, fallback start/end/permanent texts from entries, parallel flags,
+ * category metadata, and usage dates.
+ * Pure function.
+ */
+export function collectAllActivitiesDirectory({
+  activities = [],
+  entries = [],
+  categories = [],
+} = {}) {
+  const safeActivities = Array.isArray(activities) ? activities.filter(Boolean) : [];
+  const safeEntries = Array.isArray(entries) ? entries.filter(Boolean) : [];
+  const safeCategories = Array.isArray(categories) ? categories : [];
+  const categoryMap = new Map(safeCategories.map(c => [c.id, c]));
+  const rollups = computeActivityRollups({ activities: safeActivities, entries: safeEntries });
+
+  const entryStatsByKey = new Map();
+  const entryStatsByLabel = new Map();
+  for (const entry of safeEntries) {
+    const label = String(entry.activity || '').trim();
+    if (!label) continue;
+    const rawCat = entry.categoryId ?? null;
+    const categoryId = rawCat && categoryMap.has(rawCat) ? rawCat : null;
+    const composite = buildActivityCompositeKey(label, categoryId);
+    const labelKey = normalizeKey(label);
+
+    const accumulate = (map, mapKey) => {
+      if (!map.has(mapKey)) {
+        map.set(mapKey, {
+          label,
+          categoryId,
+          entryCount: 0,
+          totalMins: 0,
+          lastUsedDate: '',
+          hasAsyncEntry: false,
+          content: '',
+          startContent: '',
+          endContent: '',
+        });
+      }
+      const bucket = map.get(mapKey);
+      bucket.entryCount += 1;
+      bucket.totalMins += Math.max(0, Number(entry.mins) || 0);
+      if (entry.date && (!bucket.lastUsedDate || entry.date > bucket.lastUsedDate)) {
+        bucket.lastUsedDate = entry.date;
+      }
+      if (entry.isAsync) bucket.hasAsyncEntry = true;
+      if (!bucket.content && entry.content) bucket.content = cleanContent(entry.content);
+      if (!bucket.startContent && entry.startContent) bucket.startContent = cleanContent(entry.startContent);
+      if (!bucket.endContent && entry.endContent) bucket.endContent = cleanContent(entry.endContent);
+    };
+
+    accumulate(entryStatsByKey, composite);
+    accumulate(entryStatsByLabel, labelKey);
+  }
+
+  const matchedEntryKeys = new Set();
+  const items = [];
+
+  for (const act of safeActivities) {
+    const label = activityLabel(act);
+    if (!label) continue;
+    const rawCat = act.categoryId ?? act.cat ?? null;
+    const categoryId = rawCat && categoryMap.has(rawCat) ? rawCat : null;
+    const composite = buildActivityCompositeKey(label, categoryId);
+    const labelKey = normalizeKey(label);
+    matchedEntryKeys.add(composite);
+    const entryStats = entryStatsByKey.get(composite) || entryStatsByLabel.get(labelKey) || null;
+    const rollup = rollups.get(act.id) || {
+      directMins: 0,
+      directCount: 0,
+      subMins: 0,
+      subCount: 0,
+      totalMins: 0,
+      totalCount: 0,
+      childrenCount: 0,
+      descendantsCount: 0,
+      hasChildren: false,
+    };
+    const cat = categoryId ? categoryMap.get(categoryId) : null;
+    const categoryPath = categoryId
+      ? (formatCategoryPath(safeCategories, categoryId) || cat?.label || 'Catégorie')
+      : 'Sans catégorie';
+    const hierarchyPath = act.id ? formatActivityHierarchyPath(safeActivities, act.id) : label;
+    const content = cleanContent(act.content) || entryStats?.content || '';
+    const startContent = cleanContent(act.startContent) || entryStats?.startContent || '';
+    const endContent = cleanContent(act.endContent) || entryStats?.endContent || '';
+    const lastUsedDate = entryStats?.lastUsedDate
+      || (act.lastUsedAt ? String(act.lastUsedAt).slice(0, 10) : '');
+
+    items.push({
+      id: act.id || null,
+      key: `saved::${act.id || composite}`,
+      label,
+      categoryId,
+      categoryPath,
+      categoryColor: categoryId ? getCategoryColor(cat || categoryId, safeCategories) : '#8B93A1',
+      parentId: act.parentId || null,
+      hierarchyPath: hierarchyPath || label,
+      isSaved: true,
+      isAsync: Boolean(act.isAsync || entryStats?.hasAsyncEntry),
+      isAsyncDefault: Boolean(act.isAsync),
+      defaultTargetMins: Number(act.defaultTargetMins) > 0 ? Math.round(Number(act.defaultTargetMins)) : null,
+      useCount: Math.max(Number(act.useCount) || 0, rollup.totalCount || 0),
+      entryCount: rollup.totalCount,
+      totalMins: rollup.totalMins,
+      directMins: rollup.directMins,
+      subMins: rollup.subMins,
+      lastUsedDate,
+      content,
+      startContent,
+      endContent,
+      raw: act,
+      rollup,
+    });
+  }
+
+  for (const [composite, stats] of entryStatsByKey.entries()) {
+    if (matchedEntryKeys.has(composite)) continue;
+    const cat = stats.categoryId ? categoryMap.get(stats.categoryId) : null;
+    const categoryPath = stats.categoryId
+      ? (formatCategoryPath(safeCategories, stats.categoryId) || cat?.label || 'Catégorie')
+      : 'Sans catégorie';
+    items.push({
+      id: null,
+      key: `history::${composite}`,
+      label: stats.label,
+      categoryId: stats.categoryId,
+      categoryPath,
+      categoryColor: stats.categoryId ? getCategoryColor(cat || stats.categoryId, safeCategories) : '#8B93A1',
+      parentId: null,
+      hierarchyPath: stats.label,
+      isSaved: false,
+      isAsync: Boolean(stats.hasAsyncEntry),
+      isAsyncDefault: false,
+      defaultTargetMins: null,
+      useCount: stats.entryCount,
+      entryCount: stats.entryCount,
+      totalMins: stats.totalMins,
+      directMins: stats.totalMins,
+      subMins: 0,
+      lastUsedDate: stats.lastUsedDate,
+      content: stats.content,
+      startContent: stats.startContent,
+      endContent: stats.endContent,
+      raw: null,
+      rollup: {
+        directMins: stats.totalMins,
+        directCount: stats.entryCount,
+        subMins: 0,
+        subCount: 0,
+        totalMins: stats.totalMins,
+        totalCount: stats.entryCount,
+        childrenCount: 0,
+        descendantsCount: 0,
+        hasChildren: false,
+      },
+    });
+  }
+
+  return items;
+}
+
+/**
+ * Filters and sorts items produced by collectAllActivitiesDirectory according to user filters.
+ * Pure function.
+ */
+export function filterActivitiesDirectory(
+  items = [],
+  {
+    query = '',
+    categoryFilter = 'all',
+    modeFilter = 'all', // 'all' | 'parallel' | 'standard'
+    contentFilter = 'all', // 'all' | 'with-start-end' | 'with-any-content'
+    originFilter = 'all', // 'all' | 'saved' | 'history'
+    sortBy = 'hierarchy', // 'hierarchy' | 'duration' | 'count' | 'recent' | 'alpha'
+    categories = [],
+  } = {}
+) {
+  const safeItems = Array.isArray(items) ? items : [];
+  const safeCategories = Array.isArray(categories) ? categories : [];
+  const q = normalizeSearchText(query);
+
+  let allowedCategoryIds = null;
+  if (categoryFilter && categoryFilter !== 'all' && categoryFilter !== '__uncategorized__') {
+    const descIds = getDescendants(safeCategories, categoryFilter).map(c => c.id);
+    allowedCategoryIds = new Set([categoryFilter, ...descIds]);
+  }
+
+  const filtered = safeItems.filter((item) => {
+    if (!item) return false;
+
+    if (originFilter === 'saved' && !item.isSaved) return false;
+    if (originFilter === 'history' && item.isSaved) return false;
+
+    if (categoryFilter === '__uncategorized__') {
+      if (item.categoryId) return false;
+    } else if (allowedCategoryIds) {
+      if (!item.categoryId || !allowedCategoryIds.has(item.categoryId)) return false;
+    }
+
+    if (modeFilter === 'parallel' && !item.isAsync) return false;
+    if (modeFilter === 'standard' && item.isAsync) return false;
+
+    if (contentFilter === 'with-start-end' && !item.startContent && !item.endContent) return false;
+    if (contentFilter === 'with-any-content' && !item.content && !item.startContent && !item.endContent) return false;
+
+    if (q) {
+      const haystack = normalizeSearchText([
+        item.label,
+        item.categoryPath,
+        item.hierarchyPath,
+        item.content,
+        item.startContent,
+        item.endContent,
+      ].filter(Boolean).join(' '));
+      if (!haystack.includes(q)) return false;
+    }
+
+    return true;
+  });
+
+  if (sortBy === 'duration') {
+    filtered.sort((a, b) => b.totalMins - a.totalMins || b.entryCount - a.entryCount || a.label.localeCompare(b.label, 'fr'));
+  } else if (sortBy === 'count') {
+    filtered.sort((a, b) => b.entryCount - a.entryCount || b.totalMins - a.totalMins || a.label.localeCompare(b.label, 'fr'));
+  } else if (sortBy === 'recent') {
+    filtered.sort((a, b) => (b.lastUsedDate || '').localeCompare(a.lastUsedDate || '') || b.entryCount - a.entryCount || a.label.localeCompare(b.label, 'fr'));
+  } else if (sortBy === 'alpha') {
+    filtered.sort((a, b) => a.label.localeCompare(b.label, 'fr'));
+  }
+
+  return filtered;
 }
 
 

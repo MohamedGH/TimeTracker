@@ -9,6 +9,7 @@ export const WIDGET_ROUTES = Object.freeze([
   'activities',
   'entries',
   'insights',
+  'app-usage',
   'data',
   'sync',
   'account',

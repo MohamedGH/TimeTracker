@@ -128,6 +128,8 @@ export function isTimeEntry(value) {
     && value.mins <= MAX_DURATION_MINS
     && (value.viaTimer === undefined || typeof value.viaTimer === 'boolean')
     && (value.isAsync === undefined || typeof value.isAsync === 'boolean')
+    && (value.parallelWith === undefined || value.parallelWith === null || (isString(value.parallelWith) && value.parallelWith.length <= 500))
+    && (value.parallelEntryId === undefined || value.parallelEntryId === null || (isString(value.parallelEntryId) && value.parallelEntryId.length <= 200))
     && (value.appUsage === undefined || typeof value.appUsage === 'boolean')
     && (value.entryKind === undefined || value.entryKind === ENTRY_KINDS.PRIMARY || value.entryKind === ENTRY_KINDS.APP_OBSERVATION)
     && isValidProvenanceField(value.provenance)

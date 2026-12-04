@@ -51,6 +51,8 @@ export function createTimeEntry({
   mins,
   viaTimer,
   isAsync,
+  parallelWith,
+  parallelEntryId,
   appUsage,
   entryKind,
   provenance,
@@ -71,6 +73,13 @@ export function createTimeEntry({
   const resolvedContent = typeof content === 'string' ? content.trim() : '';
   const resolvedStartContent = typeof startContent === 'string' ? startContent.trim() : '';
   const resolvedEndContent = typeof endContent === 'string' ? endContent.trim() : '';
+  const resolvedIsAsync = isAsync === true;
+  const resolvedParallelWith = resolvedIsAsync && typeof parallelWith === 'string'
+    ? parallelWith.trim()
+    : '';
+  const resolvedParallelEntryId = resolvedIsAsync && typeof parallelEntryId === 'string'
+    ? parallelEntryId.trim()
+    : '';
   const isObservation = isAppObservationEntry({ appUsage, entryKind, provenance });
   const resolvedKind = entryKind === ENTRY_KINDS.APP_OBSERVATION || entryKind === ENTRY_KINDS.PRIMARY
     ? entryKind
@@ -91,7 +100,9 @@ export function createTimeEntry({
     ...(endDate ? { endDate } : {}),
     mins: duration,
     ...(typeof viaTimer === 'boolean' ? { viaTimer } : {}),
-    ...(isAsync === true ? { isAsync: true } : {}),
+    ...(resolvedIsAsync ? { isAsync: true } : {}),
+    ...(resolvedParallelWith ? { parallelWith: resolvedParallelWith } : {}),
+    ...(resolvedParallelEntryId ? { parallelEntryId: resolvedParallelEntryId } : {}),
     ...(appUsage === true ? { appUsage: true } : {}),
     ...(resolvedKind ? { entryKind: resolvedKind } : {}),
     ...(resolvedProvenance ? { provenance: resolvedProvenance } : {}),
@@ -126,6 +137,8 @@ export function isTimeEntry(value) {
     (value.categoryId === null || typeof value.categoryId === 'string') &&
     (value.viaTimer === undefined || typeof value.viaTimer === 'boolean') &&
     (value.isAsync === undefined || typeof value.isAsync === 'boolean') &&
+    (value.parallelWith === undefined || value.parallelWith === null || typeof value.parallelWith === 'string') &&
+    (value.parallelEntryId === undefined || value.parallelEntryId === null || typeof value.parallelEntryId === 'string') &&
     (value.appUsage === undefined || typeof value.appUsage === 'boolean') &&
     (value.entryKind === undefined || value.entryKind === ENTRY_KINDS.PRIMARY || value.entryKind === ENTRY_KINDS.APP_OBSERVATION) &&
     (value.provenance === undefined || value.provenance === null || (typeof value.provenance === 'object' && !Array.isArray(value.provenance))) &&

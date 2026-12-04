@@ -281,6 +281,8 @@ export function splitTimeEntryState(
   const sharedMeta = {
     ...(typeof target.viaTimer === 'boolean' ? { viaTimer: target.viaTimer } : {}),
     ...(typeof target.isAsync === 'boolean' ? { isAsync: target.isAsync } : {}),
+    ...(target.isAsync && target.parallelWith ? { parallelWith: target.parallelWith } : {}),
+    ...(target.isAsync && target.parallelEntryId ? { parallelEntryId: target.parallelEntryId } : {}),
     ...(typeof target.appUsage === 'boolean' ? { appUsage: target.appUsage } : {}),
     ...(target.entryKind ? { entryKind: target.entryKind } : {}),
     ...(target.provenance ? { provenance: target.provenance } : {}),
@@ -756,6 +758,116 @@ export function computeEntryScheduleFromDuration({
     end: endParts.time,
     mins,
     calculatedSide: 'end',
+  };
+}
+
+/**
+ * Collects candidate activities/sessions that can be marked as parallelized with a manual entry:
+ * 1) Recorded sessions overlapping the entry's time window
+ * 2) Active / paused / parallel running timers
+ * 3) All distinct known activities from saved activities and recorded history
+ * Pure function.
+ */
+export function collectParallelActivityCandidates({
+  entries = [],
+  activities = [],
+  activeTimer = null,
+  pausedTimers = [],
+  activeAsyncTimers = [],
+  date = '',
+  start = '',
+  endDate = '',
+  end = '',
+  excludeEntryId = null,
+} = {}) {
+  const safeEntries = Array.isArray(entries) ? entries : [];
+  const safeActivities = Array.isArray(activities) ? activities : [];
+  const targetBounds = resolveEntryTimeBounds({ date, start, endDate, end });
+
+  const overlappingSessions = [];
+  if (targetBounds.valid) {
+    for (const entry of safeEntries) {
+      if (!entry || (excludeEntryId && entry.id === excludeEntryId)) continue;
+      if (isAppObservationEntry(entry)) continue;
+      const actLabel = String(entry.activity || '').trim();
+      if (!actLabel) continue;
+      const b = resolveEntryTimeBounds(entry);
+      if (!b.valid) continue;
+      const overlapStart = Math.max(targetBounds.startMs, b.startMs);
+      const overlapEnd = Math.min(targetBounds.endMs, b.endMs);
+      if (overlapEnd > overlapStart) {
+        const overlapMins = Math.max(1, Math.round((overlapEnd - overlapStart) / 60000));
+        overlappingSessions.push({
+          entryId: entry.id,
+          label: actLabel,
+          categoryId: entry.categoryId ?? null,
+          date: b.startDate,
+          start: b.startTime,
+          end: b.endTime,
+          overlapMins,
+          isAsync: Boolean(entry.isAsync),
+          startMs: b.startMs,
+        });
+      }
+    }
+    overlappingSessions.sort((a, b) => (
+      b.overlapMins - a.overlapMins
+      || b.startMs - a.startMs
+    ));
+  }
+
+  const runningTimers = [];
+  const pushTimer = (timer, kind) => {
+    const lbl = String(timer?.activity || '').trim();
+    if (!lbl) return;
+    runningTimers.push({
+      label: lbl,
+      categoryId: timer.categoryId ?? timer.cat ?? null,
+      kind,
+      startTime: timer.startTime || '',
+    });
+  };
+  if (activeTimer) pushTimer(activeTimer, 'active');
+  for (const t of (Array.isArray(pausedTimers) ? pausedTimers : [])) {
+    pushTimer(t, 'paused');
+  }
+  for (const t of (Array.isArray(activeAsyncTimers) ? activeAsyncTimers : [])) {
+    pushTimer(t, 'async');
+  }
+
+  const knownSeen = new Set();
+  const knownActivities = [];
+  for (const act of safeActivities) {
+    const lbl = String(act?.label || act?.name || act?.activity || '').trim();
+    if (!lbl) continue;
+    const key = normalizeSearchText(lbl);
+    if (!key || knownSeen.has(key)) continue;
+    knownSeen.add(key);
+    knownActivities.push({
+      label: lbl,
+      categoryId: act.categoryId ?? act.cat ?? null,
+      isSaved: true,
+    });
+  }
+  for (const entry of safeEntries) {
+    if (!entry || isAppObservationEntry(entry)) continue;
+    const lbl = String(entry.activity || '').trim();
+    if (!lbl) continue;
+    const key = normalizeSearchText(lbl);
+    if (!key || knownSeen.has(key)) continue;
+    knownSeen.add(key);
+    knownActivities.push({
+      label: lbl,
+      categoryId: entry.categoryId ?? null,
+      isSaved: false,
+    });
+  }
+  knownActivities.sort((a, b) => a.label.localeCompare(b.label, 'fr'));
+
+  return {
+    overlappingSessions,
+    runningTimers,
+    knownActivities,
   };
 }
 

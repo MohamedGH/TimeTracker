@@ -30,6 +30,8 @@ export function isValidEntry(entry) {
     typeof entry.start === 'string' && typeof entry.end === 'string' && Number.isFinite(entry.mins) && entry.mins >= 0 &&
     (entry.viaTimer === undefined || typeof entry.viaTimer === 'boolean') &&
     (entry.isAsync === undefined || typeof entry.isAsync === 'boolean') &&
+    (entry.parallelWith === undefined || entry.parallelWith === null || typeof entry.parallelWith === 'string') &&
+    (entry.parallelEntryId === undefined || entry.parallelEntryId === null || typeof entry.parallelEntryId === 'string') &&
     (entry.appUsage === undefined || typeof entry.appUsage === 'boolean') &&
     (entry.entryKind === undefined || entry.entryKind === ENTRY_KINDS.PRIMARY || entry.entryKind === ENTRY_KINDS.APP_OBSERVATION) &&
     (entry.provenance === undefined || entry.provenance === null || (typeof entry.provenance === 'object' && !Array.isArray(entry.provenance))) &&
@@ -52,6 +54,8 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
       const content = typeof entry.content === 'string' ? entry.content.trim() : '';
       const startContent = typeof entry.startContent === 'string' ? entry.startContent.trim() : '';
       const endContent = typeof entry.endContent === 'string' ? entry.endContent.trim() : '';
+      const parallelWith = entry.isAsync === true && typeof entry.parallelWith === 'string' ? entry.parallelWith.trim() : '';
+      const parallelEntryId = entry.isAsync === true && typeof entry.parallelEntryId === 'string' ? entry.parallelEntryId.trim() : '';
       const isObservation = isAppObservationEntry(entry);
       const entryKind = entry.entryKind === ENTRY_KINDS.PRIMARY || entry.entryKind === ENTRY_KINDS.APP_OBSERVATION
         ? entry.entryKind
@@ -68,6 +72,8 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
         content: _rawContent,
         startContent: _rawStartContent,
         endContent: _rawEndContent,
+        parallelWith: _rawParallelWith,
+        parallelEntryId: _rawParallelEntryId,
         entryKind: _rawKind,
         provenance: _rawProvenance,
         navigationContext: _rawNavContext,
@@ -80,6 +86,8 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
         mins: Math.max(0, Number(entry.mins)),
         ...(typeof entry.viaTimer === 'boolean' ? { viaTimer: entry.viaTimer } : {}),
         ...(entry.isAsync === true ? { isAsync: true } : {}),
+        ...(parallelWith ? { parallelWith } : {}),
+        ...(parallelEntryId ? { parallelEntryId } : {}),
         ...(entry.appUsage === true ? { appUsage: true } : {}),
         ...(entryKind ? { entryKind } : {}),
         ...(provenance ? { provenance } : {}),

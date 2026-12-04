@@ -100,6 +100,7 @@ describe('route-manager', () => {
       { route: 'templates', heading: 'Gabarits d’activité' },
       { route: 'activities', heading: 'Activités enregistrées' },
       { route: 'entries', heading: 'Dernières entrées' },
+      { route: 'app-usage', heading: 'Temps actif sur l’application' },
       { route: 'data', heading: 'Gestion des données' },
       { route: 'sync', heading: 'Synchronisation multi-appareils' },
       { route: 'account', heading: 'Compte & Authentification' },
@@ -107,7 +108,7 @@ describe('route-manager', () => {
       { route: 'tiles', heading: 'Tuiles Android & Écran verrouillé' },
     ];
 
-    it('renders only Chrono & Saisie widgets on #entry and opens all 8 dedicated pages via mobile #nav-pages hub', () => {
+    it('renders only Chrono & Saisie widgets on #entry and opens all dedicated pages via mobile #nav-pages hub', () => {
       const root = document.createElement('div');
       document.body.appendChild(root);
       const state = buildSampleState();
@@ -124,7 +125,7 @@ describe('route-manager', () => {
         }),
       });
 
-      // #entry has Chrono & Saisie widgets, NOT the 8 extracted widgets
+      // #entry has Chrono & Saisie widgets, NOT the extracted widgets (including app-usage)
       const cardTitlesOnEntry = Array.from(root.querySelectorAll('.card-title')).map(el => el.textContent);
       expect(cardTitlesOnEntry).toContain('Lancer un chrono par recherche');
       expect(cardTitlesOnEntry).toContain('Chronomètre');
@@ -154,7 +155,7 @@ describe('route-manager', () => {
       root.remove();
     });
 
-    it('exposes the 7 desktop/web dedicated widget pages directly in the desktop side-rail and hides Android tiles', () => {
+    it('exposes the desktop/web dedicated widget pages directly in the desktop side-rail and hides Android tiles', () => {
       const root = document.createElement('div');
       document.body.appendChild(root);
       const state = buildSampleState();

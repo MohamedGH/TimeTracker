@@ -80,11 +80,11 @@ export function buildTodaySummary({
 
     const rawName = String(seg.activity || '').trim() || 'Activité';
     const actKey = rawName.toLowerCase();
+    const savedMatch = findSavedActivityMatch(activityList, {
+      label: rawName,
+      categoryId: catInfo.id,
+    });
     if (!byActivity.has(actKey)) {
-      const savedMatch = findSavedActivityMatch(activityList, {
-        label: rawName,
-        categoryId: catInfo.id,
-      });
       const parentAct = savedMatch?.parentId ? activityById.get(savedMatch.parentId) : null;
       byActivity.set(actKey, {
         name: rawName,
@@ -98,11 +98,21 @@ export function buildTodaySummary({
         firstStart: seg.start || '',
         latestEnd: seg.end || '',
         latestStartMinutes: Number.isFinite(seg.startMinutes) ? seg.startMinutes : 0,
+        content: String(savedMatch?.content || seg.content || '').trim(),
+        startContent: String(savedMatch?.startContent || seg.startContent || '').trim(),
+        endContent: String(savedMatch?.endContent || seg.endContent || '').trim(),
+        hasAsync: Boolean(seg.isAsync),
+        parallelWith: seg.parallelWith ? String(seg.parallelWith).trim() : '',
       });
     }
     const actBucket = byActivity.get(actKey);
     actBucket.mins += mins;
     actBucket.count += 1;
+    if (!actBucket.content && seg.content) actBucket.content = String(seg.content).trim();
+    if (!actBucket.startContent && seg.startContent) actBucket.startContent = String(seg.startContent).trim();
+    if (!actBucket.endContent && seg.endContent) actBucket.endContent = String(seg.endContent).trim();
+    if (seg.isAsync) actBucket.hasAsync = true;
+    if (!actBucket.parallelWith && seg.parallelWith) actBucket.parallelWith = String(seg.parallelWith).trim();
     if (seg.start && (!actBucket.firstStart || seg.start < actBucket.firstStart)) {
       actBucket.firstStart = seg.start;
     }
@@ -230,6 +240,10 @@ export function buildTodaySummary({
     })
     .map(seg => {
       const catInfo = resolveCategoryInfo(seg.categoryId ?? seg.cat ?? null, categoryMap);
+      const savedMatch = findSavedActivityMatch(activityList, {
+        label: seg.activity,
+        categoryId: catInfo.id,
+      });
       return {
         id: seg.id,
         activity: seg.activity,
@@ -241,8 +255,12 @@ export function buildTodaySummary({
         mins: Math.max(0, Number(seg.mins) || 0),
         formattedDuration: formatDuration(seg.mins),
         isAsync: Boolean(seg.isAsync),
+        parallelWith: seg.parallelWith ? String(seg.parallelWith).trim() : '',
         appUsage: Boolean(seg.appUsage),
         isAppObservation: isAppObservationEntry(seg),
+        content: String(seg.content || savedMatch?.content || '').trim(),
+        startContent: String(seg.startContent || savedMatch?.startContent || '').trim(),
+        endContent: String(seg.endContent || savedMatch?.endContent || '').trim(),
       };
     });
 

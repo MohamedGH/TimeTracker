@@ -266,7 +266,20 @@ describe('App usage tracking UI integration', () => {
       persist: app.persist,
     });
 
+    // #entry must not show the dedicated app-usage card
+    expect(root.querySelector('[data-app-usage-card]')).toBeNull();
+
+    // Navigate to dedicated Temps actif sur l'application page
+    const directNav = root.querySelector('#nav-app-usage');
+    if (directNav) {
+      directNav.click();
+    } else {
+      root.querySelector('#nav-pages').click();
+      root.querySelector('[data-behavior-target="hub-open-app-usage"]').click();
+    }
+
     await vi.waitFor(() => {
+      expect(app.state.tab).toBe('app-usage');
       expect(root.querySelector('[data-app-usage-card]')).toBeTruthy();
     });
 
@@ -356,8 +369,14 @@ describe('App usage tracking UI integration', () => {
       expect(app.state.entries[0].mins).toBe(2);
     });
 
-    // 6. Toggle off app usage tracking
-    root.querySelector('#nav-entry').click();
+    // 6. Return to #app-usage and toggle off app usage tracking
+    const directNavBack = root.querySelector('#nav-app-usage');
+    if (directNavBack) {
+      directNavBack.click();
+    } else {
+      root.querySelector('#nav-pages').click();
+      root.querySelector('[data-behavior-target="hub-open-app-usage"]').click();
+    }
     await vi.waitFor(() => {
       expect(root.querySelector('[data-behavior-target="app-usage-toggle"]')).toBeTruthy();
     });
@@ -375,7 +394,7 @@ describe('App usage tracking UI integration', () => {
     root.remove();
   });
 
-  it('requires 5s of continuous interactions in UI and stops incrementing after 5s of inactivity', async () => {
+  it('requires 5s of continuous interactions in UI across pages and stops incrementing after 5s of inactivity', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
 
@@ -392,7 +411,8 @@ describe('App usage tracking UI integration', () => {
         persist: app.persist,
       });
 
-      expect(root.querySelector('[data-app-usage-card]')).toBeTruthy();
+      // Card is on its dedicated route, while tracking runs globally from #entry
+      expect(root.querySelector('[data-app-usage-card]')).toBeNull();
       expect(app.state.appUsageConfig.enabled).toBe(true);
       expect(app.state.appUsageSession).toBeTruthy();
 
@@ -400,15 +420,24 @@ describe('App usage tracking UI integration', () => {
       vi.advanceTimersByTime(4000);
       expect(app.state.appUsageSession).toBeTruthy();
       expect(app.state.appUsageSession.activeMs).toBe(0);
-      expect(root.querySelector('[data-app-usage-status]')?.textContent).toContain('En attente d’inputs');
 
-      // Continuous interactions every 1s for 5s activate counting
+      // Continuous interactions every 1s for 5s activate counting even while on #entry
       for (let i = 0; i < 6; i += 1) {
         window.dispatchEvent(new Event('pointerdown'));
         vi.advanceTimersByTime(1000);
       }
       expect(app.state.appUsageSession.inputConfirmed).toBe(true);
       expect(app.state.appUsageSession.activeMs).toBe(1000);
+
+      // Open #app-usage page to verify live status reflects active session
+      const directNav = root.querySelector('#nav-app-usage');
+      if (directNav) {
+        directNav.click();
+      } else {
+        root.querySelector('#nav-pages').click();
+        root.querySelector('[data-behavior-target="hub-open-app-usage"]').click();
+      }
+      expect(root.querySelector('[data-app-usage-card]')).toBeTruthy();
       expect(root.querySelector('[data-app-usage-status]')?.textContent).toBe('Actif');
 
       // Stop interacting: increments up to 5s after last input, then freezes completely
@@ -417,6 +446,7 @@ describe('App usage tracking UI integration', () => {
       expect(frozenMs).toBeLessThanOrEqual(6000);
       expect(app.state.appUsageSession.inputConfirmed).toBe(false);
       expect(app.state.appUsageSession.idlePaused).toBe(true);
+      expect(root.querySelector('[data-app-usage-status]')?.textContent).toBe('Inactif (veille)');
 
       vi.advanceTimersByTime(10_000);
       expect(app.state.appUsageSession.activeMs).toBe(frozenMs);
