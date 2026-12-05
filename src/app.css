@@ -2195,6 +2195,12 @@ canvas {
   flex-direction: column;
 }
 
+.cat-tree-search-suggestions.is-drop-up {
+  top: auto;
+  bottom: calc(100% + 4px);
+  box-shadow: 0 -10px 26px rgba(35, 40, 33, 0.16);
+}
+
 .cat-tree-search-suggestions[hidden] {
   display: none;
 }
@@ -9876,5 +9882,57 @@ button.gantt-bar:focus-visible {
   color: var(--ink-soft);
 }
 
+/* =========================================================================
+   KEYBOARD & VIEWPORT PROTECTION FOR SELECT / AUTOCOMPLETE CONTROLS
+   ========================================================================= */
 
+.field input,
+.field select,
+.field textarea,
+.activity-chrono-search-input,
+.cat-tree-search,
+.category-search-input,
+.activities-filter-input {
+  scroll-margin-top: 20px;
+  scroll-margin-bottom: 140px;
+}
 
+.app-shell.is-keyboard-open .mobile-bottom-nav,
+html.is-keyboard-open .mobile-bottom-nav,
+.app-shell.is-keyboard-open .floating-timer-bar,
+html.is-keyboard-open .floating-timer-bar {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(110%);
+}
+
+.app-shell.is-keyboard-open .content,
+html.is-keyboard-open .content {
+  padding-bottom: 16px;
+}
+
+html.is-keyboard-open .modal-overlay,
+.app-shell.is-keyboard-open .modal-overlay {
+  align-items: flex-start;
+  padding-top: 12px;
+  padding-bottom: calc(12px + var(--keyboard-inset-bottom, 0px));
+}
+
+html.is-keyboard-open .modal-box,
+.app-shell.is-keyboard-open .modal-box {
+  max-height: calc(var(--visual-viewport-height, 100dvh) - 24px);
+}
+
+html.is-keyboard-open .cat-tree-node-popover,
+.app-shell.is-keyboard-open .cat-tree-node-popover {
+  top: 12px;
+  transform: translate(-50%, 0);
+  max-height: calc(var(--visual-viewport-height, 100dvh) - 24px);
+}
+
+html.is-keyboard-open .activity-suggestions,
+.app-shell.is-keyboard-open .activity-suggestions {
+  max-height: 120px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

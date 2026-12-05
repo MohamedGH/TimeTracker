@@ -121,6 +121,10 @@ import {
   searchLaunchableActivities,
 } from './core/shortcuts-by-category.js';
 import { installCategorySelectors } from './category-selector.js';
+import {
+  installViewportKeyboardManager,
+  disableNativeDatalistPopup,
+} from './core/viewport-keyboard.js';
 import { moveCategory, mergeCategoriesState } from './state/category-actions.js';
 import {
   updateActivityAndEntries,
@@ -589,6 +593,7 @@ export function createUI({
     },
   });
   state.deviceType = deviceNavController.getProfile().deviceType;
+  const viewportKeyboardController = installViewportKeyboardManager({ root });
 
   const p2pManager = p2pManagerFactory({
     getLocalPayload: getSyncPayload,
@@ -4581,7 +4586,7 @@ export function createUI({
     const searchListId = `search-chrono-suggestions-${crypto.randomUUID()}`;
     const datalist = document.createElement('datalist');
     datalist.id = searchListId;
-    searchInput.setAttribute('list', searchListId);
+    disableNativeDatalistPopup(searchInput);
 
     const clearBtn = button('×', 'small secondary activity-search-clear-btn', 'activity-chrono-search-clear');
     clearBtn.setAttribute('aria-label', 'Effacer la recherche');
@@ -6419,7 +6424,7 @@ export function createUI({
     const listId = `activity-suggestions-${crypto.randomUUID()}`;
     const datalist = document.createElement('datalist');
     datalist.id = listId;
-    activity.input.setAttribute('list', listId);
+    disableNativeDatalistPopup(activity.input);
     activity.wrap.appendChild(datalist);
 
     const visibleList = node('div', 'activity-suggestions');
@@ -12647,6 +12652,7 @@ export function createUI({
       nativeListenerHandles.forEach(handle => handle?.remove?.());
       nativeListenerHandles.length = 0;
       deviceNavController.destroy();
+      viewportKeyboardController.destroy();
       pwaController.destroy();
       p2pManager.disconnect();
       routeManager.destroy();

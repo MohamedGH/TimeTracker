@@ -19,6 +19,7 @@ import {
   isEventInsideModal,
   isolateModalEvents,
 } from '../core/modal-events.js';
+import { positionFloatingDropdown } from '../core/viewport-keyboard.js';
 
 const NODE_DIMENSIONS = Object.freeze({
   [TREE_NODE_TYPES.ROOT]: { width: 196, height: 46, rx: 12 },
@@ -689,6 +690,7 @@ export function renderCategoryActivityTree({
       searchSuggestionsEl.appendChild(emptyItem);
       searchSuggestionsEl.hidden = false;
       searchInput.setAttribute('aria-expanded', 'true');
+      positionFloatingDropdown(searchWrap, searchSuggestionsEl, { preferredMaxHeight: 240 });
       return;
     }
 
@@ -764,6 +766,7 @@ export function renderCategoryActivityTree({
 
     searchSuggestionsEl.hidden = false;
     searchInput.setAttribute('aria-expanded', 'true');
+    positionFloatingDropdown(searchWrap, searchSuggestionsEl, { preferredMaxHeight: 240 });
   }
 
   function updateSummary(rawTree) {

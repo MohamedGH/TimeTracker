@@ -7,6 +7,7 @@ import { getBehaviorTracking } from '../../core/behavior/index.js';
 import { isolateModalEvents } from '../../core/modal-events.js';
 import { renderCategoryActivityTree } from '../../charts/category-activity-tree.js';
 import { normalizeSearchText } from '../../core/ui-state.js';
+import { positionFloatingDropdown } from '../../core/viewport-keyboard.js';
 
 export function createCategoryManager({
   state,
@@ -276,6 +277,7 @@ export function createCategoryManager({
         suggestionsBox.appendChild(opt);
       });
       suggestionsBox.hidden = false;
+      positionFloatingDropdown(searchWrap, suggestionsBox, { preferredMaxHeight: 240 });
     };
 
     searchInput.addEventListener('input', (e) => {
@@ -283,6 +285,11 @@ export function createCategoryManager({
       syncUiState({ categorySearchQuery: searchQuery });
       renderCategorySuggestions();
       renderCategoryList(treeContainer);
+    });
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        suggestionsBox.hidden = true;
+      }
     });
     searchInput.addEventListener('blur', () => {
       setTimeout(() => {

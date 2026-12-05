@@ -2,6 +2,7 @@ import { formatCategoryPath } from '../../core/category-tree.js';
 import { formatDuration } from '../../core/statistics.js';
 import { isolateModalEvents } from '../../core/modal-events.js';
 import { getUsualCategoryForActivity } from '../../core/suggestions-engine.js';
+import { disableNativeDatalistPopup } from '../../core/viewport-keyboard.js';
 import {
   getDefaultSplitPoint,
   resolveEntryTimeBounds,
@@ -194,10 +195,10 @@ export function renderEntrySplitModal({
   firstActInput.type = 'text';
   firstActInput.id = firstActId;
   firstActInput.required = true;
-  firstActInput.setAttribute('list', datalistId);
   firstActInput.placeholder = 'Libellé de la 1ʳᵉ activité';
   firstActInput.value = firstActivity;
   firstActInput.dataset.behaviorField = 'entry-split-first-label';
+  disableNativeDatalistPopup(firstActInput);
   firstActField.append(firstActLabel, firstActInput);
 
   const firstCatField = el('div', 'field');
@@ -227,10 +228,10 @@ export function renderEntrySplitModal({
   secondActInput.type = 'text';
   secondActInput.id = secondActId;
   secondActInput.required = true;
-  secondActInput.setAttribute('list', datalistId);
   secondActInput.placeholder = 'Ex : Repos, Pause, Trajet…';
   secondActInput.value = secondActivity;
   secondActInput.dataset.behaviorField = 'entry-split-label';
+  disableNativeDatalistPopup(secondActInput);
   secondActField.append(secondActLabel, secondActInput);
 
   const secondCatField = el('div', 'field');
