@@ -1,4 +1,4 @@
-import { filterEntriesByPeriod, formatDuration } from '../core/statistics.js';
+import { filterEntriesByPeriod, formatDuration, getEntryDurationSeconds } from '../core/statistics.js';
 import { partitionEntriesByKind, isAppObservationEntry } from '../core/entry-provenance.js';
 import { today } from '../core/time.js';
 import { elapsedSeconds } from '../core/timer.js';
@@ -55,13 +55,16 @@ export function buildTodaySummary({
   const { primaryEntries: todayPrimarySegments, observationEntries: todayObservationSegments } = partitionEntriesByKind(todaySegments);
 
   let recordedMins = 0;
+  let recordedSecs = 0;
   const observationMins = todayObservationSegments.reduce((sum, seg) => sum + Math.max(0, Number(seg.mins) || 0), 0);
   const byCategory = new Map();
   const byActivity = new Map();
 
   for (const seg of todayPrimarySegments) {
     const mins = Math.max(0, Number(seg.mins) || 0);
+    const secs = getEntryDurationSeconds(seg);
     recordedMins += mins;
+    recordedSecs += secs;
 
     const catInfo = resolveCategoryInfo(seg.categoryId ?? seg.cat ?? null, categoryMap);
     const catKey = catInfo.id || '__uncategorized__';
@@ -71,11 +74,13 @@ export function buildTodaySummary({
         label: catInfo.label,
         color: catInfo.color,
         mins: 0,
+        secs: 0,
         count: 0,
       });
     }
     const catBucket = byCategory.get(catKey);
     catBucket.mins += mins;
+    catBucket.secs += secs;
     catBucket.count += 1;
 
     const rawName = String(seg.activity || '').trim() || 'Activité';
@@ -94,6 +99,7 @@ export function buildTodaySummary({
         parentId: parentAct?.id || null,
         parentName: parentAct ? String(parentAct.label || parentAct.activity || '').trim() : null,
         mins: 0,
+        secs: 0,
         count: 0,
         firstStart: seg.start || '',
         latestEnd: seg.end || '',
@@ -107,6 +113,7 @@ export function buildTodaySummary({
     }
     const actBucket = byActivity.get(actKey);
     actBucket.mins += mins;
+    actBucket.secs += secs;
     actBucket.count += 1;
     if (!actBucket.content && seg.content) actBucket.content = String(seg.content).trim();
     if (!actBucket.startContent && seg.startContent) actBucket.startContent = String(seg.startContent).trim();
@@ -176,20 +183,24 @@ export function buildTodaySummary({
   const liveActivityKeys = new Set(liveItems.map(item => String(item.activity || '').trim().toLowerCase()));
 
   const categorySlices = [...byCategory.values()]
-    .filter(c => c.mins > 0)
-    .sort((a, b) => b.mins - a.mins)
+    .filter(c => c.mins > 0 || c.secs > 0)
+    .sort((a, b) => b.secs - a.secs || b.mins - a.mins)
     .map(c => ({
       ...c,
-      sharePct: recordedMins > 0 ? Math.round((c.mins / recordedMins) * 1000) / 10 : 0,
-      formattedDuration: formatDuration(c.mins),
+      sharePct: recordedSecs > 0
+        ? Math.round((c.secs / recordedSecs) * 1000) / 10
+        : (recordedMins > 0 ? Math.round((c.mins / recordedMins) * 1000) / 10 : 0),
+      formattedDuration: formatDuration(c.mins, { durationSecs: c.secs }),
     }));
 
   const activityGroups = [...byActivity.values()]
-    .sort((a, b) => b.mins - a.mins || b.latestStartMinutes - a.latestStartMinutes)
+    .sort((a, b) => b.secs - a.secs || b.mins - a.mins || b.latestStartMinutes - a.latestStartMinutes)
     .map(item => ({
       ...item,
-      sharePct: recordedMins > 0 ? Math.round((item.mins / recordedMins) * 1000) / 10 : 0,
-      formattedDuration: formatDuration(item.mins),
+      sharePct: recordedSecs > 0
+        ? Math.round((item.secs / recordedSecs) * 1000) / 10
+        : (recordedMins > 0 ? Math.round((item.mins / recordedMins) * 1000) / 10 : 0),
+      formattedDuration: formatDuration(item.mins, { durationSecs: item.secs }),
       isLive: liveActivityKeys.has(item.name.toLowerCase()),
     }));
 
@@ -244,6 +255,7 @@ export function buildTodaySummary({
         label: seg.activity,
         categoryId: catInfo.id,
       });
+      const segSecs = getEntryDurationSeconds(seg);
       return {
         id: seg.id,
         activity: seg.activity,
@@ -253,7 +265,8 @@ export function buildTodaySummary({
         start: seg.start,
         end: seg.end,
         mins: Math.max(0, Number(seg.mins) || 0),
-        formattedDuration: formatDuration(seg.mins),
+        durationSecs: segSecs,
+        formattedDuration: formatDuration(seg.mins, { durationSecs: segSecs }),
         isAsync: Boolean(seg.isAsync),
         parallelWith: seg.parallelWith ? String(seg.parallelWith).trim() : '',
         appUsage: Boolean(seg.appUsage),
@@ -267,7 +280,8 @@ export function buildTodaySummary({
   return {
     refDate: resolvedRefDate,
     recordedMins,
-    formattedRecorded: formatDuration(recordedMins),
+    recordedSecs,
+    formattedRecorded: formatDuration(recordedMins, { durationSecs: recordedSecs }),
     observationMins,
     formattedObservation: formatDuration(observationMins),
     observationCount: todayObservationSegments.length,

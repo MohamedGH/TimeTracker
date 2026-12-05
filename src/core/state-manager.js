@@ -9,6 +9,7 @@ import {
   createActiveTimer,
   createTimerState,
   elapsedMinutes,
+  getTimerActiveMs,
   pauseTimerState,
   resumeTimerState,
   shiftActiveTimerStart,
@@ -226,7 +227,29 @@ export function appReducer(state, action) {
         startContent,
         endContent,
         pauseCurrent = false,
-      } = action.payload;
+        stopCurrent = false,
+        confirmedAbandon = false,
+        end = null,
+        endLocation = null,
+        previousEntryId = null,
+      } = action.payload || {};
+
+      if (!String(activity || '').trim() || !categoryId) {
+        return {
+          ...state,
+          error: !categoryId
+            ? 'Catégorie requise pour démarrer ce chronomètre.'
+            : 'Nom d’activité requis pour démarrer ce chronomètre.',
+        };
+      }
+
+      if (state.activeTimer && !pauseCurrent && !stopCurrent && !confirmedAbandon) {
+        return {
+          ...state,
+          error: 'Un chronomètre est déjà actif. Mettez-le en pause ou arrêtez-le avant d’en démarrer un autre.',
+        };
+      }
+
       const savedMatch = findSavedActivityMatch(state.activities, { label: activity, categoryId });
       const resolvedContent = typeof content === 'string'
         ? content
@@ -250,13 +273,55 @@ export function appReducer(state, action) {
         endContent: resolvedEndContent,
       });
 
+      let nextEntries = state.entries;
+      let nextActivities = state.activities;
       let nextPausedTimers = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
       let nextTemplateRun = state.activeTemplateRun;
-      if (pauseCurrent && state.activeTimer) {
+
+      if (state.activeTimer && stopCurrent) {
+        const prevTimer = state.activeTimer;
+        const stopTs = Number.isFinite(Number(startTs)) ? Number(startTs) : Date.now();
+        const prevActiveMs = getTimerActiveMs(prevTimer, stopTs);
+        const prevMins = Math.max(0, Math.floor(prevActiveMs / 60000));
+        const prevDurationSecs = prevActiveMs > 0 ? Math.max(1, Math.floor(prevActiveMs / 1000)) : 0;
+        const prevEnd = end || startTime || formatCurrentClock();
+        const prevEndDate = prevTimer.date === (date || today()) ? prevTimer.date : (date || today());
+        const recordedEntry = createTimeEntry({
+          id: previousEntryId || crypto.randomUUID(),
+          activity: prevTimer.activity,
+          categoryId: prevTimer.categoryId ?? prevTimer.cat ?? null,
+          date: prevTimer.date,
+          start: prevTimer.startTime,
+          end: prevEnd,
+          endDate: prevEndDate,
+          mins: prevMins,
+          durationSecs: prevDurationSecs,
+          viaTimer: true,
+          startLocation: prevTimer.startLocation ?? prevTimer.location ?? null,
+          endLocation: endLocation ?? null,
+          content: prevTimer.content ?? '',
+          startContent: prevTimer.startContent ?? '',
+          endContent: prevTimer.endContent ?? '',
+        });
+        nextEntries = [recordedEntry, ...state.entries];
+        nextActivities = updateActivityUsage(
+          state.activities,
+          prevTimer.activity,
+          prevTimer.categoryId,
+          prevMins
+        );
+        if (state.activeTemplateRun?.stepState === 'running') {
+          nextTemplateRun = null;
+        }
+      } else if (pauseCurrent && state.activeTimer) {
         const pausedItem = createPausedSnapshot(state.activeTimer, state.activeTemplateRun, startTs);
         if (pausedItem) {
           nextPausedTimers = [pausedItem, ...nextPausedTimers];
         }
+        if (state.activeTemplateRun?.stepState === 'running') {
+          nextTemplateRun = null;
+        }
+      } else if (confirmedAbandon && state.activeTimer) {
         if (state.activeTemplateRun?.stepState === 'running') {
           nextTemplateRun = null;
         }
@@ -265,6 +330,8 @@ export function appReducer(state, action) {
       return {
         ...state,
         activeTimer: timer,
+        entries: nextEntries,
+        activities: nextActivities,
         pausedTimers: nextPausedTimers,
         activeTemplateRun: nextTemplateRun,
         timerUpdatedAt: Number.isFinite(Number(updatedAt)) ? Number(updatedAt) : startTs,
@@ -277,7 +344,9 @@ export function appReducer(state, action) {
       const t = state.activeTimer;
       const nowTs = Number.isFinite(Number(action.payload?.nowTs)) ? Number(action.payload.nowTs) : Date.now();
       const end = action.payload?.end || formatCurrentClock();
-      const durationMinutes = elapsedMinutes(t, nowTs);
+      const activeMs = getTimerActiveMs(t, nowTs);
+      const durationMinutes = Math.max(0, Math.floor(activeMs / 60000));
+      const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
       const entry = createTimeEntry({
         id: action.payload?.entryId || crypto.randomUUID(),
         activity: t.activity,
@@ -287,6 +356,7 @@ export function appReducer(state, action) {
         end,
         endDate: t.date === today() ? t.date : today(),
         mins: durationMinutes,
+        durationSecs,
         viaTimer: true,
         startLocation: t.startLocation ?? t.location ?? null,
         endLocation: action.payload?.endLocation ?? action.payload?.location ?? null,
@@ -326,6 +396,7 @@ export function appReducer(state, action) {
 
     case ACTION_TYPES.CANCEL_TIMER: {
       if (!state.activeTimer) return state;
+      if (action.payload?.confirmed === false) return state;
       const nowTs = Number.isFinite(Number(action.payload?.nowTs)) ? Number(action.payload.nowTs) : Date.now();
       const nextRun = state.activeTemplateRun && state.activeTemplateRun.stepState === 'running'
         ? { ...state.activeTemplateRun, stepState: 'ready' }
@@ -400,7 +471,9 @@ export function appReducer(state, action) {
       const target = timerId ? list.find(t => t.id === timerId) : list[0];
       if (!target) return state;
 
-      const durationMinutes = elapsedMinutes(target, nowTs);
+      const activeMs = getTimerActiveMs(target, nowTs);
+      const durationMinutes = Math.max(0, Math.floor(activeMs / 60000));
+      const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
       const entry = createTimeEntry({
         id: entryId || crypto.randomUUID(),
         activity: target.activity,
@@ -410,6 +483,7 @@ export function appReducer(state, action) {
         end,
         endDate: target.date === endDate ? target.date : endDate,
         mins: durationMinutes,
+        durationSecs,
         viaTimer: true,
         startLocation: target.startLocation ?? target.location ?? null,
         endLocation,

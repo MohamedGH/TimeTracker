@@ -232,8 +232,10 @@ describe('UI activity content, permanent content & launch-from-search workflow',
     modalForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
     await vi.waitFor(() => {
-      expect(app.state.activities.some(a => a.label === 'Doha')).toBe(true);
-      expect(root.textContent).toContain('Doua de début : Bismillah');
+      const savedDoha = app.state.activities.find(a => a.label === 'Doha');
+      expect(savedDoha).toBeTruthy();
+      expect(savedDoha.startContent).toBe('Doua de début : Bismillah');
+      expect(savedDoha.endContent).toBe('Doua de fin : Alhamdulillah');
     });
 
     // 2. Return to Entry page, search "Doha", and launch chronometer directly from search result

@@ -33,6 +33,8 @@ async function bootstrap() {
       getSyncMeta,
       saveSyncMeta,
       resetSyncState,
+      getPersistenceStatus,
+      onPersistenceChange,
     } = await createAppState();
     createUI({
       root,
@@ -46,6 +48,8 @@ async function bootstrap() {
       getSyncMeta,
       saveSyncMeta,
       resetSyncState,
+      getPersistenceStatus,
+      onPersistenceChange,
     });
     installCategorySelectors(root);
   } catch (error) {

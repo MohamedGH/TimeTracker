@@ -49,6 +49,7 @@ export function createTimeEntry({
   end,
   endDate,
   mins,
+  durationSecs,
   viaTimer,
   isAsync,
   parallelWith,
@@ -68,6 +69,8 @@ export function createTimeEntry({
   const duration = Number.isFinite(mins)
     ? Math.max(0, mins)
     : computeDurationWithEndDate(date, start, endDate, end);
+  const hasDurationSecs = durationSecs !== undefined && durationSecs !== null && Number.isFinite(Number(durationSecs)) && Number(durationSecs) >= 0;
+  const resolvedDurationSecs = hasDurationSecs ? Math.round(Number(durationSecs)) : null;
   const resolvedStartLoc = normalizeLocation(startLocation ?? location);
   const resolvedEndLoc = normalizeLocation(endLocation);
   const resolvedContent = typeof content === 'string' ? content.trim() : '';
@@ -99,6 +102,7 @@ export function createTimeEntry({
     end,
     ...(endDate ? { endDate } : {}),
     mins: duration,
+    ...(resolvedDurationSecs !== null ? { durationSecs: resolvedDurationSecs } : {}),
     ...(typeof viaTimer === 'boolean' ? { viaTimer } : {}),
     ...(resolvedIsAsync ? { isAsync: true } : {}),
     ...(resolvedParallelWith ? { parallelWith: resolvedParallelWith } : {}),
@@ -134,6 +138,7 @@ export function isTimeEntry(value) {
     typeof value.end === 'string' &&
     Number.isFinite(value.mins) &&
     value.mins >= 0 &&
+    (value.durationSecs === undefined || value.durationSecs === null || (Number.isFinite(Number(value.durationSecs)) && Number(value.durationSecs) >= 0)) &&
     (value.categoryId === null || typeof value.categoryId === 'string') &&
     (value.viaTimer === undefined || typeof value.viaTimer === 'boolean') &&
     (value.isAsync === undefined || typeof value.isAsync === 'boolean') &&

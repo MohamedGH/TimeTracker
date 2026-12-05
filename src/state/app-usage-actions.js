@@ -318,6 +318,7 @@ export function flushAppUsageSessionToEntry(
 
   const roundedMins = Math.round(activeMs / 60_000);
   const durationMinutes = Math.max(1, roundedMins);
+  const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
   const safeEndDate = endDate && endDate !== normalized.date ? endDate : undefined;
 
   const entry = createTimeEntry({
@@ -329,6 +330,7 @@ export function flushAppUsageSessionToEntry(
     end: endTime,
     ...(safeEndDate ? { endDate: safeEndDate } : {}),
     mins: durationMinutes,
+    durationSecs,
     viaTimer: true,
     isAsync: true,
     appUsage: true,
@@ -343,11 +345,18 @@ export function flushAppUsageSessionToEntry(
   return {
     entry,
     durationMinutes,
+    durationSecs,
     nextSession: cfg.enabled
       ? startAppUsageSession({ nowTs, isPaused: normalized.isPaused })
       : null,
     reason: 'recorded',
   };
+}
+
+export function didAppUsageDateRollover(session, nowTs = Date.now()) {
+  const normalized = normalizeAppUsageSession(session);
+  if (!normalized?.date) return false;
+  return normalized.date !== formatDateYYYYMMDD(nowTs);
 }
 
 export function computeTodayAppUsageSeconds(entries = [], config = DEFAULT_APP_USAGE_CONFIG, session = null, todayDate = formatDateYYYYMMDD()) {

@@ -1,5 +1,5 @@
 import { createTimeEntry } from '../core/time-entry.js';
-import { createTimerState, elapsedMinutes, elapsedSeconds } from '../core/timer.js';
+import { createTimerState, elapsedMinutes, elapsedSeconds, getTimerActiveMs } from '../core/timer.js';
 import { normalizeLocation } from '../core/geo/geo-location.js';
 
 function cleanText(value) {
@@ -136,7 +136,9 @@ export function stopAsyncTimerInList(
     };
   }
 
-  const durationMinutes = elapsedMinutes(target, nowTs);
+  const activeMs = getTimerActiveMs(target, nowTs);
+  const durationMinutes = Math.max(0, Math.floor(activeMs / 60000));
+  const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
   const entry = createTimeEntry({
     id: entryId,
     activity: target.activity,
@@ -146,6 +148,7 @@ export function stopAsyncTimerInList(
     end: endTime,
     ...(endDate && endDate !== target.date ? { endDate } : {}),
     mins: durationMinutes,
+    durationSecs,
     viaTimer: true,
     isAsync: true,
     startLocation: target.startLocation ?? null,
@@ -160,6 +163,7 @@ export function stopAsyncTimerInList(
     stoppedTimer: target,
     entry,
     durationMinutes,
+    durationSecs,
   };
 }
 

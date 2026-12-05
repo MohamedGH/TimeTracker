@@ -9,6 +9,7 @@ import {
   elapsedMinutes,
   pauseTimerState,
   resumeTimerState,
+  getTimerActiveMs,
 } from './core/timer.js';
 import { today } from './core/time.js';
 import {
@@ -197,6 +198,7 @@ import {
   toggleAppUsageSessionPause,
   flushAppUsageSessionToEntry,
   computeTodayAppUsageSeconds,
+  didAppUsageDateRollover,
 } from './state/app-usage-actions.js';
 import { buildTodaySummary } from './state/today-summary.js';
 import { createGoogleOidcAuth, DRIVE_APPDATA_SCOPE, DRIVE_SYNC_SCOPES } from './core/auth/index.js';
@@ -280,6 +282,8 @@ export function createUI({
   deviceNavControllerFactory = createDeviceNavigationController,
   geolocation = typeof navigator !== 'undefined' ? navigator.geolocation : null,
   mountMapFn = mountActivityMap,
+  getPersistenceStatus = null,
+  onPersistenceChange = null,
 }) {
   function syncStateToStateManager() {
     if (!_stateManager?.getState) return;
@@ -353,10 +357,50 @@ export function createUI({
     }
   }
 
+  const initialPersistSnap = typeof getPersistenceStatus === 'function' ? getPersistenceStatus() : null;
+  let persistenceBannerState = {
+    hasError: Boolean(initialPersistSnap?.lastError),
+    message: initialPersistSnap?.lastError || null,
+    retrying: false,
+  };
+  let unsubscribePersistence = null;
+
+  function reportBackgroundPersistenceError(err, context = 'storage') {
+    if (!err || destroyed) return;
+    const msg = err?.message || 'Échec de sauvegarde locale (IndexedDB). Vos modifications en mémoire ne sont pas encore enregistrées.';
+    persistenceBannerState = {
+      hasError: true,
+      message: msg,
+      retrying: false,
+    };
+    errorManager.handleError(err, context);
+    if (!destroyed) rerender();
+  }
+
   async function persist() {
-    syncStateToStateManager();
-    if (typeof persistRaw === 'function') {
-      await persistRaw(state);
+    try {
+      syncStateToStateManager();
+      if (typeof persistRaw === 'function') {
+        await persistRaw(state);
+      }
+      persistenceBannerState = { hasError: false, message: null, retrying: false };
+    } catch (err) {
+      const msg = err?.message || 'Échec de sauvegarde locale (IndexedDB). Vos modifications en mémoire ne sont pas encore enregistrées.';
+      persistenceBannerState = { hasError: true, message: msg, retrying: false };
+      state.error = msg;
+      errorManager.handleError(err, 'storage');
+      if (!destroyed) rerender();
+      throw err;
+    }
+  }
+
+  async function persistSafelyForAction(context = 'storage') {
+    try {
+      await persist();
+      return true;
+    } catch (err) {
+      reportBackgroundPersistenceError(err, context);
+      return false;
     }
   }
 
@@ -457,6 +501,8 @@ export function createUI({
   let appUsageConfigOpen = false;
   let lastAppUsageInteractionTs = 0;
   let lastAppUsagePersistTs = Date.now();
+  let appUsageLeaveInFlight = false;
+  let lastAppUsageLeaveTs = 0;
   const fallbackHistoryManager = createHistoryManager({ maxHistory: 50 });
   let geoCaptureState = { startTs: null, status: 'idle' };
   let geoPermissionInfo = { state: 'unknown', inIframe: false, isSecureContext: true };
@@ -947,7 +993,7 @@ export function createUI({
     if (!config?.enabled) return 'Désactivé';
     if (session?.isPaused) return 'En pause';
     if (session?.idlePaused) return 'Inactif (veille)';
-    if (!session?.inputConfirmed) return 'En attente d’inputs (≥ 5 s)';
+    if (!session?.inputConfirmed) return `En attente d’inputs (≥ ${Math.max(1, config.minInputSecs || 5)} s)`;
     return 'Actif';
   }
 
@@ -976,16 +1022,29 @@ export function createUI({
     }
   }
 
-  async function handleCommitAppUsageNow({ force = true, silent = false, nowTs = Date.now(), skipRerender = false } = {}) {
+  async function handleCommitAppUsageNow({
+    force = true,
+    silent = false,
+    nowTs = Date.now(),
+    endDate = today(),
+    endTime = nowTime(),
+    skipRerender = false,
+    sessionOverride = null,
+    resetAfterToToday = false,
+  } = {}) {
     const cfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
-    const res = flushAppUsageSessionToEntry(state.appUsageSession, cfg, {
+    const sourceSession = sessionOverride || state.appUsageSession;
+    const res = flushAppUsageSessionToEntry(sourceSession, cfg, {
       nowTs,
-      endTime: nowTime(),
-      endDate: today(),
+      endTime,
+      endDate,
       force,
     });
 
     if (!res.entry) {
+      if (resetAfterToToday) {
+        state.appUsageSession = startAppUsageSession({ nowTs: Date.now(), date: today(), startTime: nowTime() });
+      }
       if (!silent) {
         errorManager.notifyInfo(
           res.reason === 'too-short'
@@ -998,7 +1057,9 @@ export function createUI({
 
     recordUndoCheckpoint(`Enregistrement « ${res.entry.activity} »`);
     state.entries = [res.entry, ...(state.entries || [])];
-    state.appUsageSession = res.nextSession;
+    state.appUsageSession = resetAfterToToday
+      ? startAppUsageSession({ nowTs: Date.now(), date: today(), startTime: nowTime() })
+      : res.nextSession;
 
     const ensured = ensureSavedActivity(
       { activities: state.activities, entries: state.entries, activeTimer: state.activeTimer },
@@ -1010,7 +1071,7 @@ export function createUI({
     );
     if (ensured.created) {
       state.activities = ensured.activities;
-      syncQuickTilesToNative();
+      syncQuickTilesToNative().catch(() => {});
     } else {
       const actIdx = state.activities.findIndex(
         a => String(a.label || a.activity || '').trim().toLowerCase() === res.entry.activity.toLowerCase()
@@ -1026,7 +1087,10 @@ export function createUI({
     }
 
     syncStateToStateManager();
-    await persist();
+    const saved = await persistSafelyForAction('app-usage');
+    if (!saved) {
+      return { ...res, persisted: false };
+    }
     trackEvent('time_entry_created', timeEntryCreatedPayload({
       durationMinutes: res.durationMinutes,
       hasCategory: Boolean(res.entry.categoryId),
@@ -1035,7 +1099,7 @@ export function createUI({
     }));
     if (!silent) {
       errorManager.notifySuccess(
-        `Temps actif « ${res.entry.activity} » enregistré (${formatDuration(res.durationMinutes)}).`
+        `Temps actif « ${res.entry.activity} » enregistré (${formatDuration(res.durationMinutes, { durationSecs: res.entry.durationSecs })}).`
       );
     }
     if (!skipRerender) {
@@ -1084,11 +1148,13 @@ export function createUI({
     }
 
     dispatchStateAction(() => _stateManager?.actions?.setAppUsageConfig?.(nextConfig));
-    await persist();
-    if (enabled) {
-      errorManager.notifySuccess('Suivi automatique du temps actif sur l’application activé.');
-    } else {
-      errorManager.notifyInfo('Suivi automatique du temps actif sur l’application désactivé.');
+    const saved = await persistSafelyForAction('app-usage');
+    if (saved) {
+      if (enabled) {
+        errorManager.notifySuccess('Suivi automatique du temps actif sur l’application activé.');
+      } else {
+        errorManager.notifyInfo('Suivi automatique du temps actif sur l’application désactivé.');
+      }
     }
     rerender();
   }
@@ -1099,12 +1165,14 @@ export function createUI({
     const nowTs = Date.now();
     state.appUsageSession = toggleAppUsageSessionPause(state.appUsageSession, undefined, nowTs);
     dispatchStateAction(() => _stateManager?.actions?.setAppUsageSession?.(state.appUsageSession));
-    await persist();
-    errorManager.notifyInfo(
-      state.appUsageSession.isPaused
-        ? 'Suivi du temps actif mis en pause.'
-        : 'Suivi du temps actif repris.'
-    );
+    const saved = await persistSafelyForAction('app-usage');
+    if (saved) {
+      errorManager.notifyInfo(
+        state.appUsageSession.isPaused
+          ? 'Suivi du temps actif mis en pause.'
+          : 'Suivi du temps actif repris.'
+      );
+    }
     rerender();
   }
 
@@ -1116,14 +1184,37 @@ export function createUI({
     );
     state.appUsageConfig = nextConfig;
     dispatchStateAction(() => _stateManager?.actions?.setAppUsageConfig?.(nextConfig));
-    await persist();
-    errorManager.notifySuccess(`Paramètres enregistrés (« ${nextConfig.activity} »).`);
+    const saved = await persistSafelyForAction('app-usage');
+    if (saved) {
+      errorManager.notifySuccess(`Paramètres enregistrés (« ${nextConfig.activity} »).`);
+    }
     rerender();
   }
 
   function runAppUsageTick(nowMs = Date.now()) {
     const cfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
     if (!cfg.enabled) return;
+
+    if (didAppUsageDateRollover(state.appUsageSession, nowMs)) {
+      const prevSession = state.appUsageSession;
+      const minMs = Math.max(1, cfg.minRecordMins) * 60_000;
+      const freshSession = startAppUsageSession({ nowTs: nowMs, date: today(), startTime: nowTime() });
+      state.appUsageSession = freshSession;
+      if (cfg.autoRecordOnLeave && (prevSession?.activeMs || 0) >= minMs) {
+        handleCommitAppUsageNow({
+          force: false,
+          silent: true,
+          nowTs: prevSession.lastTickTs || nowMs,
+          endDate: prevSession.date,
+          endTime: '23:59',
+          sessionOverride: prevSession,
+          resetAfterToToday: true,
+        }).catch((err) => reportBackgroundPersistenceError(err, 'app-usage'));
+        return;
+      }
+      persist().catch((err) => reportBackgroundPersistenceError(err, 'app-usage'));
+    }
+
     const isVisible = typeof document === 'undefined' ? true : document.visibilityState !== 'hidden';
     const prevIdlePaused = Boolean(state.appUsageSession?.idlePaused);
     const prevConfirmed = Boolean(state.appUsageSession?.inputConfirmed);
@@ -1131,13 +1222,16 @@ export function createUI({
       nowTs: nowMs,
       isVisible,
       idleTimeoutSecs: cfg.idleTimeoutSecs,
+      minInputSecs: cfg.minInputSecs,
     });
     state.appUsageSession = tick.session;
 
     if (tick.becameIdle && cfg.autoRecordOnLeave) {
       const minMs = Math.max(1, cfg.minRecordMins) * 60_000;
       if (tick.activeMs >= minMs) {
-        handleCommitAppUsageNow({ force: false, silent: true, nowTs: nowMs }).catch(() => {});
+        handleCommitAppUsageNow({ force: false, silent: true, nowTs: nowMs }).catch((err) =>
+          reportBackgroundPersistenceError(err, 'app-usage')
+        );
         return;
       }
     }
@@ -1146,7 +1240,7 @@ export function createUI({
     const lostConfirmation = prevConfirmed && !tick.session.inputConfirmed;
     if (becameIdleNow || lostConfirmation || (!tick.session.isPaused && !tick.session.idlePaused && isVisible && nowMs - lastAppUsagePersistTs >= 15000)) {
       lastAppUsagePersistTs = nowMs;
-      persist().catch(() => {});
+      persist().catch((err) => reportBackgroundPersistenceError(err, 'app-usage'));
     }
     syncAppUsageClockDom(nowMs);
   }
@@ -1562,20 +1656,63 @@ export function createUI({
 
   async function handleStartTemplateRunWithOptions(templateId, startIndex = 0, customSteps = null, options = {}) {
     const template = (state.activityTemplates || []).find(t => t.id === templateId);
-    if (!template) return;
+    if (!template) return false;
 
     try {
+      const preview = startTemplateRun(template, {
+        startedAt: new Date().toISOString(),
+        startIndex,
+        steps: Array.isArray(customSteps) && customSteps.length ? customSteps : null,
+        allTemplates: state.activityTemplates || [],
+      });
+      const previewCatId = preview.firstStep?.categoryId;
+      if (!state.categories || !state.categories.length) {
+        errorManager.handleError(new Error('Impossible de lancer ce gabarit : aucune catégorie disponible.'), 'template');
+        rerender();
+        return false;
+      }
+      if (!previewCatId || !state.categories.some(c => c.id === previewCatId)) {
+        state.modal = {
+          type: 'select-category-for-timer',
+          pendingLaunch: {
+            kind: 'template-options',
+            templateId,
+            startIndex,
+            customSteps,
+            options,
+            activity: preview.firstStep?.activity || template.name,
+          },
+        };
+        rerender();
+        return false;
+      }
+      if (state.activeTimer && !options?.pauseCurrent && !options?.stopCurrent && !options?.confirmedAbandon) {
+        state.modal = {
+          type: 'timer-transition-conflict',
+          confirmAbandonStep: false,
+          nextRequest: {
+            kind: 'template-options',
+            templateId,
+            startIndex,
+            customSteps,
+            options,
+            activity: template.name,
+          },
+        };
+        rerender();
+        return false;
+      }
+
       recordUndoCheckpoint(`Lancement gabarit « ${template.name} »`);
       const nowTs = Date.now();
       const clockNow = nowTime();
       const currentDay = today();
-      const pauseCurrent = Boolean(options?.pauseCurrent);
 
       let closedEntryId = null;
       if (state.activeTimer) {
-        if (pauseCurrent) {
+        if (options?.pauseCurrent) {
           pushActiveTimerToPausedStack(nowTs);
-        } else {
+        } else if (options?.stopCurrent) {
           const closed = recordRunningTimerIntoEntries(nowTs, clockNow);
           closedEntryId = closed?.entry?.id || null;
         }
@@ -1608,7 +1745,8 @@ export function createUI({
         if (closedEntryId) captureEntryEndLocationAsync(closedEntryId);
         captureTimerLocationAsync(nowTs);
       }
-      await persist();
+      const saved = await persistSafelyForAction('template');
+      if (!saved) return false;
       pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
       trackEvent(
         ANALYTICS_EVENTS.TEMPLATE_STARTED,
@@ -1623,9 +1761,11 @@ export function createUI({
       );
       routeManager.navigate('entry');
       rerender();
+      return true;
     } catch (err) {
       errorManager.handleError(err, 'template');
       rerender();
+      return false;
     }
   }
 
@@ -1862,7 +2002,9 @@ export function createUI({
     const t = state.activeTimer;
     if (!t) return null;
     const endDate = t.date === today() ? t.date : today();
+    const activeMs = getTimerActiveMs(t, nowTs);
     const durationMinutes = elapsedMinutes(t, nowTs);
+    const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
     const startLocation = normalizeLocation(t.startLocation ?? t.location);
     const resolvedContents = resolveActivityContentPair(t.activity, t.categoryId ?? t.cat);
     const content = typeof t.content === 'string' && t.content.trim()
@@ -1883,6 +2025,7 @@ export function createUI({
       end,
       endDate,
       mins: durationMinutes,
+      durationSecs,
       viaTimer: true,
       startLocation,
       content,
@@ -1917,25 +2060,62 @@ export function createUI({
       viaTimer: true,
       hasLocation: Boolean(entry.startLocation || entry.endLocation),
     }));
-    return { entry, durationMinutes, activity: t.activity };
+    return { entry, durationMinutes, durationSecs, activity: t.activity };
   }
 
   async function handleStartTemplateRun(templateId, options = {}) {
     const template = (state.activityTemplates || []).find(t => t.id === templateId);
-    if (!template) return;
+    if (!template) return false;
 
     try {
+      const preview = startTemplateRun(template, {
+        startedAt: new Date().toISOString(),
+        allTemplates: state.activityTemplates || [],
+      });
+      const previewCatId = preview.firstStep?.categoryId;
+      if (!state.categories || !state.categories.length) {
+        errorManager.handleError(new Error('Impossible de lancer ce gabarit : aucune catégorie disponible.'), 'template');
+        rerender();
+        return false;
+      }
+      if (!previewCatId || !state.categories.some(c => c.id === previewCatId)) {
+        state.modal = {
+          type: 'select-category-for-timer',
+          pendingLaunch: {
+            kind: 'template',
+            templateId,
+            options,
+            activity: preview.firstStep?.activity || template.name,
+          },
+        };
+        rerender();
+        return false;
+      }
+      if (state.activeTimer && !options?.pauseCurrent && !options?.stopCurrent && !options?.confirmedAbandon) {
+        state.modal = {
+          type: 'timer-transition-conflict',
+          confirmAbandonStep: false,
+          nextRequest: {
+            kind: 'template',
+            templateId,
+            options,
+            activity: template.name,
+          },
+        };
+        rerender();
+        return false;
+      }
+
       recordUndoCheckpoint(`Lancement gabarit « ${template.name} »`);
       const nowTs = Date.now();
       const clockNow = nowTime();
       const currentDay = today();
-      const pauseCurrent = Boolean(options?.pauseCurrent);
 
       let closedEntryId = null;
       if (state.activeTimer) {
-        if (pauseCurrent) {
+        if (options?.pauseCurrent) {
           pushActiveTimerToPausedStack(nowTs);
-        } else {
+        } else if (options?.stopCurrent) {
           const closed = recordRunningTimerIntoEntries(nowTs, clockNow);
           closedEntryId = closed?.entry?.id || null;
         }
@@ -1966,7 +2146,8 @@ export function createUI({
         if (closedEntryId) captureEntryEndLocationAsync(closedEntryId);
         captureTimerLocationAsync(nowTs);
       }
-      await persist();
+      const saved = await persistSafelyForAction('template');
+      if (!saved) return false;
       pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
       trackEvent(
         ANALYTICS_EVENTS.TEMPLATE_STARTED,
@@ -1981,9 +2162,11 @@ export function createUI({
       );
       routeManager.navigate('entry');
       rerender();
+      return true;
     } catch (err) {
       errorManager.handleError(err, 'template');
       rerender();
+      return false;
     }
   }
 
@@ -2271,7 +2454,7 @@ export function createUI({
     onUiStateChange: (patch) => updateUiState(patch),
     onBeforeMutation: (label) => recordUndoCheckpoint(label),
     onStartActivity: (activityName, categoryId) => {
-      startTimer(activityName, categoryId || state.categories[0]?.id, today(), nowTime());
+      startTimer(activityName, categoryId ?? null, today(), nowTime());
     },
     onAddActivity: (categoryId) => openActivityCreateModal(categoryId),
     onEditActivity: (payload) => openActivityEditModal(payload),
@@ -2433,7 +2616,7 @@ export function createUI({
           }
         }
         if (alertedChanged) {
-          persist().catch(() => {});
+          persist().catch((err) => reportBackgroundPersistenceError(err, 'storage'));
         }
         if (state.appUsageConfig?.enabled) {
           runAppUsageTick(nowMs);
@@ -2450,6 +2633,40 @@ export function createUI({
   function renderNoticeBanner() {
     const existingToast = root.querySelector('.app-notice-toast');
     existingToast?.remove();
+    const existingPersistBanner = root.querySelector('[data-persistence-error-banner]');
+    existingPersistBanner?.remove();
+
+    if (persistenceBannerState.hasError) {
+      const pBanner = node('div', 'app-notice-toast error persistence-error-banner');
+      pBanner.dataset.persistenceErrorBanner = 'true';
+      pBanner.setAttribute('role', 'alert');
+      pBanner.appendChild(
+        node(
+          'span',
+          'toast-message',
+          `Sauvegarde locale échouée : ${persistenceBannerState.message || 'IndexedDB indisponible'}.`
+        )
+      );
+      const retryBtn = button(
+        persistenceBannerState.retrying ? 'Nouvel essai…' : 'Réessayer la sauvegarde',
+        'small primary toast-undo-btn',
+        'persist-retry'
+      );
+      retryBtn.disabled = persistenceBannerState.retrying;
+      retryBtn.onclick = async () => {
+        persistenceBannerState = { ...persistenceBannerState, retrying: true };
+        rerender();
+        const ok = await persistSafelyForAction('storage');
+        if (ok) {
+          state.error = null;
+          errorManager.notifySuccess('Sauvegarde locale rétablie !');
+          rerender();
+        }
+      };
+      pBanner.appendChild(retryBtn);
+      root.appendChild(pBanner);
+      return;
+    }
 
     if (state.error) {
       const toast = node('div', 'app-notice-toast error');
@@ -2888,7 +3105,7 @@ export function createUI({
       cancelBtn.title = 'Annuler le chronomètre sans enregistrer';
       cancelBtn.onclick = (e) => {
         e.stopPropagation();
-        cancelActiveTimer();
+        requestCancelActiveTimer();
       };
       actions.append(pauseBtn, stopBtn, cancelBtn);
     } else if (pausedList.length > 0) {
@@ -3646,9 +3863,6 @@ export function createUI({
 
     box.appendChild(geoRow);
 
-    const isConfirmingStop = Boolean(t.confirmingStop);
-    const isConfirmingCancel = Boolean(t.confirmingCancel);
-
     if (runProgress) {
       const runnerActions = node('div', 'template-runner-actions');
       const primaryNext = button(
@@ -3668,78 +3882,22 @@ export function createUI({
       pauseRunBtn.onclick = () => pauseActiveTimer();
       secondaryRow.append(skipBtn, pauseRunBtn);
 
-      const stop = button(
-        isConfirmingStop ? 'Confirmer l’arrêt ?' : 'Arrêter le chrono',
-        isConfirmingStop ? 'small primary' : 'small danger',
-        'timer-stop'
-      );
-      stop.onclick = () => {
-        if (!isConfirmingStop) {
-          t.confirmingStop = true;
-          rerender();
-        } else {
-          stopTimer();
-        }
-      };
+      const stop = button('Arrêter le chrono', 'small danger', 'timer-stop');
+      stop.onclick = () => stopTimer();
       secondaryRow.appendChild(stop);
-      if (isConfirmingStop) {
-        const backStop = button('Annuler', 'small secondary', 'timer-stop-cancel');
-        backStop.onclick = () => {
-          t.confirmingStop = false;
-          rerender();
-        };
-        secondaryRow.appendChild(backStop);
-      }
 
-      const cancelRunChrono = button(
-        isConfirmingCancel ? 'Confirmer l’annulation ?' : '✕ Annuler le chrono',
-        'small secondary',
-        'timer-cancel'
-      );
-      cancelRunChrono.onclick = () => {
-        if (!isConfirmingCancel) {
-          t.confirmingCancel = true;
-          rerender();
-        } else {
-          cancelActiveTimer();
-        }
-      };
+      const cancelRunChrono = button('✕ Abandonner', 'small secondary', 'timer-cancel');
+      cancelRunChrono.title = 'Abandonner le chronomètre sans enregistrer (confirmation requise)';
+      cancelRunChrono.onclick = () => requestCancelActiveTimer();
       secondaryRow.appendChild(cancelRunChrono);
-      if (isConfirmingCancel) {
-        const backCancel = button('Retour', 'small secondary', 'timer-cancel-back');
-        backCancel.onclick = () => {
-          t.confirmingCancel = false;
-          rerender();
-        };
-        secondaryRow.appendChild(backCancel);
-      }
 
       runnerActions.appendChild(secondaryRow);
       box.appendChild(runnerActions);
     } else {
       const mainTimerActions = node('div', 'timer-main-actions');
-      const stop = button(
-        isConfirmingStop ? 'Confirmer l’arrêt ?' : 'Arrêter le chronomètre',
-        isConfirmingStop ? 'primary' : 'danger',
-        'timer-stop'
-      );
-      stop.onclick = () => {
-        if (!isConfirmingStop) {
-          t.confirmingStop = true;
-          rerender();
-        } else {
-          stopTimer();
-        }
-      };
+      const stop = button('Arrêter le chronomètre', 'danger', 'timer-stop');
+      stop.onclick = () => stopTimer();
       mainTimerActions.appendChild(stop);
-      if (isConfirmingStop) {
-        const backStop = button('Annuler', 'secondary', 'timer-stop-cancel');
-        backStop.onclick = () => {
-          t.confirmingStop = false;
-          rerender();
-        };
-        mainTimerActions.appendChild(backStop);
-      }
 
       const pauseBtn = button('⏸ Mettre en pause', 'secondary', 'timer-pause');
       pauseBtn.title = 'Mettre ce chronomètre en pause pour en lancer un autre';
@@ -3748,30 +3906,11 @@ export function createUI({
       demoteBtn.title = 'Basculer ce chronomètre en arrière-plan pour lancer une autre activité';
       demoteBtn.onclick = () => handleDemoteActiveTimerToAsync();
 
-      const cancelBtn = button(
-        isConfirmingCancel ? 'Confirmer l’annulation ?' : '✕ Annuler le chrono',
-        'secondary',
-        'timer-cancel'
-      );
-      cancelBtn.onclick = () => {
-        if (!isConfirmingCancel) {
-          t.confirmingCancel = true;
-          rerender();
-        } else {
-          cancelActiveTimer();
-        }
-      };
+      const cancelBtn = button('✕ Abandonner', 'secondary', 'timer-cancel');
+      cancelBtn.title = 'Abandonner le chronomètre sans enregistrer (confirmation requise)';
+      cancelBtn.onclick = () => requestCancelActiveTimer();
 
       mainTimerActions.append(pauseBtn, demoteBtn, cancelBtn);
-      if (isConfirmingCancel) {
-        const backCancel = button('Retour', 'secondary', 'timer-cancel-back');
-        backCancel.onclick = () => {
-          t.confirmingCancel = false;
-          rerender();
-        };
-        mainTimerActions.appendChild(backCancel);
-      }
-
       box.appendChild(mainTimerActions);
     }
 
@@ -3859,7 +3998,7 @@ export function createUI({
       c.appendChild(liveStrip);
     }
 
-    if (summary.recordedMins > 0 && summary.categorySlices.length > 0) {
+    if ((summary.recordedMins > 0 || summary.recordedSecs > 0) && summary.categorySlices.length > 0) {
       const barWrap = node('div', 'today-category-breakdown');
       const bar = node('div', 'today-category-bar');
       bar.setAttribute('role', 'img');
@@ -4025,7 +4164,7 @@ export function createUI({
           restartBtn.title = `Relancer « ${group.name} »`;
           restartBtn.setAttribute('aria-label', `Relancer ${group.name}`);
           restartBtn.onclick = () => {
-            startTimer(group.name, group.categoryId || state.categories[0]?.id, today(), nowTime());
+            startTimer(group.name, group.categoryId ?? null, today(), nowTime());
           };
 
           right.append(metricsCol, restartBtn);
@@ -4190,7 +4329,7 @@ export function createUI({
         'p',
         'muted app-usage-subtitle',
         cfg.enabled
-          ? 'Comptabilise automatiquement le temps actif passé dans l’app (≥ 5 s d’inputs continus, arrêt après 5 s d’inactivité ou onglet masqué).'
+          ? `Observation automatique (hors total manuel) · ≥ ${cfg.minInputSecs} s d’inputs continus, veille après ${cfg.idleTimeoutSecs} s d’inactivité, auto-enregistrement ≥ ${cfg.minRecordMins} min.`
           : 'Suivi automatique désactivé · activez pour enregistrer votre temps actif dans l’application.'
       )
     );
@@ -4529,15 +4668,20 @@ export function createUI({
     };
 
     const launchSearchResult = (item, { pauseCurrent = false } = {}) => {
-      const targetCatId = item.categoryId || getDefaultCreateCategoryId();
+      const explicitCatFilter = catFilterSelect.value && catFilterSelect.value !== 'all'
+        ? catFilterSelect.value
+        : null;
+      const targetCatId = item.categoryId || explicitCatFilter || null;
       trackEvent('saved_activity_started');
-      activitySearchQuery = '';
       startTimer(item.name, targetCatId, today(), nowTime(), {
         activityId: item.activityId || null,
         content: item.content || '',
         startContent: item.startContent || '',
         endContent: item.endContent || '',
         pauseCurrent,
+        onStarted: () => {
+          activitySearchQuery = '';
+        },
       });
     };
 
@@ -4701,7 +4845,7 @@ export function createUI({
         }
 
         const launchBtn = button(
-          state.activeTimer ? '▶ Remplacer' : '▶ Démarrer',
+          state.activeTimer ? '⇄ Changer / gérer' : '▶ Démarrer',
           `small ${isNormalPrimary ? 'primary' : 'secondary'} activity-search-launch-btn`,
           'search-launch-chrono'
         );
@@ -4753,23 +4897,27 @@ export function createUI({
             'search-pause-and-start-new'
           );
           pauseAndNewBtn.onclick = () => {
-            activitySearchQuery = '';
             startTimer(trimmed, createCatId, today(), nowTime(), {
               pauseCurrent: true,
               createIfMissing: true,
+              onStarted: () => {
+                activitySearchQuery = '';
+              },
             });
           };
           btnCluster.appendChild(pauseAndNewBtn);
         }
         const startNewBtn = button(
-          state.activeTimer ? '▶ Remplacer' : '▶ Démarrer',
+          state.activeTimer ? '⇄ Changer / gérer' : '▶ Démarrer',
           `small ${isNormalPrimary ? 'primary' : 'secondary'} activity-search-launch-btn`,
           'search-launch-chrono-new'
         );
         startNewBtn.onclick = () => {
-          activitySearchQuery = '';
           startTimer(trimmed, createCatId, today(), nowTime(), {
             createIfMissing: true,
+            onStarted: () => {
+              activitySearchQuery = '';
+            },
           });
         };
         const startNewAsyncBtn = button(
@@ -4857,10 +5005,12 @@ export function createUI({
         if (matches.length > 0) {
           launchSearchResult(matches[0], { pauseCurrent });
         } else {
-          activitySearchQuery = '';
           startTimer(trimmed, getDefaultCreateCategoryId(), today(), nowTime(), {
             pauseCurrent,
             createIfMissing: true,
+            onStarted: () => {
+              activitySearchQuery = '';
+            },
           });
         }
       } else if (e.key === 'Escape') {
@@ -6223,9 +6373,10 @@ export function createUI({
       manualStartLocationOverride = undefined;
       manualEndLocationOverride = undefined;
       state.error = null;
-      await persist();
+      const saved = await persistSafelyForAction('entry');
+      if (!saved) return;
       if (createdActivity) {
-        syncQuickTilesToNative();
+        syncQuickTilesToNative().catch(() => {});
         trackEvent('saved_activity_created');
       }
       trackEvent(
@@ -7195,7 +7346,7 @@ export function createUI({
         const appUsageSuffix = e.appUsage
           ? ' · Temps actif app'
           : (obsEntry ? ' · Observation app' : '');
-        meta.appendChild(document.createTextNode(`${e.date} · ${e.start}–${e.end} · ${formatDuration(e.mins)}${asyncSuffix}${appUsageSuffix}`));
+        meta.appendChild(document.createTextNode(`${e.date} · ${e.start}–${e.end} · ${formatDuration(e.mins, { durationSecs: e.durationSecs })}${asyncSuffix}${appUsageSuffix}`));
         if (hasEntryGeoLocations(e)) {
           const { startLocation, endLocation } = resolveEntryGeoLocations(e);
           const displayLoc = startLocation || endLocation;
@@ -8608,7 +8759,7 @@ export function createUI({
         const actionRow = node('div', 'suggestion-action-row');
         const startBtn = button(item.action.label, 'small primary', 'suggestion-start-activity');
         startBtn.onclick = () => {
-          startTimer(item.action.activity, item.action.categoryId || state.categories[0]?.id, today(), nowTime());
+          startTimer(item.action.activity, item.action.categoryId ?? null, today(), nowTime());
         };
         actionRow.appendChild(startBtn);
         box.appendChild(actionRow);
@@ -8904,6 +9055,236 @@ export function createUI({
       }
       rerender();
     };
+
+    if (m.type === 'confirm-abandon-timer') {
+      const box = node('div', 'modal-box confirm-abandon-modal');
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', 'Confirmer l’abandon du chronomètre');
+      const head = node('div', 'modal-head');
+      head.appendChild(node('h2', 'card-title', 'Abandonner le chronomètre sans enregistrer ?'));
+      const close = button('×', 'modal-close', 'modal-close');
+      close.onclick = closeModal;
+      head.appendChild(close);
+      box.appendChild(head);
+
+      const running = state.activeTimer;
+      const elapsedLabel = running ? clock(elapsedSeconds(running)) : '00:00:00';
+      box.appendChild(
+        node(
+          'p',
+          'muted',
+          running
+            ? `Le chronomètre en cours pour « ${running.activity} » (${elapsedLabel}) ne sera pas enregistré dans l’historique.`
+            : 'Aucun chronomètre actif.'
+        )
+      );
+
+      const actions = node('div', 'action-row');
+      const confirmBtn = button('Abandonner sans enregistrer', 'danger', 'timer-abandon-confirm');
+      confirmBtn.onclick = () => {
+        state.modal = null;
+        cancelActiveTimer({ confirmed: true, autoResume: m.autoResume });
+      };
+      const saveInsteadBtn = button('Arrêter & enregistrer', 'primary', 'timer-abandon-save-instead');
+      saveInsteadBtn.onclick = () => {
+        state.modal = null;
+        stopTimer();
+      };
+      const keepBtn = button('Conserver le chrono', 'secondary', 'timer-abandon-dismiss');
+      keepBtn.onclick = closeModal;
+      actions.append(saveInsteadBtn, confirmBtn, keepBtn);
+      box.appendChild(actions);
+
+      overlay.appendChild(box);
+      isolateModalEvents(overlay, box, { onBackdropClose: closeModal });
+      return overlay;
+    }
+
+    if (m.type === 'timer-transition-conflict') {
+      const box = node('div', 'modal-box timer-conflict-modal');
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', 'Un chronomètre est déjà actif');
+      const head = node('div', 'modal-head');
+      head.appendChild(node('h2', 'card-title', 'Un chronomètre est déjà en cours'));
+      const close = button('×', 'modal-close', 'modal-close');
+      close.onclick = closeModal;
+      head.appendChild(close);
+      box.appendChild(head);
+
+      const running = state.activeTimer;
+      const req = m.nextRequest || {};
+      const nextName = req.activity || 'Nouvelle activité';
+      const elapsedLabel = running ? clock(elapsedSeconds(running)) : '00:00:00';
+
+      box.appendChild(
+        node(
+          'p',
+          'muted',
+          running
+            ? `Chrono actif : « ${running.activity} » (${elapsedLabel}). Que souhaitez-vous faire avant de démarrer « ${nextName} » ?`
+            : `Souhaitez-vous démarrer « ${nextName} » ?`
+        )
+      );
+
+      const dispatchNext = (modeOpts = {}) => {
+        state.modal = null;
+        if (req.kind === 'template-options') {
+          handleStartTemplateRunWithOptions(req.templateId, req.startIndex, req.customSteps, {
+            ...(req.options || {}),
+            ...modeOpts,
+          });
+          return;
+        }
+        if (req.kind === 'template') {
+          handleStartTemplateRun(req.templateId, {
+            ...(req.options || {}),
+            ...modeOpts,
+          });
+          return;
+        }
+        startTimer(req.activity, req.categoryId, req.date, req.startTime, {
+          ...(req.options || {}),
+          ...modeOpts,
+        });
+      };
+
+      const actions = node('div', 'action-row timer-conflict-actions');
+      const pauseAndStartBtn = button(
+        '⏸ Mettre en pause et démarrer',
+        'primary',
+        'conflict-pause-and-start'
+      );
+      pauseAndStartBtn.onclick = () => dispatchNext({ pauseCurrent: true });
+
+      const stopAndStartBtn = button(
+        '✓ Arrêter & enregistrer, puis démarrer',
+        'secondary',
+        'conflict-stop-and-start'
+      );
+      stopAndStartBtn.onclick = () => dispatchNext({ stopCurrent: true });
+
+      const cancelBtn = button('Annuler', 'secondary', 'conflict-cancel');
+      cancelBtn.onclick = closeModal;
+
+      actions.append(pauseAndStartBtn, stopAndStartBtn, cancelBtn);
+      box.appendChild(actions);
+
+      if (!m.confirmAbandonStep) {
+        const abandonTrigger = button(
+          'Abandonner le chrono actif (sans enregistrer)…',
+          'small danger',
+          'conflict-abandon-step'
+        );
+        abandonTrigger.onclick = () => {
+          state.modal = { ...m, confirmAbandonStep: true };
+          rerender();
+        };
+        box.appendChild(abandonTrigger);
+      } else {
+        const confirmZone = node('div', 'confirm-abandon-inline');
+        confirmZone.appendChild(
+          node(
+            'p',
+            'error',
+            running
+              ? `Confirmation requise : le temps déjà écoulé sur « ${running.activity} » (${elapsedLabel}) sera définitivement perdu.`
+              : 'Confirmation requise.'
+          )
+        );
+        const confirmAbandonBtn = button(
+          'Confirmer l’abandon et démarrer',
+          'danger',
+          'conflict-confirm-abandon'
+        );
+        confirmAbandonBtn.onclick = () => dispatchNext({ confirmedAbandon: true });
+        confirmZone.appendChild(confirmAbandonBtn);
+        box.appendChild(confirmZone);
+      }
+
+      overlay.appendChild(box);
+      isolateModalEvents(overlay, box, { onBackdropClose: closeModal });
+      return overlay;
+    }
+
+    if (m.type === 'select-category-for-timer') {
+      const box = node('div', 'modal-box select-category-timer-modal');
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', 'Choisir une catégorie');
+      const head = node('div', 'modal-head');
+      head.appendChild(node('h2', 'card-title', 'Catégorie requise pour démarrer'));
+      const close = button('×', 'modal-close', 'modal-close');
+      close.onclick = closeModal;
+      head.appendChild(close);
+      box.appendChild(head);
+
+      const pending = m.pendingLaunch || {};
+      box.appendChild(
+        node(
+          'p',
+          'muted',
+          `L’activité « ${pending.activity || 'Sans nom'} » n’a pas encore de catégorie. Sélectionnez une catégorie pour lancer le chronomètre :`
+        )
+      );
+
+      const form = document.createElement('form');
+      form.dataset.behaviorForm = 'select-category-timer-form';
+      const catField = selectCategory(state.categories[0]?.id || '', false);
+      catField.select.dataset.behaviorTarget = 'select-category-timer-input';
+      form.appendChild(catField.wrap);
+
+      const actions = node('div', 'action-row');
+      const startBtn = button('▶ Démarrer avec cette catégorie', 'primary', 'select-category-timer-confirm');
+      startBtn.type = 'submit';
+      const cancelBtn = button('Annuler', 'secondary', 'select-category-timer-cancel');
+      cancelBtn.onclick = closeModal;
+      actions.append(startBtn, cancelBtn);
+      form.appendChild(actions);
+
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const chosenCat = catField.select.value;
+        if (!chosenCat || !state.categories.some(c => c.id === chosenCat)) {
+          errorManager.handleError(new Error('Veuillez sélectionner une catégorie valide.'), 'timer');
+          return;
+        }
+        state.modal = null;
+        if (pending.kind === 'async') {
+          handleStartAsyncTimer(pending.activity, chosenCat, pending.options || {});
+          return;
+        }
+        if (pending.kind === 'template-options' || pending.kind === 'template') {
+          const tpl = (state.activityTemplates || []).find(t => t.id === pending.templateId);
+          if (tpl && Array.isArray(tpl.steps) && tpl.steps.length) {
+            const nextSteps = tpl.steps.map((s, idx) =>
+              idx === (pending.startIndex || 0) ? { ...s, categoryId: chosenCat } : s
+            );
+            state.activityTemplates = state.activityTemplates.map(t =>
+              t.id === tpl.id ? { ...t, steps: nextSteps } : t
+            );
+          }
+          if (pending.kind === 'template-options') {
+            handleStartTemplateRunWithOptions(
+              pending.templateId,
+              pending.startIndex,
+              pending.customSteps,
+              pending.options || {}
+            );
+          } else {
+            handleStartTemplateRun(pending.templateId, pending.options || {});
+          }
+          return;
+        }
+        startTimer(pending.activity, chosenCat, pending.date, pending.startTime, pending.options || {});
+      };
+
+      box.appendChild(form);
+      overlay.appendChild(box);
+      isolateModalEvents(overlay, box, { onBackdropClose: closeModal });
+      return overlay;
+    }
 
     if (m.type === 'account') {
       const box = node('div', 'modal-box');
@@ -10723,6 +11104,10 @@ export function createUI({
         }
       } while (reconcileQueued && !destroyed);
       return changed;
+    } catch (err) {
+      errorManager.handleError(err, 'sync');
+      if (!destroyed) rerender();
+      return false;
     } finally {
       reconcileBusy = false;
     }
@@ -11132,25 +11517,27 @@ export function createUI({
 
   async function pauseActiveTimer() {
     const t = state.activeTimer;
-    if (!t) return;
+    if (!t) return false;
     recordUndoCheckpoint(`Mise en pause « ${t.activity} »`);
     const nowTs = Date.now();
     pushActiveTimerToPausedStack(nowTs);
     state.activeTimer = null;
     state.timerUpdatedAt = nowTs;
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     pushActiveTimerToNative(null, nowTs).catch(() => {});
     errorManager.notifyInfo(
       `« ${t.activity} » mis en pause — il reprendra automatiquement à la fin du prochain chrono.`
     );
     rerender();
+    return true;
   }
 
   async function resumePausedTimer(timerId = null) {
     const list = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
-    if (!list.length) return;
+    if (!list.length) return false;
     const target = timerId ? list.find(item => item.id === timerId) : list[0];
-    if (!target) return;
+    if (!target) return false;
     recordUndoCheckpoint(`Reprise « ${target.activity} »`);
     const nowTs = Date.now();
     const prevActive = state.activeTimer;
@@ -11169,7 +11556,8 @@ export function createUI({
       state.pausedTimers = [pausedPrevious, ...(state.pausedTimers || [])];
     }
     lastCompletedEndPrompt = null;
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
     errorManager.notifySuccess(
       prevActive
@@ -11177,17 +11565,20 @@ export function createUI({
         : `« ${resumed?.resumedTimer?.activity || target.activity} » repris !`
     );
     rerender();
+    return true;
   }
 
   async function stopPausedTimer(timerId) {
     const list = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
     const target = timerId ? list.find(item => item.id === timerId) : list[0];
-    if (!target) return;
+    if (!target) return false;
     recordUndoCheckpoint(`Fin du chrono en pause « ${target.activity} »`);
     const nowTs = Date.now();
     const end = nowTime();
     const endDate = target.date === today() ? target.date : today();
+    const activeMs = getTimerActiveMs(target, nowTs);
     const durationMinutes = elapsedMinutes(target, nowTs);
+    const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
     const startLocation = normalizeLocation(target.startLocation ?? target.location);
     const resolvedContents = resolveActivityContentPair(target.activity, target.categoryId ?? target.cat);
     const entry = createTimeEntry({
@@ -11199,6 +11590,7 @@ export function createUI({
       end,
       endDate,
       mins: durationMinutes,
+      durationSecs,
       viaTimer: true,
       startLocation,
       content: (typeof target.content === 'string' && target.content.trim()) ? target.content.trim() : resolvedContents.content,
@@ -11219,28 +11611,92 @@ export function createUI({
     if (state.geoTrackingEnabled && entry.id) {
       captureEntryEndLocationAsync(entry.id);
     }
-    await persist();
-    errorManager.notifySuccess(`Session « ${target.activity} » enregistrée (${formatDuration(durationMinutes)}).`);
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
+    errorManager.notifySuccess(
+      `Session « ${target.activity} » enregistrée (${formatDuration(durationMinutes, { durationSecs })}).`
+    );
     rerender();
+    return true;
   }
 
   async function discardPausedTimer(timerId) {
     const list = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
     const target = timerId ? list.find(item => item.id === timerId) : list[0];
-    if (!target) return;
+    if (!target) return false;
     recordUndoCheckpoint(`Suppression chrono en pause « ${target.activity} »`);
     state.pausedTimers = list.filter(item => item !== target);
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     errorManager.notifyInfo(`Chrono en pause « ${target.activity} » supprimé.`);
     rerender();
+    return true;
+  }
+
+  function requestCancelActiveTimer(options = {}) {
+    const t = state.activeTimer;
+    if (!t) return false;
+    state.modal = {
+      type: 'confirm-abandon-timer',
+      autoResume: options?.autoResume,
+    };
+    rerender();
+    return true;
   }
 
   async function startTimer(activity, categoryId, date, startTime, options = {}) {
-    if (!activity || !categoryId) {
-      errorManager.handleError(new Error('Activité ou catégorie manquante.'), 'timer');
-      return;
+    const cleanActivity = String(activity || '').trim();
+    if (!cleanActivity) {
+      errorManager.handleError(new Error('Impossible de démarrer : nom d’activité manquant.'), 'timer');
+      rerender();
+      return false;
     }
-    recordUndoCheckpoint(`Démarrage « ${activity} »`);
+
+    if (!state.categories || !state.categories.length) {
+      errorManager.handleError(new Error('Impossible de démarrer : aucune catégorie disponible.'), 'timer');
+      rerender();
+      return false;
+    }
+
+    const hasValidCategory = Boolean(categoryId && state.categories.some(c => c.id === categoryId));
+    if (!hasValidCategory) {
+      state.modal = {
+        type: 'select-category-for-timer',
+        pendingLaunch: {
+          kind: 'timer',
+          activity: cleanActivity,
+          date,
+          startTime,
+          options,
+        },
+      };
+      rerender();
+      return false;
+    }
+
+    if (
+      state.activeTimer
+      && !options?.pauseCurrent
+      && !options?.stopCurrent
+      && !options?.confirmedAbandon
+    ) {
+      state.modal = {
+        type: 'timer-transition-conflict',
+        confirmAbandonStep: false,
+        nextRequest: {
+          kind: 'timer',
+          activity: cleanActivity,
+          categoryId,
+          date,
+          startTime,
+          options,
+        },
+      };
+      rerender();
+      return false;
+    }
+
+    recordUndoCheckpoint(`Démarrage « ${cleanActivity} »`);
 
     const typedContent = typeof options?.content === 'string' ? options.content.trim() : '';
     const typedStart = typeof options?.startContent === 'string' ? options.startContent.trim() : '';
@@ -11252,7 +11708,7 @@ export function createUI({
         { activities: state.activities, entries: state.entries, activeTimer: state.activeTimer },
         {
           activityId: options?.activityId || null,
-          label: activity,
+          label: cleanActivity,
           categoryId,
           content: typedContent,
           startContent: typedStart,
@@ -11267,7 +11723,7 @@ export function createUI({
         { activities: state.activities, entries: state.entries, activeTimer: state.activeTimer },
         {
           activityId: options?.activityId || null,
-          label: activity,
+          label: cleanActivity,
           categoryId,
           ...(typedContent ? { content: typedContent } : {}),
           ...(typedStart ? { startContent: typedStart } : {}),
@@ -11277,15 +11733,34 @@ export function createUI({
       state.activities = upserted.activities;
     }
 
-    const resolved = resolveActivityContentPair(activity, categoryId, options?.activityId || null);
+    const resolved = resolveActivityContentPair(cleanActivity, categoryId, options?.activityId || null);
     const content = typedContent || resolved.content;
     const startContent = typedStart || resolved.startContent;
     const endContent = typedEnd || resolved.endContent;
 
     const nowTs = Date.now();
-    const pausedPrevious = options?.pauseCurrent && state.activeTimer
-      ? pushActiveTimerToPausedStack(nowTs)
-      : null;
+    let pausedPrevious = null;
+    let stoppedPrevious = null;
+
+    if (state.activeTimer) {
+      if (options?.pauseCurrent) {
+        pausedPrevious = pushActiveTimerToPausedStack(nowTs);
+      } else if (options?.stopCurrent) {
+        stoppedPrevious = recordRunningTimerIntoEntries(nowTs, nowTime());
+        if (state.activeTemplateRun?.stepState === 'running') {
+          const nextRun = pauseTemplateRunAfterManualStop(state.activeTemplateRun);
+          state.activeTemplateRun = nextRun || null;
+        }
+        if (state.geoTrackingEnabled && stoppedPrevious?.entry?.id) {
+          captureEntryEndLocationAsync(stoppedPrevious.entry.id);
+        }
+      } else if (options?.confirmedAbandon) {
+        if (state.activeTemplateRun?.stepState === 'running') {
+          state.activeTemplateRun = { ...state.activeTemplateRun, stepState: 'ready' };
+        }
+      }
+    }
+
     const delaySecs = options?.delaySecs !== undefined
       ? Math.max(0, Math.round(Number(options.delaySecs) || 0))
       : getTimerDelaySecs();
@@ -11300,7 +11775,7 @@ export function createUI({
 
     lastCompletedEndPrompt = null;
     state.activeTimer = createActiveTimer({
-      activity,
+      activity: cleanActivity,
       categoryId,
       startTs: startFields.startTs,
       startTime: startFields.startTime,
@@ -11310,12 +11785,15 @@ export function createUI({
       endContent,
     });
     state.timerUpdatedAt = nowTs;
+    options?.onStarted?.();
+
     if (state.geoTrackingEnabled) {
       captureTimerLocationAsync(startFields.startTs);
     }
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     if (createdActivity) {
-      syncQuickTilesToNative();
+      syncQuickTilesToNative().catch(() => {});
       trackEvent('saved_activity_created');
     }
     pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
@@ -11324,18 +11802,26 @@ export function createUI({
       hasLocation: Boolean(state.geoTrackingEnabled),
     }));
     const delayNote = startFields.delaySecs > 0 ? ` (retard -${formatDelayLabel(startFields.delaySecs)})` : '';
-    const pauseNote = pausedPrevious ? ` (« ${pausedPrevious.activity} » mis en pause)` : '';
+    const transitionNote = pausedPrevious
+      ? ` (« ${pausedPrevious.activity} » mis en pause)`
+      : (stoppedPrevious
+          ? ` (« ${stoppedPrevious.activity} » arrêté et enregistré)`
+          : '');
     errorManager.notifySuccess(
       createdActivity
-        ? `Activité « ${activity} » créée et chronomètre lancé${delayNote}${pauseNote} !`
-        : `Chronomètre lancé pour « ${activity} »${delayNote}${pauseNote}`
+        ? `Activité « ${cleanActivity} » créée et chronomètre lancé${delayNote}${transitionNote} !`
+        : `Chronomètre lancé pour « ${cleanActivity} »${delayNote}${transitionNote}`
     );
     rerender();
+    return true;
   }
 
   async function cancelActiveTimer(options = {}) {
     const t = state.activeTimer;
-    if (!t) return;
+    if (!t) return false;
+    if (options?.confirmed !== true) {
+      return requestCancelActiveTimer(options);
+    }
     recordUndoCheckpoint(`Annulation « ${t.activity} »`);
     const nowTs = Date.now();
     state.activeTimer = null;
@@ -11348,7 +11834,8 @@ export function createUI({
     }
     const autoResume = options?.autoResume !== false;
     const resumed = (autoResume && !movedToReadyTemplate) ? popAndResumePausedTimer(nowTs) : null;
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     pushActiveTimerToNative(resumed?.resumedTimer || null, nowTs).catch(() => {});
     errorManager.notifyInfo(
       resumed?.resumedTimer
@@ -11356,25 +11843,28 @@ export function createUI({
         : `Chronomètre « ${t.activity} » annulé sans enregistrement.`
     );
     rerender();
+    return true;
   }
 
   async function adjustActiveTimerStart(deltaSecs) {
-    if (!state.activeTimer) return;
+    if (!state.activeTimer) return false;
     const nowTs = Date.now();
     const shifted = shiftActiveTimerStart(state.activeTimer, deltaSecs, nowTs);
-    if (!shifted) return;
+    if (!shifted) return false;
     recordUndoCheckpoint(`Ajustement début « ${state.activeTimer.activity} »`);
     state.activeTimer = shifted;
     state.timerUpdatedAt = nowTs;
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
     errorManager.notifyInfo(`Début ajusté à ${shifted.startTime} (${clock(elapsedSeconds(shifted, nowTs))}).`);
     rerender();
+    return true;
   }
 
   async function stopTimer(options = {}) {
     const t = state.activeTimer;
-    if (!t) return;
+    if (!t) return false;
     recordUndoCheckpoint(`Arrêt « ${t.activity} »`);
     const nowTs = Date.now();
     const recorded = recordRunningTimerIntoEntries(nowTs, nowTime());
@@ -11413,25 +11903,30 @@ export function createUI({
     if (state.geoTrackingEnabled && recorded?.entry?.id) {
       captureEntryEndLocationAsync(recorded.entry.id);
     }
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     pushActiveTimerToNative(resumed?.resumedTimer || null, nowTs).catch(() => {});
     const resumeSuffix = resumed?.resumedTimer
       ? ` — Reprise automatique de « ${resumed.resumedTimer.activity} ».`
       : '';
+    const durLabel = formatDuration(recorded?.durationMinutes || 0, {
+      durationSecs: recorded?.durationSecs,
+    });
     if (nextPausedStepName) {
       errorManager.notifySuccess(
-        `Session « ${t.activity} » enregistrée (${formatDuration(recorded?.durationMinutes || 0)}). Étape suivante prête : « ${nextPausedStepName} ».`
+        `Session « ${t.activity} » enregistrée (${durLabel}). Étape suivante prête : « ${nextPausedStepName} ».`
       );
     } else if (templateCompletedByStop) {
       errorManager.notifySuccess(
-        `Session « ${t.activity} » enregistrée (${formatDuration(recorded?.durationMinutes || 0)}). Gabarit terminé !${resumeSuffix}`
+        `Session « ${t.activity} » enregistrée (${durLabel}). Gabarit terminé !${resumeSuffix}`
       );
     } else {
       errorManager.notifySuccess(
-        `Session « ${t.activity} » enregistrée (${formatDuration(recorded?.durationMinutes || 0)})${resumeSuffix}`
+        `Session « ${t.activity} » enregistrée (${durLabel})${resumeSuffix}`
       );
     }
     rerender();
+    return true;
   }
 
   function captureAsyncTimerLocationAsync(timerId) {
@@ -11471,10 +11966,28 @@ export function createUI({
 
   async function handleStartAsyncTimer(activity, categoryId, options = {}) {
     const cleanActivity = String(activity || '').trim();
-    const resolvedCatId = categoryId || state.categories[0]?.id;
-    if (!cleanActivity || !resolvedCatId) {
-      errorManager.handleError(new Error('Activité ou catégorie manquante.'), 'timer');
-      return;
+    if (!cleanActivity) {
+      errorManager.handleError(new Error('Nom d’activité manquant.'), 'timer');
+      rerender();
+      return false;
+    }
+    if (!state.categories || !state.categories.length) {
+      errorManager.handleError(new Error('Impossible de démarrer : aucune catégorie disponible.'), 'timer');
+      rerender();
+      return false;
+    }
+    const resolvedCatId = categoryId || (options?.createIfMissing ? state.categories[0]?.id : null);
+    if (!resolvedCatId || !state.categories.some(c => c.id === resolvedCatId)) {
+      state.modal = {
+        type: 'select-category-for-timer',
+        pendingLaunch: {
+          kind: 'async',
+          activity: cleanActivity,
+          options,
+        },
+      };
+      rerender();
+      return false;
     }
 
     recordUndoCheckpoint(`Lancement en parallèle « ${cleanActivity} »`);
@@ -11550,9 +12063,10 @@ export function createUI({
     if (state.geoTrackingEnabled) {
       captureAsyncTimerLocationAsync(started.timer.id);
     }
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     if (createdActivity) {
-      syncQuickTilesToNative();
+      syncQuickTilesToNative().catch(() => {});
       trackEvent('saved_activity_created');
     }
     trackEvent('timer_started', timerStartedPayload({
@@ -11563,11 +12077,12 @@ export function createUI({
       `En parallèle : « ${cleanActivity} »${targetMins ? ` (cible ${targetMins} min)` : ''} — vous pouvez continuer une autre activité.`
     );
     rerender();
+    return true;
   }
 
   async function handleStopAsyncTimer(timerId) {
     const target = normalizeAsyncTimersList(state.activeAsyncTimers).find(t => t.id === timerId);
-    if (!target) return;
+    if (!target) return false;
     recordUndoCheckpoint(`Fin en parallèle « ${target.activity} »`);
     const nowTs = Date.now();
     const res = stopAsyncTimerInList(state.activeAsyncTimers || [], timerId, {
@@ -11575,7 +12090,7 @@ export function createUI({
       endTime: nowTime(),
       endDate: today(),
     });
-    if (!res.entry) return;
+    if (!res.entry) return false;
     if (!res.entry.startLocation && target.startTs) {
       pendingStartEntryByStartTs.set(target.startTs, res.entry.id);
     }
@@ -11607,7 +12122,8 @@ export function createUI({
     if (state.geoTrackingEnabled) {
       captureEntryEndLocationAsync(res.entry.id);
     }
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     trackEvent('time_entry_created', timeEntryCreatedPayload({
       durationMinutes: res.durationMinutes,
       hasCategory: Boolean(res.entry.categoryId),
@@ -11615,23 +12131,26 @@ export function createUI({
       hasLocation: Boolean(res.entry.startLocation || res.entry.endLocation),
     }));
     errorManager.notifySuccess(
-      `Activité parallèle « ${target.activity} » enregistrée (${formatDuration(res.durationMinutes)}).`
+      `Activité parallèle « ${target.activity} » enregistrée (${formatDuration(res.durationMinutes, { durationSecs: res.durationSecs })}).`
     );
     rerender();
+    return true;
   }
 
   async function handleDiscardAsyncTimer(timerId) {
     const res = discardAsyncTimerInList(state.activeAsyncTimers || [], timerId);
-    if (!res.discardedTimer) return;
+    if (!res.discardedTimer) return false;
     recordUndoCheckpoint(`Annulation en parallèle « ${res.discardedTimer.activity} »`);
     state.activeAsyncTimers = res.timers;
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     errorManager.notifyInfo(`Activité en parallèle « ${res.discardedTimer.activity} » annulée.`);
     rerender();
+    return true;
   }
 
   async function handleDemoteActiveTimerToAsync(targetMins = null) {
-    if (!state.activeTimer) return;
+    if (!state.activeTimer) return false;
     const prevName = state.activeTimer.activity;
     recordUndoCheckpoint(`Passage en parallèle « ${prevName} »`);
     const savedMatch = findSavedActivityMatch(state.activities, {
@@ -11648,23 +12167,26 @@ export function createUI({
     if (state.activeTemplateRun?.stepState === 'running') {
       state.activeTemplateRun = { ...state.activeTemplateRun, stepState: 'ready' };
     }
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     pushActiveTimerToNative(null, state.timerUpdatedAt).catch(() => {});
     errorManager.notifyInfo(
       `« ${prevName} » déplacée en parallèle — vous pouvez lancer une autre activité.`
     );
     rerender();
+    return true;
   }
 
   async function handlePromoteAsyncTimerToActive(timerId) {
     recordUndoCheckpoint('Passage au chronomètre principal');
     const res = promoteAsyncTimerToActive(state.activeTimer, state.activeAsyncTimers || [], timerId);
-    if (!res.promotedTimer) return;
+    if (!res.promotedTimer) return false;
     state.activeTimer = res.activeTimer;
     state.activeAsyncTimers = res.activeAsyncTimers;
     state.timerUpdatedAt = Date.now();
     lastCompletedEndPrompt = null;
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     pushActiveTimerToNative(state.activeTimer, state.timerUpdatedAt).catch(() => {});
     errorManager.notifyInfo(
       res.demotedTimer
@@ -11672,15 +12194,18 @@ export function createUI({
         : `« ${res.promotedTimer.activity} » passée au chrono principal.`
     );
     rerender();
+    return true;
   }
 
   async function handleUpdateAsyncTimerTarget(timerId, targetMins) {
     recordUndoCheckpoint('Durée cible parallèle');
     const res = updateAsyncTimerTargetInList(state.activeAsyncTimers || [], timerId, targetMins);
-    if (!res.updatedTimer) return;
+    if (!res.updatedTimer) return false;
     state.activeAsyncTimers = res.timers;
-    await persist();
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
     rerender();
+    return true;
   }
 
   function dashboardEntries() {
@@ -11748,7 +12273,7 @@ export function createUI({
         onCollapsedChange: (ids) => updateUiState({ collapsedTreeIds: ids }),
         onSearchChange: (query) => updateUiState({ treeSearchQuery: query }),
         onStartActivity: (activityName, categoryId) => {
-          startTimer(activityName, categoryId || state.categories[0]?.id, today(), nowTime());
+          startTimer(activityName, categoryId ?? null, today(), nowTime());
         },
         onAddCategory: (parentId) => openCategoryCreateModal(parentId),
         onAddActivity: (categoryId) => openActivityCreateModal(categoryId),
@@ -11966,21 +12491,37 @@ export function createUI({
     const cfg = normalizeAppUsageConfig(state.appUsageConfig, state.categories);
     if (!cfg.enabled || !state.appUsageSession) return;
     const nowTs = Date.now();
+    if (appUsageLeaveInFlight) return;
+    if (nowTs - lastAppUsageLeaveTs < 250 && (state.appUsageSession.activeMs || 0) === 0) {
+      return;
+    }
+    lastAppUsageLeaveTs = nowTs;
     const tick = tickAppUsageSession(state.appUsageSession, {
       nowTs,
       isVisible: true,
       idleTimeoutSecs: cfg.idleTimeoutSecs,
+      minInputSecs: cfg.minInputSecs,
     });
     state.appUsageSession = tick.session;
 
     if (cfg.autoRecordOnLeave) {
       const minMs = Math.max(1, cfg.minRecordMins) * 60_000;
       if ((state.appUsageSession.activeMs || 0) >= minMs) {
-        handleCommitAppUsageNow({ force: false, silent: true, nowTs, skipRerender: true }).catch(() => {});
+        appUsageLeaveInFlight = true;
+        handleCommitAppUsageNow({ force: false, silent: true, nowTs, skipRerender: true })
+          .catch((err) => reportBackgroundPersistenceError(err, 'app-usage'))
+          .finally(() => {
+            appUsageLeaveInFlight = false;
+          });
         return;
       }
     }
-    persist().catch(() => {});
+    appUsageLeaveInFlight = true;
+    persist()
+      .catch((err) => reportBackgroundPersistenceError(err, 'app-usage'))
+      .finally(() => {
+        appUsageLeaveInFlight = false;
+      });
   };
 
   const handleVisibilityReconcile = () => {
@@ -11997,7 +12538,7 @@ export function createUI({
         };
         syncAppUsageClockDom(nowTs);
       }
-      reconcileFromNative().catch(() => {});
+      reconcileFromNative().catch((err) => errorManager.handleError(err, 'sync'));
       refreshNativeCapabilitiesOnResume();
       if (state.geoTrackingEnabled) refreshGeoPermissionStateAsync();
     } else if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
@@ -12005,7 +12546,7 @@ export function createUI({
     }
   };
   const handleFocusReconcile = () => {
-    reconcileFromNative().catch(() => {});
+    reconcileFromNative().catch((err) => errorManager.handleError(err, 'sync'));
     refreshNativeCapabilitiesOnResume();
     if (state.geoTrackingEnabled) refreshGeoPermissionStateAsync();
   };
@@ -12015,6 +12556,21 @@ export function createUI({
     mapsQuotaExceeded = true;
     rerender();
   };
+
+  if (typeof onPersistenceChange === 'function') {
+    unsubscribePersistence = onPersistenceChange((status) => {
+      if (destroyed) return;
+      const hasErr = Boolean(status?.lastError);
+      if (hasErr !== persistenceBannerState.hasError || status?.lastError !== persistenceBannerState.message) {
+        persistenceBannerState = {
+          hasError: hasErr,
+          message: status?.lastError || null,
+          retrying: false,
+        };
+        rerender();
+      }
+    });
+  }
 
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleOnlineSync);
@@ -12045,7 +12601,7 @@ export function createUI({
     await pushActiveTimerToNative(state.activeTimer, state.timerUpdatedAt || state.activeTimer?.startTs || 0);
 
     const h1 = await quickTilesBridge.addListener('nativeTimerStateChanged', () => {
-      reconcileFromNative().catch(() => {});
+      reconcileFromNative().catch((err) => errorManager.handleError(err, 'sync'));
     });
     const h2 = await quickTilesBridge.addListener('openQuickTilesConfig', () => {
       openQuickTilesConfigSection();
@@ -12057,7 +12613,9 @@ export function createUI({
       nativeListenerHandles.push(h1, h2);
       rerender();
     }
-  }).catch(() => {});
+  }).catch((err) => {
+    if (!destroyed) errorManager.handleError(err, 'mobile');
+  });
 
   render();
   return {
@@ -12065,6 +12623,8 @@ export function createUI({
     reconcileFromNative,
     destroy: () => {
       destroyed = true;
+      unsubscribePersistence?.();
+      unsubscribePersistence = null;
       stopMapStepPlayback();
       clearInterval(ticker);
       if (typeof window !== 'undefined') {

@@ -28,6 +28,7 @@ export function isValidEntry(entry) {
   return Boolean(entry && typeof entry.id === 'string' && typeof entry.activity === 'string' &&
     (entry.categoryId === null || typeof entry.categoryId === 'string') && typeof entry.date === 'string' &&
     typeof entry.start === 'string' && typeof entry.end === 'string' && Number.isFinite(entry.mins) && entry.mins >= 0 &&
+    (entry.durationSecs === undefined || entry.durationSecs === null || (Number.isFinite(Number(entry.durationSecs)) && Number(entry.durationSecs) >= 0)) &&
     (entry.viaTimer === undefined || typeof entry.viaTimer === 'boolean') &&
     (entry.isAsync === undefined || typeof entry.isAsync === 'boolean') &&
     (entry.parallelWith === undefined || entry.parallelWith === null || typeof entry.parallelWith === 'string') &&
@@ -65,6 +66,9 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
         defaultSource: entry.appUsage === true ? 'app_usage' : undefined,
       });
       const navigationContext = normalizeNavigationContext(entry.navigationContext);
+      const hasDurationSecs = entry.durationSecs !== undefined && entry.durationSecs !== null
+        && Number.isFinite(Number(entry.durationSecs)) && Number(entry.durationSecs) >= 0;
+      const durationSecs = hasDurationSecs ? Math.round(Number(entry.durationSecs)) : null;
       const {
         location: _rawLocation,
         startLocation: _rawStart,
@@ -77,6 +81,7 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
         entryKind: _rawKind,
         provenance: _rawProvenance,
         navigationContext: _rawNavContext,
+        durationSecs: _rawDurationSecs,
         ...rest
       } = entry;
       return {
@@ -84,6 +89,7 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
         activity: entry.activity.trim(),
         categoryId: entry.categoryId ?? null,
         mins: Math.max(0, Number(entry.mins)),
+        ...(durationSecs !== null ? { durationSecs } : {}),
         ...(typeof entry.viaTimer === 'boolean' ? { viaTimer: entry.viaTimer } : {}),
         ...(entry.isAsync === true ? { isAsync: true } : {}),
         ...(parallelWith ? { parallelWith } : {}),

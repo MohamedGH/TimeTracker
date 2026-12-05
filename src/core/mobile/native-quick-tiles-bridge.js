@@ -137,44 +137,29 @@ export function createQuickTilesBridge({
     },
 
     async syncConfiguration(payload) {
-      try {
-        return await target.syncConfiguration(payload);
-      } catch {
-        return { synced: false, nativeApplied: false };
-      }
+      return await target.syncConfiguration(payload);
     },
 
     async syncActiveTimer(payload) {
-      try {
-        return await target.syncActiveTimer(payload);
-      } catch {
-        return { synced: false, nativeApplied: false };
-      }
+      return await target.syncActiveTimer(payload);
     },
 
     async getPendingSyncSnapshot() {
-      try {
-        return await target.getPendingSyncSnapshot();
-      } catch {
-        return {
-          activeTimer: null,
-          activeTimerUpdatedAt: 0,
-          pendingEntries: [],
-          lastMutationTs: 0,
-          pendingLaunchAction: null,
-        };
-      }
+      const snapshot = await target.getPendingSyncSnapshot();
+      return snapshot || {
+        activeTimer: null,
+        activeTimerUpdatedAt: 0,
+        pendingEntries: [],
+        lastMutationTs: 0,
+        pendingLaunchAction: null,
+      };
     },
 
     async acknowledgePendingEntries(entryIds) {
       if (!Array.isArray(entryIds) || !entryIds.length) {
         return { acknowledgedCount: 0 };
       }
-      try {
-        return await target.acknowledgePendingEntries({ entryIds });
-      } catch {
-        return { acknowledgedCount: 0 };
-      }
+      return await target.acknowledgePendingEntries({ entryIds });
     },
 
     async requestAddTile(slot) {

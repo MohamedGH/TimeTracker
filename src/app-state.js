@@ -153,6 +153,24 @@ export async function createAppState() {
   };
 
   let persistQueue = Promise.resolve();
+  let persistenceStatus = {
+    pending: false,
+    hasUnsavedChanges: false,
+    lastError: null,
+    lastSavedAt: null,
+  };
+  const persistenceListeners = new Set();
+
+  function notifyPersistenceStatus() {
+    const snapshot = { ...persistenceStatus };
+    persistenceListeners.forEach((listener) => {
+      try {
+        listener(snapshot);
+      } catch {
+        // ignore listener error
+      }
+    });
+  }
 
   const restoredUiState = normalizeUiState(storedUiState);
 
@@ -197,81 +215,109 @@ export async function createAppState() {
       const s = targetState || smState;
       const nowMs = Date.now();
 
-      const entryDiff = diffAndStampCollection(lastPersistedSnapshot.entries, s.entries, currentTombstones.entries, nowMs);
-      const actDiff = diffAndStampCollection(lastPersistedSnapshot.activities, s.activities, currentTombstones.activities, nowMs);
-      const catDiff = diffAndStampCollection(lastPersistedSnapshot.categories, s.categories, currentTombstones.categories, nowMs);
-      const tplDiff = diffAndStampCollection(lastPersistedSnapshot.templates, s.activityTemplates || [], currentTombstones.templates, nowMs);
+      persistenceStatus = {
+        ...persistenceStatus,
+        pending: true,
+      };
+      notifyPersistenceStatus();
 
-      s.entries = entryDiff.items;
-      s.activities = actDiff.items;
-      s.categories = catDiff.items;
-      s.activityTemplates = tplDiff.items;
+      try {
+        const entryDiff = diffAndStampCollection(lastPersistedSnapshot.entries, s.entries, currentTombstones.entries, nowMs);
+        const actDiff = diffAndStampCollection(lastPersistedSnapshot.activities, s.activities, currentTombstones.activities, nowMs);
+        const catDiff = diffAndStampCollection(lastPersistedSnapshot.categories, s.categories, currentTombstones.categories, nowMs);
+        const tplDiff = diffAndStampCollection(lastPersistedSnapshot.templates, s.activityTemplates || [], currentTombstones.templates, nowMs);
 
-      const nextUiState = normalizeUiState({
-        ...s.uiState,
-        tab: s.tab,
-        period: s.period,
-        customStart: s.customStart,
-        customEnd: s.customEnd,
-        shortcutCategoryFilter: s.shortcutCategoryFilter,
-      });
-      s.uiState = nextUiState;
+        s.entries = entryDiff.items;
+        s.activities = actDiff.items;
+        s.categories = catDiff.items;
+        s.activityTemplates = tplDiff.items;
 
-      if (smState && s !== smState) {
-        smState.entries = s.entries;
-        smState.activities = s.activities;
-        smState.categories = s.categories;
-        smState.activityTemplates = s.activityTemplates;
-        smState.deletedItems = s.deletedItems;
-        smState.activeTemplateRun = s.activeTemplateRun;
-        smState.activeTimer = s.activeTimer;
-        smState.pausedTimers = Array.isArray(s.pausedTimers) ? s.pausedTimers : [];
-        smState.activeAsyncTimers = s.activeAsyncTimers;
-        smState.timerUpdatedAt = s.timerUpdatedAt;
-        smState.quickTilesConfig = s.quickTilesConfig;
-        smState.geoTrackingEnabled = s.geoTrackingEnabled;
-        smState.appUsageConfig = s.appUsageConfig;
-        smState.appUsageSession = s.appUsageSession;
-        smState.tab = s.tab;
-        smState.period = s.period;
-        smState.customStart = s.customStart;
-        smState.customEnd = s.customEnd;
-        smState.shortcutCategoryFilter = s.shortcutCategoryFilter;
-        smState.uiState = nextUiState;
+        const nextUiState = normalizeUiState({
+          ...s.uiState,
+          tab: s.tab,
+          period: s.period,
+          customStart: s.customStart,
+          customEnd: s.customEnd,
+          shortcutCategoryFilter: s.shortcutCategoryFilter,
+        });
+        s.uiState = nextUiState;
+
+        if (smState && s !== smState) {
+          smState.entries = s.entries;
+          smState.activities = s.activities;
+          smState.categories = s.categories;
+          smState.activityTemplates = s.activityTemplates;
+          smState.deletedItems = s.deletedItems;
+          smState.activeTemplateRun = s.activeTemplateRun;
+          smState.activeTimer = s.activeTimer;
+          smState.pausedTimers = Array.isArray(s.pausedTimers) ? s.pausedTimers : [];
+          smState.activeAsyncTimers = s.activeAsyncTimers;
+          smState.timerUpdatedAt = s.timerUpdatedAt;
+          smState.quickTilesConfig = s.quickTilesConfig;
+          smState.geoTrackingEnabled = s.geoTrackingEnabled;
+          smState.appUsageConfig = s.appUsageConfig;
+          smState.appUsageSession = s.appUsageSession;
+          smState.tab = s.tab;
+          smState.period = s.period;
+          smState.customStart = s.customStart;
+          smState.customEnd = s.customEnd;
+          smState.shortcutCategoryFilter = s.shortcutCategoryFilter;
+          smState.uiState = nextUiState;
+        }
+
+        const nextTombstones = {
+          entries: entryDiff.tombstones,
+          activities: actDiff.tombstones,
+          categories: catDiff.tombstones,
+          templates: tplDiff.tombstones,
+        };
+
+        const nextSnapshot = {
+          entries: [...s.entries],
+          activities: s.activities.map(a => ({ ...a })),
+          categories: [...s.categories],
+          templates: [...s.activityTemplates],
+        };
+
+        await Promise.all([
+          setValue(STORAGE_KEYS.entries, s.entries),
+          setValue(STORAGE_KEYS.activities, s.activities),
+          setValue(STORAGE_KEYS.categories, s.categories),
+          setValue(STORAGE_KEYS.activityTemplates, s.activityTemplates),
+          setValue(STORAGE_KEYS.activeTemplateRun, s.activeTemplateRun || null),
+          setValue(STORAGE_KEYS.activeTimer, s.activeTimer),
+          setValue(STORAGE_KEYS.pausedTimers, Array.isArray(s.pausedTimers) ? s.pausedTimers : []),
+          setValue(STORAGE_KEYS.activeAsyncTimers, Array.isArray(s.activeAsyncTimers) ? s.activeAsyncTimers : []),
+          setValue(STORAGE_KEYS.timerUpdatedAt, Number(s.timerUpdatedAt) || 0),
+          setValue(STORAGE_KEYS.quickTilesConfig, s.quickTilesConfig || normalizedQuickTilesConfig),
+          setValue(STORAGE_KEYS.geoTrackingEnabled, Boolean(s.geoTrackingEnabled)),
+          setValue(STORAGE_KEYS.appUsageConfig, normalizeAppUsageConfig(s.appUsageConfig, s.categories)),
+          setValue(STORAGE_KEYS.appUsageSession, normalizeAppUsageSession(s.appUsageSession)),
+          setValue(STORAGE_KEYS.syncTombstones, nextTombstones),
+          setValue(STORAGE_KEYS.trash, normalizeTrashList(s.deletedItems)),
+          setValue(STORAGE_KEYS.uiState, nextUiState),
+        ]);
+
+        // Commit snapshots/tombstones strictly after IndexedDB transaction completes
+        currentTombstones = nextTombstones;
+        lastPersistedSnapshot = nextSnapshot;
+        persistenceStatus = {
+          pending: false,
+          hasUnsavedChanges: false,
+          lastError: null,
+          lastSavedAt: Date.now(),
+        };
+        notifyPersistenceStatus();
+      } catch (err) {
+        persistenceStatus = {
+          ...persistenceStatus,
+          pending: false,
+          hasUnsavedChanges: true,
+          lastError: err?.message || 'Échec de sauvegarde locale (IndexedDB).',
+        };
+        notifyPersistenceStatus();
+        throw err;
       }
-
-      currentTombstones = {
-        entries: entryDiff.tombstones,
-        activities: actDiff.tombstones,
-        categories: catDiff.tombstones,
-        templates: tplDiff.tombstones,
-      };
-
-      lastPersistedSnapshot = {
-        entries: [...s.entries],
-        activities: s.activities.map(a => ({ ...a })),
-        categories: [...s.categories],
-        templates: [...s.activityTemplates],
-      };
-
-      await Promise.all([
-        setValue(STORAGE_KEYS.entries, s.entries),
-        setValue(STORAGE_KEYS.activities, s.activities),
-        setValue(STORAGE_KEYS.categories, s.categories),
-        setValue(STORAGE_KEYS.activityTemplates, s.activityTemplates),
-        setValue(STORAGE_KEYS.activeTemplateRun, s.activeTemplateRun || null),
-        setValue(STORAGE_KEYS.activeTimer, s.activeTimer),
-        setValue(STORAGE_KEYS.pausedTimers, Array.isArray(s.pausedTimers) ? s.pausedTimers : []),
-        setValue(STORAGE_KEYS.activeAsyncTimers, Array.isArray(s.activeAsyncTimers) ? s.activeAsyncTimers : []),
-        setValue(STORAGE_KEYS.timerUpdatedAt, Number(s.timerUpdatedAt) || 0),
-        setValue(STORAGE_KEYS.quickTilesConfig, s.quickTilesConfig || normalizedQuickTilesConfig),
-        setValue(STORAGE_KEYS.geoTrackingEnabled, Boolean(s.geoTrackingEnabled)),
-        setValue(STORAGE_KEYS.appUsageConfig, normalizeAppUsageConfig(s.appUsageConfig, s.categories)),
-        setValue(STORAGE_KEYS.appUsageSession, normalizeAppUsageSession(s.appUsageSession)),
-        setValue(STORAGE_KEYS.syncTombstones, currentTombstones),
-        setValue(STORAGE_KEYS.trash, normalizeTrashList(s.deletedItems)),
-        setValue(STORAGE_KEYS.uiState, nextUiState),
-      ]);
     });
   }
 
@@ -290,28 +336,54 @@ export async function createAppState() {
   async function applyMergedSyncState(merged) {
     return runPersistSerialized(async () => {
       const s = stateManager.getState();
-      s.entries = Array.isArray(merged?.entries) ? merged.entries : s.entries;
-      s.activities = Array.isArray(merged?.activities) ? merged.activities : s.activities;
-      s.categories = Array.isArray(merged?.categories) ? merged.categories : s.categories;
-      if (Array.isArray(merged?.templates)) {
-        s.activityTemplates = normalizeTemplatesList(merged.templates, s.categories);
-      }
-      currentTombstones = normalizeTombstones(merged?.tombstones || currentTombstones);
-
-      lastPersistedSnapshot = {
-        entries: [...s.entries],
-        activities: s.activities.map(a => ({ ...a })),
-        categories: [...s.categories],
-        templates: [...(s.activityTemplates || [])],
+      persistenceStatus = {
+        ...persistenceStatus,
+        pending: true,
       };
+      notifyPersistenceStatus();
 
-      await Promise.all([
-        setValue(STORAGE_KEYS.entries, s.entries),
-        setValue(STORAGE_KEYS.activities, s.activities),
-        setValue(STORAGE_KEYS.categories, s.categories),
-        setValue(STORAGE_KEYS.activityTemplates, s.activityTemplates || []),
-        setValue(STORAGE_KEYS.syncTombstones, currentTombstones),
-      ]);
+      try {
+        s.entries = Array.isArray(merged?.entries) ? merged.entries : s.entries;
+        s.activities = Array.isArray(merged?.activities) ? merged.activities : s.activities;
+        s.categories = Array.isArray(merged?.categories) ? merged.categories : s.categories;
+        if (Array.isArray(merged?.templates)) {
+          s.activityTemplates = normalizeTemplatesList(merged.templates, s.categories);
+        }
+        const nextTombstones = normalizeTombstones(merged?.tombstones || currentTombstones);
+        const nextSnapshot = {
+          entries: [...s.entries],
+          activities: s.activities.map(a => ({ ...a })),
+          categories: [...s.categories],
+          templates: [...(s.activityTemplates || [])],
+        };
+
+        await Promise.all([
+          setValue(STORAGE_KEYS.entries, s.entries),
+          setValue(STORAGE_KEYS.activities, s.activities),
+          setValue(STORAGE_KEYS.categories, s.categories),
+          setValue(STORAGE_KEYS.activityTemplates, s.activityTemplates || []),
+          setValue(STORAGE_KEYS.syncTombstones, nextTombstones),
+        ]);
+
+        currentTombstones = nextTombstones;
+        lastPersistedSnapshot = nextSnapshot;
+        persistenceStatus = {
+          pending: false,
+          hasUnsavedChanges: false,
+          lastError: null,
+          lastSavedAt: Date.now(),
+        };
+        notifyPersistenceStatus();
+      } catch (err) {
+        persistenceStatus = {
+          ...persistenceStatus,
+          pending: false,
+          hasUnsavedChanges: true,
+          lastError: err?.message || 'Échec de sauvegarde de synchronisation (IndexedDB).',
+        };
+        notifyPersistenceStatus();
+        throw err;
+      }
     });
   }
 
@@ -371,6 +443,12 @@ export async function createAppState() {
     stateManager,
     state: stateManager.getState(),
     persist: (targetState) => persist(targetState || stateManager.getState()),
+    getPersistenceStatus: () => ({ ...persistenceStatus }),
+    onPersistenceChange: (listener) => {
+      if (typeof listener !== 'function') return () => {};
+      persistenceListeners.add(listener);
+      return () => persistenceListeners.delete(listener);
+    },
     saveAuthSession,
     clearAuthSession,
     getSyncPayload,

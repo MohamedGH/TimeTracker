@@ -219,6 +219,9 @@ export function timerToEntry(timer, endTime, endDate, id = crypto.randomUUID(), 
   const content = cleanContent(timer.content);
   const startContent = cleanContent(timer.startContent);
   const endContent = cleanContent(timer.endContent);
+  const activeMs = getTimerActiveMs(timer, nowTs);
+  const mins = Math.max(0, Math.floor(activeMs / 60000));
+  const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
   return {
     id,
     activity: timer.activity,
@@ -227,7 +230,8 @@ export function timerToEntry(timer, endTime, endDate, id = crypto.randomUUID(), 
     start: timer.startTime,
     end: endTime,
     ...(endDate ? { endDate } : {}),
-    mins: elapsedMinutes(timer, nowTs),
+    mins,
+    durationSecs,
     viaTimer: true,
     ...(startLocation ? { startLocation } : {}),
     ...(normalizedEnd ? { endLocation: normalizedEnd } : {}),

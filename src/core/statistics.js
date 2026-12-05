@@ -122,19 +122,24 @@ export function aggregateCategoryBreakdown(entries = [], categories = [], { incl
     : partitionEntriesByKind(entries).primaryEntries;
 
   const directMinsMap = new Map();
+  const directSecsMap = new Map();
   const directCountMap = new Map();
   const directMaxMap = new Map();
 
   for (const entry of sourceEntries) {
     const mins = Math.max(0, Number(entry.mins) || 0);
+    const secs = getEntryDurationSeconds(entry);
     const catId = entry.categoryId || '__uncategorized__';
     directMinsMap.set(catId, (directMinsMap.get(catId) || 0) + mins);
+    directSecsMap.set(catId, (directSecsMap.get(catId) || 0) + secs);
     directCountMap.set(catId, (directCountMap.get(catId) || 0) + 1);
     directMaxMap.set(catId, Math.max(directMaxMap.get(catId) || 0, mins));
   }
 
   let totalPeriodMins = 0;
   for (const mins of directMinsMap.values()) totalPeriodMins += mins;
+  let totalPeriodSecs = 0;
+  for (const secs of directSecsMap.values()) totalPeriodSecs += secs;
 
   const childrenMap = new Map();
   for (const cat of safeCategories) {
@@ -146,10 +151,11 @@ export function aggregateCategoryBreakdown(entries = [], categories = [], { incl
   const rollupCache = new Map();
   const resolveRollup = (catId, ancestors = new Set()) => {
     if (rollupCache.has(catId)) return rollupCache.get(catId);
-    if (ancestors.has(catId)) return { mins: 0, count: 0, max: 0 };
+    if (ancestors.has(catId)) return { mins: 0, secs: 0, count: 0, max: 0 };
 
     ancestors.add(catId);
     let mins = directMinsMap.get(catId) || 0;
+    let secs = directSecsMap.get(catId) || 0;
     let count = directCountMap.get(catId) || 0;
     let max = directMaxMap.get(catId) || 0;
 
@@ -157,12 +163,13 @@ export function aggregateCategoryBreakdown(entries = [], categories = [], { incl
     for (const childId of childIds) {
       const childRollup = resolveRollup(childId, ancestors);
       mins += childRollup.mins;
+      secs += childRollup.secs;
       count += childRollup.count;
       max = Math.max(max, childRollup.max);
     }
     ancestors.delete(catId);
 
-    const out = { mins, count, max };
+    const out = { mins, secs, count, max };
     rollupCache.set(catId, out);
     return out;
   };
@@ -170,7 +177,10 @@ export function aggregateCategoryBreakdown(entries = [], categories = [], { incl
   const result = safeCategories.map(cat => {
     const agg = resolveRollup(cat.id);
     const directMins = directMinsMap.get(cat.id) || 0;
-    const percentage = totalPeriodMins > 0 ? (agg.mins / totalPeriodMins) * 100 : 0;
+    const directSecs = directSecsMap.get(cat.id) || 0;
+    const percentage = totalPeriodSecs > 0
+      ? (agg.secs / totalPeriodSecs) * 100
+      : (totalPeriodMins > 0 ? (agg.mins / totalPeriodMins) * 100 : 0);
 
     return {
       id: cat.id,
@@ -178,39 +188,46 @@ export function aggregateCategoryBreakdown(entries = [], categories = [], { incl
       color: cat.color || '#948C7E',
       parentId: cat.parentId ?? null,
       directMins,
+      directSecs,
       totalMins: agg.mins,
+      totalSecs: agg.secs,
       count: agg.count,
       max: agg.max,
       percentage: Math.round(percentage * 10) / 10,
       percentageFormatted: `${(Math.round(percentage * 10) / 10).toFixed(1)}%`,
-      formattedTotal: formatDuration(agg.mins),
+      formattedTotal: formatDuration(agg.mins, { durationSecs: agg.secs }),
       hasChildren: (childrenMap.get(cat.id)?.length || 0) > 0,
     };
   });
 
   // Include uncategorized if any exists
   const uncategorizedMins = directMinsMap.get('__uncategorized__') || 0;
-  if (uncategorizedMins > 0) {
-    const pct = totalPeriodMins > 0 ? (uncategorizedMins / totalPeriodMins) * 100 : 0;
+  const uncategorizedSecs = directSecsMap.get('__uncategorized__') || 0;
+  if (uncategorizedMins > 0 || uncategorizedSecs > 0) {
+    const pct = totalPeriodSecs > 0
+      ? (uncategorizedSecs / totalPeriodSecs) * 100
+      : (totalPeriodMins > 0 ? (uncategorizedMins / totalPeriodMins) * 100 : 0);
     result.push({
       id: '__uncategorized__',
       label: 'Sans catégorie',
       color: '#B0B0B0',
       parentId: null,
       directMins: uncategorizedMins,
+      directSecs: uncategorizedSecs,
       totalMins: uncategorizedMins,
+      totalSecs: uncategorizedSecs,
       count: directCountMap.get('__uncategorized__') || 0,
       max: directMaxMap.get('__uncategorized__') || 0,
       percentage: Math.round(pct * 10) / 10,
       percentageFormatted: `${(Math.round(pct * 10) / 10).toFixed(1)}%`,
-      formattedTotal: formatDuration(uncategorizedMins),
+      formattedTotal: formatDuration(uncategorizedMins, { durationSecs: uncategorizedSecs }),
       hasChildren: false,
     });
   }
 
   return result
-    .filter(c => c.totalMins > 0)
-    .sort((a, b) => b.totalMins - a.totalMins);
+    .filter(c => c.totalMins > 0 || c.totalSecs > 0)
+    .sort((a, b) => b.totalSecs - a.totalSecs || b.totalMins - a.totalMins);
 }
 
 /**
@@ -226,6 +243,7 @@ export function aggregateTopActivities(entries = [], categories = [], limit = 10
     if (!rawName) continue;
     const key = rawName.toLowerCase();
     const mins = Math.max(0, Number(entry.mins) || 0);
+    const secs = getEntryDurationSeconds(entry);
 
     if (!byActivity.has(key)) {
       byActivity.set(key, {
@@ -233,6 +251,7 @@ export function aggregateTopActivities(entries = [], categories = [], limit = 10
         categoryId: entry.categoryId ?? null,
         count: 0,
         totalMins: 0,
+        totalSecs: 0,
         maxMins: 0,
         recentDate: entry.date,
       });
@@ -241,6 +260,7 @@ export function aggregateTopActivities(entries = [], categories = [], limit = 10
     const record = byActivity.get(key);
     record.count += 1;
     record.totalMins += mins;
+    record.totalSecs += secs;
     record.maxMins = Math.max(record.maxMins || 0, mins);
     if (entry.date && (!record.recentDate || entry.date > record.recentDate)) {
       record.recentDate = entry.date;
@@ -249,11 +269,16 @@ export function aggregateTopActivities(entries = [], categories = [], limit = 10
   }
 
   const totalPeriodMins = entries.reduce((s, e) => s + (Math.max(0, Number(e.mins) || 0)), 0);
+  const totalPeriodSecs = entries.reduce((s, e) => s + getEntryDurationSeconds(e), 0);
 
   return [...byActivity.values()]
     .map(item => {
       const cat = item.categoryId ? categoryMap.get(item.categoryId) : null;
-      const pct = totalPeriodMins > 0 ? (item.totalMins / totalPeriodMins) * 100 : 0;
+      const pct = totalPeriodSecs > 0
+        ? (item.totalSecs / totalPeriodSecs) * 100
+        : (totalPeriodMins > 0 ? (item.totalMins / totalPeriodMins) * 100 : 0);
+      const avgMins = Math.round(item.totalMins / item.count);
+      const avgSecs = Math.round(item.totalSecs / item.count);
       return {
         name: item.name,
         categoryId: item.categoryId,
@@ -261,15 +286,17 @@ export function aggregateTopActivities(entries = [], categories = [], limit = 10
         categoryColor: cat?.color || '#948C7E',
         count: item.count,
         totalMins: item.totalMins,
+        totalSecs: item.totalSecs,
         maxMins: item.maxMins || 0,
-        avgMins: Math.round(item.totalMins / item.count),
+        avgMins,
+        avgSecs,
         percentage: Math.round(pct * 10) / 10,
-        formattedTotal: formatDuration(item.totalMins),
-        formattedAvg: formatDuration(Math.round(item.totalMins / item.count)),
+        formattedTotal: formatDuration(item.totalMins, { durationSecs: item.totalSecs }),
+        formattedAvg: formatDuration(avgMins, { durationSecs: avgSecs }),
         recentDate: item.recentDate,
       };
     })
-    .sort((a, b) => b.totalMins - a.totalMins || b.count - a.count)
+    .sort((a, b) => b.totalSecs - a.totalSecs || b.totalMins - a.totalMins || b.count - a.count)
     .slice(0, limit);
 }
 
@@ -377,12 +404,16 @@ export function calculateDashboardStats(
   const appObservationCount = observationSplits.length;
 
   const totalMinutes = periodEntries.reduce((sum, e) => sum + (Math.max(0, Number(e.mins) || 0)), 0);
+  const totalSeconds = periodEntries.reduce((sum, e) => sum + getEntryDurationSeconds(e), 0);
   const todayMinutes = todayEntries.reduce((sum, e) => sum + (Math.max(0, Number(e.mins) || 0)), 0);
+  const todaySeconds = todayEntries.reduce((sum, e) => sum + getEntryDurationSeconds(e), 0);
 
   const activeDates = new Set(periodEntries.map(e => e.date).filter(Boolean));
   const activeDaysCount = activeDates.size;
   const dailyAverageMinutes = activeDaysCount > 0 ? Math.round(totalMinutes / activeDaysCount) : 0;
+  const dailyAverageSeconds = activeDaysCount > 0 ? Math.round(totalSeconds / activeDaysCount) : 0;
   const averageSessionMinutes = periodEntries.length > 0 ? Math.round(totalMinutes / periodEntries.length) : 0;
+  const averageSessionSeconds = periodEntries.length > 0 ? Math.round(totalSeconds / periodEntries.length) : 0;
 
   const periodDaysCount = currentRange && currentRange.min !== '0000-01-01' && currentRange.max !== '9999-12-31'
     ? Math.max(1, Math.round((new Date(`${currentRange.max}T12:00:00`).getTime() - new Date(`${currentRange.min}T12:00:00`).getTime()) / 86400000) + 1)
@@ -417,31 +448,41 @@ export function calculateDashboardStats(
 
   // Daily totals
   const byDayMap = new Map();
+  const byDaySecsMap = new Map();
   for (const e of periodEntries) {
     if (!e.date) continue;
     const mins = Math.max(0, Number(e.mins) || 0);
+    const secs = getEntryDurationSeconds(e);
     byDayMap.set(e.date, (byDayMap.get(e.date) || 0) + mins);
+    byDaySecsMap.set(e.date, (byDaySecsMap.get(e.date) || 0) + secs);
   }
   const dailyTrends = [...byDayMap.entries()]
     .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
-    .map(([date, mins]) => ({ date, mins, formatted: formatDuration(mins) }));
+    .map(([date, mins]) => {
+      const secs = byDaySecsMap.get(date) || 0;
+      return { date, mins, secs, formatted: formatDuration(mins, { durationSecs: secs }) };
+    });
 
   return {
     period,
     entryCount: periodEntries.length,
     totalMinutes,
-    formattedTotal: formatDuration(totalMinutes),
+    totalSeconds,
+    formattedTotal: formatDuration(totalMinutes, { durationSecs: totalSeconds }),
     todayMinutes,
-    formattedToday: formatDuration(todayMinutes),
+    todaySeconds,
+    formattedToday: formatDuration(todayMinutes, { durationSecs: todaySeconds }),
     appObservationMinutes,
     appObservationCount,
     formattedAppObservation: formatDuration(appObservationMinutes),
     activeDaysCount,
     periodDaysCount,
     dailyAverageMinutes,
-    formattedDailyAverage: formatDuration(dailyAverageMinutes),
+    dailyAverageSeconds,
+    formattedDailyAverage: formatDuration(dailyAverageMinutes, { durationSecs: dailyAverageSeconds }),
     averageSessionMinutes,
-    formattedAverageSession: formatDuration(averageSessionMinutes),
+    averageSessionSeconds,
+    formattedAverageSession: formatDuration(averageSessionMinutes, { durationSecs: averageSessionSeconds }),
     previousTotalMinutes,
     previousEntryCount,
     deltaMinutes,
@@ -1477,12 +1518,28 @@ export function buildDailyAgendaDataset({
   };
 }
 
+export function getEntryDurationSeconds(entry) {
+  if (!entry || typeof entry !== 'object') return 0;
+  if (entry.durationSecs !== undefined && entry.durationSecs !== null) {
+    const secs = Number(entry.durationSecs);
+    if (Number.isFinite(secs) && secs >= 0) return Math.round(secs);
+  }
+  return Math.max(0, Number(entry.mins) || 0) * 60;
+}
+
 /**
- * Formats minutes into human-readable French format: "3 h 45" or "25 min".
- * Pure function: number -> string
+ * Formats minutes (and optional sub-minute durationSecs) into human-readable French format:
+ * "3 h 45", "25 min", or "45 s" when < 1 min with recorded seconds.
+ * Pure function: (number, { durationSecs }?) -> string
  */
-export function formatDuration(totalMinutes = 0) {
-  const minutes = Math.max(0, Math.round(totalMinutes));
+export function formatDuration(totalMinutes = 0, options = null) {
+  const minutes = Math.max(0, Math.round(Number(totalMinutes) || 0));
+  const rawSecs = options && Number.isFinite(Number(options.durationSecs))
+    ? Math.max(0, Math.round(Number(options.durationSecs)))
+    : null;
+  if (minutes === 0 && rawSecs !== null && rawSecs > 0) {
+    if (rawSecs < 60) return `${rawSecs} s`;
+  }
   const hours = Math.floor(minutes / 60);
   const remainingMins = minutes % 60;
 

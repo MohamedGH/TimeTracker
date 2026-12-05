@@ -235,9 +235,15 @@ describe('UI integration: cancel timer, shared delay shortcuts, and dashboard/en
       expect(uiStateRef.activeTimer.startTs).toBe(prevStartTs - 60_000);
     });
 
-    // Cancel running timer without recording an entry -> Chrono delay bar still reflects persisted 1 min delay
+    // Cancel running timer without recording an entry -> requires explicit confirmation modal
     const cancelBtn = root.querySelector('[data-behavior-target="timer-cancel"]');
     cancelBtn.click();
+
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-behavior-target="timer-abandon-confirm"]')).toBeTruthy();
+      expect(uiStateRef.activeTimer).toBeTruthy();
+    });
+    root.querySelector('[data-behavior-target="timer-abandon-confirm"]').click();
 
     await vi.waitFor(() => {
       expect(uiStateRef.activeTimer).toBeNull();
@@ -267,6 +273,12 @@ describe('UI integration: cancel timer, shared delay shortcuts, and dashboard/en
       expect(root.querySelector('[data-behavior-target="floating-timer-cancel"]')).toBeTruthy();
     });
     root.querySelector('[data-behavior-target="floating-timer-cancel"]').click();
+
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-behavior-target="timer-abandon-confirm"]')).toBeTruthy();
+      expect(uiStateRef.activeTimer).toBeTruthy();
+    });
+    root.querySelector('[data-behavior-target="timer-abandon-confirm"]').click();
 
     await vi.waitFor(() => {
       expect(uiStateRef.activeTimer).toBeNull();

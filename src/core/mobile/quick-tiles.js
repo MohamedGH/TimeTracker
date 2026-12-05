@@ -8,7 +8,7 @@ import { formatCategoryPath } from '../category-tree.js';
 import { getCategoryColor } from '../category-palette.js';
 import { getUsualCategoryForActivity } from '../suggestions-engine.js';
 import { createTimeEntry } from '../time-entry.js';
-import { createActiveTimer, elapsedMinutes } from '../timer.js';
+import { createActiveTimer } from '../timer.js';
 
 export const QUICK_TILE_MAX_SLOTS = 6;
 export const QUICK_TILE_DEFAULT_ENABLED_SLOTS = 4;
@@ -364,7 +364,12 @@ export function applyTileTapTransition({
     };
   }
 
-  const closedDuration = elapsedMinutes(activeTimer, nowMs);
+  const rawStartTs = Number(activeTimer.startTs);
+  const activeMs = Number.isFinite(rawStartTs)
+    ? Math.max(0, (Number(activeTimer.pausedAt) > 0 ? Math.min(nowMs, Number(activeTimer.pausedAt)) : nowMs) - rawStartTs - Math.max(0, Number(activeTimer.pausedMs) || 0))
+    : 0;
+  const closedDuration = Math.max(0, Math.floor(activeMs / 60000));
+  const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
   const producedEntry = createTimeEntry({
     id: entryId,
     activity: activeTimer.activity,
@@ -374,6 +379,7 @@ export function applyTileTapTransition({
     end: time,
     endDate: date,
     mins: closedDuration,
+    durationSecs,
     viaTimer: true,
     startLocation: activeTimer.startLocation || activeTimer.location || null,
   });
@@ -442,6 +448,14 @@ export function reconcileNativeTimerSnapshot({
       ? raw.categoryId
       : (raw.categoryId ?? fallbackCategoryId);
 
+    const resolvedDurationSecs = Number.isFinite(Number(raw.durationSecs)) && Number(raw.durationSecs) >= 0
+      ? Math.round(Number(raw.durationSecs))
+      : (
+          Number.isFinite(Number(raw.startTs)) && Number.isFinite(Number(raw.endTs)) && Number(raw.endTs) > Number(raw.startTs)
+            ? Math.max(1, Math.floor((Number(raw.endTs) - Number(raw.startTs)) / 1000))
+            : undefined
+        );
+
     const entry = createTimeEntry({
       id: String(raw.id),
       activity: raw.activity,
@@ -451,6 +465,7 @@ export function reconcileNativeTimerSnapshot({
       end: raw.end,
       endDate: raw.endDate || raw.date,
       mins: Number.isFinite(Number(raw.mins)) ? Math.max(0, Number(raw.mins)) : undefined,
+      ...(resolvedDurationSecs !== undefined ? { durationSecs: resolvedDurationSecs } : {}),
       viaTimer: true,
       startLocation: raw.startLocation || raw.location || null,
       endLocation: raw.endLocation || null,
