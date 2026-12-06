@@ -6538,10 +6538,8 @@ export function createUI({
     const datalist = document.createElement('datalist');
     datalist.id = listId;
     disableNativeDatalistPopup(activity.input);
-    activity.wrap.appendChild(datalist);
-
     const visibleList = node('div', 'activity-suggestions');
-    activity.wrap.appendChild(visibleList);
+    activity.input.after(datalist, visibleList);
 
     const refresh = () => {
       const selectedId = category.select.value;
