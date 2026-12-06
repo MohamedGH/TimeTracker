@@ -3,6 +3,7 @@ import { formatDuration } from '../../core/statistics.js';
 import { isolateModalEvents } from '../../core/modal-events.js';
 import { getUsualCategoryForActivity } from '../../core/suggestions-engine.js';
 import { disableNativeDatalistPopup } from '../../core/viewport-keyboard.js';
+import { attachActivitySuggestionsToInput } from '../../core/activity-suggestions-helper.js';
 import {
   getDefaultSplitPoint,
   resolveEntryTimeBounds,
@@ -23,31 +24,6 @@ function btn(text, kind = '', behaviorTarget = null) {
   b.textContent = text;
   if (behaviorTarget) b.dataset.behaviorTarget = behaviorTarget;
   return b;
-}
-
-function collectActivityQuickPicks({ activities = [], entries = [] } = {}) {
-  const seen = new Set();
-  const picks = [];
-
-  for (const act of (Array.isArray(activities) ? activities : [])) {
-    const label = String(act?.label || act?.name || act?.activity || '').trim();
-    if (!label) continue;
-    const key = label.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    picks.push({ label, categoryId: act.categoryId ?? act.cat ?? null });
-  }
-
-  for (const entry of (Array.isArray(entries) ? entries : [])) {
-    const label = String(entry?.activity || '').trim();
-    if (!label) continue;
-    const key = label.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    picks.push({ label, categoryId: entry.categoryId ?? null });
-  }
-
-  return picks.slice(0, 10);
 }
 
 function populateCategorySelect(selectEl, categories, selectedId) {
@@ -102,7 +78,6 @@ export function renderEntrySplitModal({
     : (entry.categoryId ?? null);
   let secondCategoryManuallyChanged = false;
 
-  let activeTargetPart = 2;
   let createMissingActivity = true;
   let localError = null;
 
@@ -166,21 +141,6 @@ export function renderEntrySplitModal({
 
   dateTimeRow.append(splitDateField, splitTimeField);
   form.appendChild(dateTimeRow);
-
-  const quickPicks = collectActivityQuickPicks({
-    activities: safeActivities,
-    entries: safeEntries,
-  });
-
-  const datalistId = 'entry-split-activity-options';
-  const datalist = document.createElement('datalist');
-  datalist.id = datalistId;
-  for (const pick of quickPicks) {
-    const opt = document.createElement('option');
-    opt.value = pick.label;
-    datalist.appendChild(opt);
-  }
-  form.appendChild(datalist);
 
   // Part 1 editable block
   const part1Group = el('div', 'entry-split-part-group');
@@ -248,42 +208,46 @@ export function renderEntrySplitModal({
   part2Group.append(part2Header, part2Fields);
   form.appendChild(part2Group);
 
-  // Quick activity picks (targets whichever part input was focused last, defaulting to part 2)
-  if (quickPicks.length) {
-    const picksWrap = el('div', 'entry-split-suggestions');
-    const picksLabel = el(
-      'span',
-      'muted entry-split-suggestions-label',
-      'Suggestions (remplit la 2ᵉ partie ou le champ actif) :'
-    );
-    picksWrap.appendChild(picksLabel);
-    const picksList = el('div', 'entry-split-suggestions-list');
-    for (const pick of quickPicks) {
-      const chip = btn(pick.label, 'small secondary', 'entry-split-suggestion');
-      chip.onclick = () => {
-        if (activeTargetPart === 1) {
-          firstActivity = pick.label;
-          firstActInput.value = pick.label;
-          if (!firstCategoryManuallyChanged && pick.categoryId) {
-            firstCategoryId = pick.categoryId;
-            firstCatSelect.value = pick.categoryId;
-          }
-        } else {
-          secondActivity = pick.label;
-          secondActInput.value = pick.label;
-          if (!secondCategoryManuallyChanged && pick.categoryId) {
-            secondCategoryId = pick.categoryId;
-            secondCatSelect.value = pick.categoryId;
-          }
+  // Attach interactive activity suggestions directly underneath both inputs
+  attachActivitySuggestionsToInput({
+    input: firstActInput,
+    categorySelect: firstCatSelect,
+    categories: safeCategories,
+    activities: safeActivities,
+    entries: safeEntries,
+    onSelect: (name) => {
+      firstActivity = name;
+      localError = null;
+      if (!firstCategoryManuallyChanged) {
+        const usualCat = getUsualCategoryForActivity(name, safeEntries, safeActivities);
+        if (usualCat && safeCategories.some(c => c.id === usualCat)) {
+          firstCategoryId = usualCat;
+          firstCatSelect.value = usualCat;
         }
-        localError = null;
-        updatePreview();
-      };
-      picksList.appendChild(chip);
-    }
-    picksWrap.appendChild(picksList);
-    form.appendChild(picksWrap);
-  }
+      }
+      updatePreview();
+    },
+  });
+
+  attachActivitySuggestionsToInput({
+    input: secondActInput,
+    categorySelect: secondCatSelect,
+    categories: safeCategories,
+    activities: safeActivities,
+    entries: safeEntries,
+    onSelect: (name) => {
+      secondActivity = name;
+      localError = null;
+      if (!secondCategoryManuallyChanged) {
+        const usualCat = getUsualCategoryForActivity(name, safeEntries, safeActivities);
+        if (usualCat && safeCategories.some(c => c.id === usualCat)) {
+          secondCategoryId = usualCat;
+          secondCatSelect.value = usualCat;
+        }
+      }
+      updatePreview();
+    },
+  });
 
   // Auto-create saved activities checkbox
   const createLabel = el('label', 'entry-create-activity-label');
@@ -377,48 +341,30 @@ export function renderEntrySplitModal({
     updatePreview();
   };
 
-  firstActInput.onfocus = () => {
-    activeTargetPart = 1;
-  };
   firstActInput.oninput = () => {
     firstActivity = firstActInput.value;
     localError = null;
-    const trimmed = firstActivity.trim();
-    if (trimmed && !firstCategoryManuallyChanged) {
-      const usualCat = getUsualCategoryForActivity(trimmed, safeEntries, safeActivities);
-      if (usualCat && safeCategories.some(c => c.id === usualCat)) {
-        firstCategoryId = usualCat;
-        firstCatSelect.value = usualCat;
-      }
-    }
     updatePreview();
   };
 
   firstCatSelect.onchange = () => {
     firstCategoryManuallyChanged = true;
     firstCategoryId = firstCatSelect.value || null;
+    localError = null;
+    updatePreview();
   };
 
-  secondActInput.onfocus = () => {
-    activeTargetPart = 2;
-  };
   secondActInput.oninput = () => {
     secondActivity = secondActInput.value;
     localError = null;
-    const trimmed = secondActivity.trim();
-    if (trimmed && !secondCategoryManuallyChanged) {
-      const usualCat = getUsualCategoryForActivity(trimmed, safeEntries, safeActivities);
-      if (usualCat && safeCategories.some(c => c.id === usualCat)) {
-        secondCategoryId = usualCat;
-        secondCatSelect.value = usualCat;
-      }
-    }
     updatePreview();
   };
 
   secondCatSelect.onchange = () => {
     secondCategoryManuallyChanged = true;
     secondCategoryId = secondCatSelect.value || null;
+    localError = null;
+    updatePreview();
   };
 
   form.onsubmit = (e) => {
