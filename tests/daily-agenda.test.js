@@ -254,7 +254,10 @@ describe('UI integration: Agenda view in Activités du jour & Dashboard', () => 
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
-    // 1. Switch Activités du jour to Agenda tab
+    // 1. Expand Activités du jour (collapsed by default) and switch to Agenda tab
+    const toggleBtn = root.querySelector('[data-behavior-target="today-summary-toggle"]');
+    expect(toggleBtn).toBeTruthy();
+    toggleBtn.click();
     const agendaTabBtn = root.querySelector('[data-behavior-target="today-view-agenda"]');
     expect(agendaTabBtn).toBeTruthy();
     agendaTabBtn.click();
@@ -292,6 +295,7 @@ describe('UI integration: Agenda view in Activités du jour & Dashboard', () => 
       expect(app.state.editingEntryId).toBe('td-2');
     });
 
+    await app.persist();
     ui.destroy();
     root.remove();
   });
@@ -349,6 +353,9 @@ describe('UI integration: Agenda view in Activités du jour & Dashboard', () => 
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
+    const toggleBtn = root.querySelector('[data-behavior-target="today-summary-toggle"]');
+    expect(toggleBtn).toBeTruthy();
+    toggleBtn.click();
     const ganttTabBtn = root.querySelector('[data-behavior-target="today-view-gantt"]');
     expect(ganttTabBtn).toBeTruthy();
     ganttTabBtn.click();

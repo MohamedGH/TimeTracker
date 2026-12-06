@@ -240,10 +240,14 @@ describe('Dedicated insights page in Pages & Outils + hierarchical sub-activitie
 
     // Verify today summary rollup on Chrono & Saisie (#entry) does not double-count
     root1.querySelector('#nav-entry').click();
+    expect(root1.querySelector('.today-summary-total')?.textContent).toBe('1 h 30');
+    root1.querySelector('[data-behavior-target="today-summary-toggle"]').click();
+    const rollupSubToggle = root1.querySelector('[data-behavior-target="today-parent-rollups-toggle"]');
+    expect(rollupSubToggle).toBeTruthy();
+    rollupSubToggle.click();
     const rollupEl = root1.querySelector('[data-today-parent-rollup="Projet Alpha"]');
     expect(rollupEl).toBeTruthy();
     expect(rollupEl.textContent).toContain('1 h 30');
-    expect(root1.querySelector('.today-summary-total')?.textContent).toBe('1 h 30');
 
     ui1.destroy();
     root1.remove();

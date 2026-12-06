@@ -310,7 +310,8 @@ describe('UI integration: manual parallel entry, start/end texts in all lists, f
       expect(savedEntry.parallelEntryId).toBe('base-work-1');
     });
 
-    // Today summary shows parallel partner in both grouped & timeline views
+    // Today summary shows parallel partner in both grouped & timeline views once expanded
+    root.querySelector('[data-behavior-target="today-summary-toggle"]').click();
     await vi.waitFor(() => {
       const todayCard = root.querySelector('[data-today-summary-card]');
       expect(todayCard.textContent).toContain('En parallèle (Revue Architecture)');
@@ -349,6 +350,7 @@ describe('UI integration: manual parallel entry, start/end texts in all lists, f
       expect(updated.parallelEntryId).toBeUndefined();
     });
 
+    await app.persist();
     ui.destroy();
     root.remove();
   });
@@ -408,35 +410,55 @@ describe('UI integration: manual parallel entry, start/end texts in all lists, f
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
-    // 1. TodaySummaryCard displays startContent & endContent in both Grouped & Timeline views
+    // 1. Expand TodaySummaryCard -> permanent content shown, startContent & endContent hidden in lists
+    root.querySelector('[data-behavior-target="today-summary-toggle"]').click();
     await vi.waitFor(() => {
       const groupedCard = root.querySelector('[data-today-summary-list="grouped"]');
       expect(groupedCard).toBeTruthy();
-      expect(groupedCard.textContent).toContain('Début : Doua ouverture matin');
-      expect(groupedCard.textContent).toContain('Fin : Doua clôture matin');
-      expect(groupedCard.textContent).toContain('Début : Mettre les écouteurs');
-      expect(groupedCard.textContent).toContain('Fin : Écrire une synthèse audio');
+      expect(groupedCard.textContent).toContain('Sourate Ad-Duha calme');
+      expect(groupedCard.textContent).not.toContain('Doua ouverture matin');
+      expect(groupedCard.textContent).not.toContain('Doua clôture matin');
+      expect(groupedCard.textContent).not.toContain('Mettre les écouteurs');
+      expect(groupedCard.textContent).not.toContain('Écrire une synthèse audio');
     });
 
     root.querySelector('[data-behavior-target="today-view-timeline"]').click();
     await vi.waitFor(() => {
       const timelineCard = root.querySelector('[data-today-summary-list="timeline"]');
-      expect(timelineCard.textContent).toContain('Début : Doua ouverture matin');
-      expect(timelineCard.textContent).toContain('Fin : Doua clôture matin');
+      expect(timelineCard.textContent).toContain('Sourate Ad-Duha calme');
+      expect(timelineCard.textContent).not.toContain('Doua ouverture matin');
+      expect(timelineCard.textContent).not.toContain('Doua clôture matin');
     });
 
-    // 2. Activity search card displays actual start/end texts in results
+    // 2. Activity search card displays permanent content, not start/end texts
     const searchInput = root.querySelector('[data-behavior-target="activity-chrono-search"]');
     searchInput.value = 'doha';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(root.querySelector('[data-activity-chrono-search="true"]').textContent).toContain('Début : Doua ouverture matin');
-    expect(root.querySelector('[data-activity-chrono-search="true"]').textContent).toContain('Fin : Doua clôture matin');
+    expect(root.querySelector('[data-activity-chrono-search="true"]').textContent).toContain('Sourate Ad-Duha calme');
+    expect(root.querySelector('[data-activity-chrono-search="true"]').textContent).not.toContain('Doua ouverture matin');
+    expect(root.querySelector('[data-activity-chrono-search="true"]').textContent).not.toContain('Doua clôture matin');
 
-    // 3. Entries page displays start/end texts on entries
+    // Launch chrono for Prière Doha -> startContent shown on launched timerCard, endContent shown on stop
+    root.querySelector('[data-behavior-target="search-launch-chrono"]').click();
+    await vi.waitFor(() => {
+      expect(app.state.activeTimer?.activity).toBe('Prière Doha');
+      expect(root.querySelector('[data-timer-content-kind="start"]')?.textContent).toContain('Doua ouverture matin');
+      expect(root.querySelector('[data-timer-content-kind="always"]')?.textContent).toContain('Sourate Ad-Duha calme');
+    });
+
+    root.querySelector('[data-behavior-target="timer-stop"]').click();
+    await vi.waitFor(() => {
+      expect(app.state.activeTimer).toBeNull();
+      expect(root.querySelector('[data-timer-end-prompt]')?.textContent).toContain('Doua clôture matin');
+    });
+
+    // 3. Entries page displays permanent content and hides start/end texts in list rows
     root.querySelector('#nav-entries').click();
     await vi.waitFor(() => {
-      expect(root.textContent).toContain('Début : Doua ouverture matin');
-      expect(root.textContent).toContain('Fin : Écrire une synthèse audio');
+      expect(root.textContent).toContain('Sourate Ad-Duha calme');
+      expect(root.textContent).not.toContain('Doua ouverture matin');
+      expect(root.textContent).not.toContain('Doua clôture matin');
+      expect(root.textContent).not.toContain('Écrire une synthèse audio');
     });
 
     // 4. Open All-Activities page via Today Summary "Activités →" shortcut
@@ -452,8 +474,8 @@ describe('UI integration: manual parallel entry, start/end texts in all lists, f
       expect(root.querySelector('[data-activities-history-section]')).toBeTruthy();
       expect(root.textContent).toContain('Lecture Audio');
       expect(root.textContent).toContain('Prière Doha');
-      expect(root.textContent).not.toContain('Début : Doua ouverture matin');
-      expect(root.textContent).not.toContain('Fin : Doua clôture matin');
+      expect(root.textContent).not.toContain('Doua ouverture matin');
+      expect(root.textContent).not.toContain('Doua clôture matin');
     });
 
     // All filter selects stay un-hijacked by category-selector

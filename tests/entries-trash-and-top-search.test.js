@@ -147,29 +147,29 @@ describe('UI integration: top search card, toggleable today card, entries & tras
       expect(firstSection).toBeTruthy();
       expect(firstSection.querySelector('[data-behavior-target="activity-chrono-search"]')).toBeTruthy();
       const todayCard = root.querySelector('[data-today-summary-card]');
-      expect(todayCard.dataset.collapsed).toBe('false');
-      expect(todayCard.textContent).toContain('Développement');
+      expect(todayCard.dataset.collapsed).toBe('true');
+      expect(todayCard.textContent).not.toContain('Par activité');
     });
 
-    // Collapse today card
+    // Expand today card
     const toggleBtn = root.querySelector('[data-behavior-target="today-summary-toggle"]');
-    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
     toggleBtn.click();
 
     await vi.waitFor(() => {
       const todayCard = root.querySelector('[data-today-summary-card]');
-      expect(todayCard.dataset.collapsed).toBe('true');
-      expect(todayCard.querySelector('[data-behavior-target="today-summary-toggle"]').getAttribute('aria-expanded')).toBe('false');
-      expect(todayCard.textContent).not.toContain('Par activité');
-      expect(app.state.uiState.todaySummaryCollapsed).toBe(true);
+      expect(todayCard.dataset.collapsed).toBe('false');
+      expect(todayCard.querySelector('[data-behavior-target="today-summary-toggle"]').getAttribute('aria-expanded')).toBe('true');
+      expect(todayCard.textContent).toContain('Développement');
+      expect(app.state.uiState.todaySummaryCollapsed).toBe(false);
     });
 
     ui.destroy();
     root.remove();
 
-    // Reload and confirm collapsed state persisted
+    // Reload and confirm expanded state persisted
     const appReloaded = await createAppState();
-    expect(appReloaded.state.uiState.todaySummaryCollapsed).toBe(true);
+    expect(appReloaded.state.uiState.todaySummaryCollapsed).toBe(false);
 
     const root2 = document.createElement('div');
     document.body.appendChild(root2);
@@ -182,7 +182,14 @@ describe('UI integration: top search card, toggleable today card, entries & tras
 
     await vi.waitFor(() => {
       const todayCard = root2.querySelector('[data-today-summary-card]');
-      expect(todayCard?.dataset.collapsed).toBe('true');
+      expect(todayCard?.dataset.collapsed).toBe('false');
+    });
+
+    // Collapse again and confirm persisted state updates back to true
+    root2.querySelector('[data-behavior-target="today-summary-toggle"]').click();
+    await vi.waitFor(() => {
+      expect(appReloaded.state.uiState.todaySummaryCollapsed).toBe(true);
+      expect(root2.querySelector('[data-today-summary-card]')?.dataset.collapsed).toBe('true');
     });
 
     ui2.destroy();

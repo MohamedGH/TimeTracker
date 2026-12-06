@@ -123,7 +123,15 @@ describe('Today summary UI & quick navigation integration', () => {
     await vi.waitFor(() => {
       const card = root.querySelector('[data-today-summary-card]');
       expect(card).toBeTruthy();
+      expect(card.dataset.collapsed).toBe('true');
       expect(root.querySelector('[data-today-total-duration]')?.textContent).toBe('2 h');
+    });
+
+    // Expand Activités du jour (collapsed by default)
+    root.querySelector('[data-behavior-target="today-summary-toggle"]').click();
+    await vi.waitFor(() => {
+      const card = root.querySelector('[data-today-summary-card]');
+      expect(card.dataset.collapsed).toBe('false');
       expect(card.textContent).toContain('Code');
       expect(card.textContent).toContain('Sport');
       expect(card.textContent).not.toContain('Archive hier');

@@ -503,6 +503,8 @@ export function createUI({
   let lastExportMeta = null;
   let lastCompletedEndPrompt = null;
   let appUsageConfigOpen = false;
+  const stoppingTimerIds = new Set();
+  const expandedPanels = new Set();
   let lastAppUsageInteractionTs = 0;
   let lastAppUsagePersistTs = Date.now();
   let appUsageLeaveInFlight = false;
@@ -3078,12 +3080,14 @@ export function createUI({
           runProgress.isLastStep ? 'floating-template-complete' : 'floating-template-next'
         );
         nextBtn.onclick = (e) => {
+          e.preventDefault();
           e.stopPropagation();
           handleAdvanceTemplateRun({ recordCurrent: true });
         };
         const skipBtn = button('Passer', 'small secondary', 'floating-template-skip');
         skipBtn.title = 'Passer l’étape en cours sans l’enregistrer';
         skipBtn.onclick = (e) => {
+          e.preventDefault();
           e.stopPropagation();
           handleAdvanceTemplateRun({ recordCurrent: false });
         };
@@ -3096,12 +3100,14 @@ export function createUI({
       pauseBtn.setAttribute('aria-label', 'Mettre le chronomètre en pause');
       pauseBtn.title = 'Mettre ce chronomètre en pause';
       pauseBtn.onclick = (e) => {
+        e.preventDefault();
         e.stopPropagation();
         pauseActiveTimer();
       };
 
-      const stopBtn = button('Arrêter', 'small danger', 'floating-timer-stop');
+      const stopBtn = button('Arrêter', 'small danger floating-timer-stop-btn', 'floating-timer-stop');
       stopBtn.onclick = (e) => {
+        e.preventDefault();
         e.stopPropagation();
         stopTimer();
       };
@@ -3109,6 +3115,7 @@ export function createUI({
       cancelBtn.setAttribute('aria-label', 'Annuler le chronomètre');
       cancelBtn.title = 'Annuler le chronomètre sans enregistrer';
       cancelBtn.onclick = (e) => {
+        e.preventDefault();
         e.stopPropagation();
         requestCancelActiveTimer();
       };
@@ -3127,10 +3134,18 @@ export function createUI({
       const clockNode = node('span', 'floating-timer-clock', clock(elapsedSeconds(topPaused)));
       const resumeBtn = button('▶ Reprendre', 'small primary', 'floating-paused-resume');
       resumeBtn.onclick = (e) => {
+        e.preventDefault();
         e.stopPropagation();
         resumePausedTimer(topPaused.id);
       };
-      actions.append(clockNode, resumeBtn);
+      const stopPausedBtn = button('Arrêter', 'small danger floating-timer-stop-btn', 'floating-paused-stop');
+      stopPausedBtn.title = `Arrêter et enregistrer « ${topPaused.activity} »`;
+      stopPausedBtn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        stopPausedTimer(topPaused.id);
+      };
+      actions.append(clockNode, resumeBtn, stopPausedBtn);
     } else {
       const firstAsync = asyncList[0];
       const dot = node('span', 'pulse-dot is-async');
@@ -3146,6 +3161,7 @@ export function createUI({
       clockNode.dataset.asyncTimerClock = firstAsync.id;
       const stopAsyncBtn = button('Terminer ✓', 'small primary', 'floating-async-stop');
       stopAsyncBtn.onclick = (e) => {
+        e.preventDefault();
         e.stopPropagation();
         handleStopAsyncTimer(firstAsync.id);
       };
@@ -3156,6 +3172,9 @@ export function createUI({
 
     bar.onclick = () => {
       routeManager.navigate('entry');
+      requestAnimationFrame(() => {
+        root.querySelector('[data-timer-card]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      });
     };
 
     return bar;
@@ -3170,14 +3189,33 @@ export function createUI({
     });
   }
 
+  function hasLaunchedTimerSession() {
+    return Boolean(
+      state.activeTimer
+      || (Array.isArray(state.activeAsyncTimers) && state.activeAsyncTimers.length > 0)
+      || (Array.isArray(state.pausedTimers) && state.pausedTimers.length > 0)
+      || state.activeTemplateRun?.stepState === 'ready'
+      || lastCompletedEndPrompt?.endContent
+    );
+  }
+
   function entryPage() {
     const f = document.createDocumentFragment();
-    f.append(
-      activitySearchCard(),
-      timerCard(),
-      todaySummaryCard(),
-      entryCard()
-    );
+    if (hasLaunchedTimerSession()) {
+      f.append(
+        timerCard(),
+        activitySearchCard(),
+        todaySummaryCard(),
+        entryCard()
+      );
+    } else {
+      f.append(
+        activitySearchCard(),
+        timerCard(),
+        todaySummaryCard(),
+        entryCard()
+      );
+    }
     return f;
   }
 
@@ -3586,10 +3624,36 @@ export function createUI({
   }
 
   function timerCard() {
-    const c = card('Chronomètre');
     const runProgress = computeTemplateRunProgress(state.activeTemplateRun);
     const pausedSection = renderPausedTimersSection();
     const asyncSection = renderRunningAsyncTimersSection();
+
+    if (
+      !state.activeTimer
+      && !lastCompletedEndPrompt?.endContent
+      && !(runProgress && runProgress.stepState === 'ready')
+      && !pausedSection
+      && !asyncSection
+    ) {
+      const { card: idleCard, body: idleBody } = createCollapsibleCard({
+        key: 'timer-idle',
+        title: 'Chronomètre',
+        badgeText: 'Aucun chrono actif',
+        className: 'timer-card timer-idle-card',
+        behaviorTarget: 'timer-idle-toggle',
+      });
+      idleCard.dataset.timerCard = 'true';
+      idleBody.append(
+        node('p', 'muted', 'Aucun chronomètre actif. Utilisez « Lancer un chrono par recherche » ci-dessus.'),
+        renderGeoOptInControl()
+      );
+      return idleCard;
+    }
+
+    const c = card('Chronomètre');
+    c.classList.add('timer-card');
+    c.dataset.timerCard = 'true';
+    c.dataset.collapsed = 'false';
 
     if (!state.activeTimer) {
       if (lastCompletedEndPrompt?.endContent) {
@@ -3699,9 +3763,7 @@ export function createUI({
         return c;
       }
 
-      if (!pausedSection && !asyncSection) {
-        c.appendChild(node('p', 'muted', 'Aucun chronomètre actif. Utilisez « Lancer un chrono par recherche » ci-dessus.'));
-      }
+      c.appendChild(node('p', 'muted', 'Aucun chronomètre actif. Utilisez « Lancer un chrono par recherche » ci-dessus.'));
       if (pausedSection) c.appendChild(pausedSection);
       if (asyncSection) c.appendChild(asyncSection);
       c.appendChild(renderGeoOptInControl());
@@ -4144,7 +4206,11 @@ export function createUI({
           ].filter(Boolean);
           const metaLine = node('div', 'today-activity-meta', metaParts.join(' · '));
 
-          const contentPreview = renderActivityContentPreview(group, {
+          const contentPreview = renderActivityContentPreview({
+            content: group.content || '',
+            startContent: '',
+            endContent: '',
+          }, {
             className: 'today-activity-content-preview activity-content-preview',
           });
 
@@ -4193,9 +4259,14 @@ export function createUI({
         }
 
         if (summary.parentRollups?.length > 0) {
+          const { details: rollupDetails, body: rollupBody } = createCollapsibleSubpanel({
+            key: 'today-parent-rollups',
+            summaryText: `Totaux par activité parente (${summary.parentRollups.length})`,
+            className: 'today-parent-rollups-details',
+            behaviorTarget: 'today-parent-rollups-toggle',
+          });
           const rollupBlock = node('div', 'today-parent-rollups');
           rollupBlock.dataset.todayParentRollups = 'true';
-          rollupBlock.appendChild(node('div', 'today-parent-rollups-title', 'Totaux par activité parente'));
           for (const parent of summary.parentRollups) {
             const pRow = node('div', 'today-parent-rollup-row');
             pRow.dataset.todayParentRollup = parent.name;
@@ -4214,7 +4285,8 @@ export function createUI({
             pRow.append(pLeft, pRight);
             rollupBlock.appendChild(pRow);
           }
-          listEl.appendChild(rollupBlock);
+          rollupBody.appendChild(rollupBlock);
+          listEl.appendChild(rollupDetails);
         }
       } else if (todaySummaryView === 'agenda' || todaySummaryView === 'gantt') {
         const agendaWrap = node('div', 'today-agenda-host');
@@ -4266,7 +4338,11 @@ export function createUI({
             item.appUsage ? 'Temps actif app' : null,
           ].filter(Boolean);
           infoCol.append(nameLine, node('div', 'today-activity-meta', detailParts.join(' · ')));
-          const timelineContent = renderActivityContentPreview(item, {
+          const timelineContent = renderActivityContentPreview({
+            content: item.content || '',
+            startContent: '',
+            endContent: '',
+          }, {
             className: 'today-activity-content-preview activity-content-preview',
           });
           if (timelineContent) infoCol.appendChild(timelineContent);
@@ -4323,12 +4399,17 @@ export function createUI({
     const activeSecs = Math.floor(Math.max(0, Number(session?.activeMs) || 0) / 1000);
     const todaySecs = computeTodayAppUsageSeconds(state.entries, cfg, session, today());
 
-    const c = node('section', `card app-usage-card ${cfg.enabled ? 'is-enabled' : 'is-disabled'}`);
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'app-usage-card',
+      title: 'Temps actif sur l’application',
+      badgeText: cfg.enabled ? clock(todaySecs) : 'Désactivé',
+      className: `app-usage-card ${cfg.enabled ? 'is-enabled' : 'is-disabled'}`,
+      behaviorTarget: 'app-usage-card-toggle',
+    });
     c.dataset.appUsageCard = 'true';
 
     const header = node('div', 'app-usage-header');
     const titleWrap = node('div', 'app-usage-title-wrap');
-    titleWrap.appendChild(node('h2', 'card-title', 'Temps actif sur l’application'));
     titleWrap.appendChild(
       node(
         'p',
@@ -4349,7 +4430,7 @@ export function createUI({
     toggleLabel.append(toggleCb, node('span', 'app-usage-toggle-text', cfg.enabled ? 'Actif' : 'Désactivé'));
 
     header.append(titleWrap, toggleLabel);
-    c.appendChild(header);
+    cardBody.appendChild(header);
 
     if (!cfg.enabled) {
       const offMeta = node('div', 'app-usage-disabled-summary');
@@ -4357,7 +4438,7 @@ export function createUI({
         node('span', 'muted', 'Aujourd’hui enregistré : '),
         node('strong', 'app-usage-today-value', clock(todaySecs))
       );
-      c.appendChild(offMeta);
+      cardBody.appendChild(offMeta);
       return c;
     }
 
@@ -4390,7 +4471,7 @@ export function createUI({
     const clockEl = node('div', 'app-usage-clock', clock(activeSecs));
     clockEl.dataset.appUsageClock = 'true';
     body.append(infoCol, clockEl);
-    c.appendChild(body);
+    cardBody.appendChild(body);
 
     const actions = node('div', 'app-usage-actions');
     const commitBtn = button('✓ Enregistrer maintenant', 'small primary', 'app-usage-commit');
@@ -4405,7 +4486,7 @@ export function createUI({
     pauseBtn.onclick = () => handleToggleAppUsagePause();
 
     actions.append(commitBtn, pauseBtn);
-    c.appendChild(actions);
+    cardBody.appendChild(actions);
 
     const details = document.createElement('details');
     details.className = 'app-usage-config-details';
@@ -4524,7 +4605,7 @@ export function createUI({
 
     configForm.append(gridRow, autoLeaveLabel, saveRow);
     details.append(summary, configForm);
-    c.appendChild(details);
+    cardBody.appendChild(details);
     return c;
   }
 
@@ -4573,7 +4654,6 @@ export function createUI({
     parallelModeBtn.textContent = '⏳ En parallèle';
 
     modeBar.append(normalModeBtn, pauseModeBtn, parallelModeBtn);
-    c.appendChild(modeBar);
 
     const inputRow = node('div', 'activity-search-input-row');
     const searchInput = document.createElement('input');
@@ -4650,11 +4730,18 @@ export function createUI({
     asyncOptionsWrap.append(minsLabel, minsInput, presetsGroup);
 
     subBar.append(delayBarWrap, asyncOptionsWrap);
-    c.appendChild(subBar);
 
     const quickChipsWrap = node('div', 'activity-search-quick-chips');
     quickChipsWrap.dataset.searchQuickChips = 'true';
-    c.appendChild(quickChipsWrap);
+
+    const { details: searchOptionsDetails, body: searchOptionsBody } = createCollapsibleSubpanel({
+      key: 'search-options',
+      summaryText: 'Modes, retard & raccourcis',
+      className: 'activity-search-options-details',
+      behaviorTarget: 'search-options-toggle',
+    });
+    searchOptionsBody.append(modeBar, subBar, quickChipsWrap);
+    c.appendChild(searchOptionsDetails);
 
     const resultsList = node('div', 'activity-search-results');
     resultsList.dataset.activitySearchResults = 'true';
@@ -4828,7 +4915,11 @@ export function createUI({
         if (item.avgDurationMins) metaParts.push(`~${formatDuration(item.avgDurationMins)}`);
         const metaEl = node('div', 'activity-search-result-meta', metaParts.join(' · '));
         main.append(titleRow, metaEl);
-        const searchContentPreview = renderActivityContentPreview(item, {
+        const searchContentPreview = renderActivityContentPreview({
+          content: item.content || '',
+          startContent: '',
+          endContent: '',
+        }, {
           className: 'entry-meta activity-content-preview activity-search-content-preview',
         });
         if (searchContentPreview) main.appendChild(searchContentPreview);
@@ -5038,12 +5129,18 @@ export function createUI({
   }
 
   function templatesCard() {
-    const c = node('section', 'card templates-card');
+    const templates = Array.isArray(state.activityTemplates) ? state.activityTemplates : [];
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'templates-card',
+      title: 'Gabarits d’activité',
+      badgeText: templates.length ? String(templates.length) : '',
+      className: 'templates-card',
+      behaviorTarget: 'templates-card-toggle',
+    });
     c.dataset.templatesCard = 'true';
 
     const headerRow = node('div', 'templates-card-header');
     const titleGroup = node('div', 'templates-card-title-group');
-    titleGroup.appendChild(node('h2', 'card-title', 'Gabarits d’activité'));
     titleGroup.appendChild(node('span', 'muted templates-card-subtitle', 'Enchaînements de chronos, d’activités ou de sous-gabarits'));
 
     const headerActions = node('div', 'templates-card-header-actions');
@@ -5054,11 +5151,10 @@ export function createUI({
     headerActions.append(createBtn, historyBtn);
 
     headerRow.append(titleGroup, headerActions);
-    c.appendChild(headerRow);
+    cardBody.appendChild(headerRow);
 
-    const templates = Array.isArray(state.activityTemplates) ? state.activityTemplates : [];
     if (!templates.length) {
-      c.appendChild(
+      cardBody.appendChild(
         node(
           'p',
           'muted templates-empty-note',
@@ -5134,7 +5230,7 @@ export function createUI({
       list.appendChild(row);
     }
 
-    c.appendChild(list);
+    cardBody.appendChild(list);
     return c;
   }
 
@@ -5149,10 +5245,17 @@ export function createUI({
   function entryCard() {
     const isEditing = Boolean(state.editingEntryId);
     const old = state.entries.find(e => e.id === state.editingEntryId);
-    const c = card(isEditing ? 'Modifier une entrée' : 'Saisie manuelle');
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'entry-manual',
+      title: isEditing ? 'Modifier une entrée' : 'Saisie manuelle',
+      badgeText: isEditing ? 'Édition' : 'Optionnel',
+      className: 'entry-manual-card',
+      behaviorTarget: 'entry-manual-toggle',
+      forceOpen: isEditing,
+    });
 
     if (!isEditing) {
-      c.appendChild(
+      cardBody.appendChild(
         node('p', 'muted entry-manual-subtitle', 'Enregistrez une session passée avec horaires, durée ou position.')
       );
     }
@@ -5251,6 +5354,12 @@ export function createUI({
 
     // Manual fields (date, start, end)
     const manualFieldsWrap = node('div', 'manual-entry-fields');
+    const { details: advancedOptionsDetails, body: advancedOptionsBody } = createCollapsibleSubpanel({
+      key: 'entry-advanced-options',
+      summaryText: 'Options avancées (ancrage, durée auto, GPS, parallèle)',
+      className: 'entry-advanced-details',
+      behaviorTarget: 'entry-advanced-toggle',
+    });
     const chronologicalRefs = sortEntriesChronologically(state.entries, {
       descending: true,
       excludeId: old?.id || null,
@@ -5302,7 +5411,7 @@ export function createUI({
         }
       };
       anchorRow.append(anchorLabel, anchorSelect);
-      manualFieldsWrap.appendChild(anchorRow);
+      advancedOptionsBody.appendChild(anchorRow);
     }
     const lastChrono = getChronologicalLastEntry(state.entries, {
       excludeId: old?.id || null,
@@ -5444,7 +5553,7 @@ export function createUI({
     durationSummaryRow.append(durationSummaryText, quickUseEstimateBtn);
 
     durationPanel.append(durationTabs, manualInputRow, directionRow, durationSummaryRow);
-    manualFieldsWrap.appendChild(durationPanel);
+    advancedOptionsBody.appendChild(durationPanel);
 
     const getCurrentEstimate = () => estimateActivityDuration({
       entries: state.entries,
@@ -5721,7 +5830,10 @@ export function createUI({
           anchorHintEl.hidden = true;
         }
       };
-      manualFieldsWrap.appendChild(chainRow);
+      manualFieldsWrap.appendChild(anchorHintEl);
+      advancedOptionsBody.appendChild(chainRow);
+    } else {
+      manualFieldsWrap.appendChild(anchorHintEl);
     }
 
     if (chronologicalRefs.length > 0) {
@@ -5827,10 +5939,8 @@ export function createUI({
 
       syncAnchorButtons();
       anchorActions.append(endAsStartBtn, startAsEndBtn);
-      anchorBlock.append(anchorLabel, anchorSelect, anchorActions, anchorHintEl);
-      manualFieldsWrap.appendChild(anchorBlock);
-    } else if (!isEditing) {
-      manualFieldsWrap.appendChild(anchorHintEl);
+      anchorBlock.append(anchorLabel, anchorSelect, anchorActions);
+      advancedOptionsBody.appendChild(anchorBlock);
     }
 
     if (manualLocationEditingId !== targetEditingId) {
@@ -5913,7 +6023,7 @@ export function createUI({
       return geoRow;
     };
 
-    manualFieldsWrap.appendChild(
+    advancedOptionsBody.appendChild(
       buildManualGeoControl({
         labelPrefix: 'Position départ',
         loc: activeManualStartLoc,
@@ -5923,7 +6033,7 @@ export function createUI({
         onCleared: () => { manualStartLocationOverride = null; },
       })
     );
-    manualFieldsWrap.appendChild(
+    advancedOptionsBody.appendChild(
       buildManualGeoControl({
         labelPrefix: 'Position arrêt',
         loc: activeManualEndLoc,
@@ -5978,7 +6088,8 @@ export function createUI({
 
     parallelDetails.append(parallelFieldWrap, parallelCustomWrap, parallelHintEl);
     parallelBlock.append(parallelToggleLabel, parallelDetails);
-    manualFieldsWrap.appendChild(parallelBlock);
+    advancedOptionsBody.appendChild(parallelBlock);
+    manualFieldsWrap.appendChild(advancedOptionsDetails);
 
     let parallelInitializedFromOld = false;
     const syncParallelSelectionUi = () => {
@@ -6138,9 +6249,11 @@ export function createUI({
     // Optional Permanent / Start & End Content
     const contentDetails = document.createElement('details');
     contentDetails.className = 'entry-content-details';
-    if (old?.content || old?.startContent || old?.endContent) {
-      contentDetails.open = true;
-    }
+    contentDetails.open = expandedPanels.has('entry-content-details');
+    contentDetails.ontoggle = () => {
+      if (contentDetails.open) expandedPanels.add('entry-content-details');
+      else expandedPanels.delete('entry-content-details');
+    };
     const contentSummary = document.createElement('summary');
     contentSummary.className = 'entry-content-summary';
     contentSummary.textContent = 'Contenu permanent / début / fin (optionnel)';
@@ -6410,7 +6523,7 @@ export function createUI({
       rerender();
     };
 
-    c.appendChild(form);
+    cardBody.appendChild(form);
     return c;
   }
 
@@ -6504,7 +6617,13 @@ export function createUI({
   }
 
   function activitiesCard() {
-    const c = card('Activités enregistrées');
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'activities-card',
+      title: 'Activités enregistrées',
+      badgeText: String(state.activities.length),
+      className: 'activities-card',
+      behaviorTarget: 'activities-card-toggle',
+    });
     const actionRow = node('div', 'action-row');
     const add = button('Ajouter une activité', 'secondary', 'activity-add-open');
     add.onclick = () => {
@@ -6521,8 +6640,14 @@ export function createUI({
     mergeActivitiesBtn.onclick = () => openMergeModal({ mode: 'activities' });
 
     actionRow.append(add, mergeActivitiesBtn);
-    c.appendChild(actionRow);
+    cardBody.appendChild(actionRow);
 
+    const { details: filtersDetails, body: filtersDetailsBody } = createCollapsibleSubpanel({
+      key: 'activities-filters',
+      summaryText: 'Filtres, tri & retard au démarrage',
+      className: 'activities-filters-details',
+      behaviorTarget: 'activities-filters-toggle',
+    });
     const filtersBar = node('div', 'activities-filters-bar');
     filtersBar.dataset.activitiesFilters = 'true';
 
@@ -6645,12 +6770,14 @@ export function createUI({
     filterMetaRow.append(summarySpan, resetFiltersBtn);
 
     filtersBar.append(filterInput, filterSelectsGrid, filterMetaRow);
-    c.appendChild(filtersBar);
-
-    c.appendChild(renderDelayShortcutBar({ title: 'Retard au démarrage', compact: true }));
+    filtersDetailsBody.append(
+      filtersBar,
+      renderDelayShortcutBar({ title: 'Retard au démarrage', compact: true })
+    );
+    cardBody.appendChild(filtersDetails);
 
     const listHost = node('div', 'activities-list-host');
-    c.appendChild(listHost);
+    cardBody.appendChild(listHost);
 
     const renderActivitiesList = () => {
       listHost.replaceChildren();
@@ -7047,9 +7174,15 @@ export function createUI({
   function entriesCard() {
     const todayStr = today();
     const todayEntriesCount = state.entries.filter(e => e.date === todayStr || (e.endDate && e.endDate === todayStr)).length;
-    const c = card('Toutes les entrées (Filtres & Historique)');
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'entries-card',
+      title: 'Toutes les entrées (Filtres & Historique)',
+      badgeText: state.entries.length ? String(state.entries.length) : '',
+      className: 'entries-card',
+      behaviorTarget: 'entries-card-toggle',
+    });
     if (!state.entries.length) {
-      c.appendChild(node('p', 'empty', 'Aucune session enregistrée.'));
+      cardBody.appendChild(node('p', 'empty', 'Aucune session enregistrée.'));
       return c;
     }
 
@@ -7122,7 +7255,6 @@ export function createUI({
     rebuildActivitySelectOptions();
 
     searchRow.append(searchInput, catSelect, actSelect);
-    c.appendChild(searchRow);
 
     const filterRow = node('div', 'entries-filter-bar');
     const toggleWrap = node('div', 'entry-mode-toggle entries-filter-toggle');
@@ -7153,13 +7285,21 @@ export function createUI({
     filterActions.append(summarySpan, selectAllBtn, resetBtn);
 
     filterRow.append(toggleWrap, filterActions);
-    c.appendChild(filterRow);
+
+    const { details: entriesFiltersDetails, body: entriesFiltersBody } = createCollapsibleSubpanel({
+      key: 'entries-filters',
+      summaryText: 'Filtres & recherche',
+      className: 'entries-filters-details',
+      behaviorTarget: 'entries-filters-toggle',
+    });
+    entriesFiltersBody.append(searchRow, filterRow);
+    cardBody.appendChild(entriesFiltersDetails);
 
     const bulkBarHost = node('div', 'entries-bulk-bar-host');
-    c.appendChild(bulkBarHost);
+    cardBody.appendChild(bulkBarHost);
 
     const listHost = node('div', 'entries-list-host');
-    c.appendChild(listHost);
+    cardBody.appendChild(listHost);
 
     function getFilteredAndVisible() {
       const filteredAll = filterEntriesForList({
@@ -7411,8 +7551,8 @@ export function createUI({
         });
         const entryContentNote = renderActivityContentPreview({
           content: e.content || matchedSavedForEntry?.content || '',
-          startContent: e.startContent || matchedSavedForEntry?.startContent || '',
-          endContent: e.endContent || matchedSavedForEntry?.endContent || '',
+          startContent: '',
+          endContent: '',
         }, {
           className: 'entry-meta entry-content-note activity-content-preview',
         });
@@ -7448,14 +7588,25 @@ export function createUI({
         const rowActions = node('div', 'entry-row-actions');
         const bounds = resolveEntryTimeBounds(e);
         const canSplit = bounds.valid && bounds.totalMins >= 2;
-        const splitBtn = button('Couper', 'small secondary', 'entry-split');
+        const splitBtn = iconActionButton({
+          svgMarkup: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>',
+          ariaLabel: 'Couper',
+          title: canSplit
+            ? 'Couper cette session en deux activités'
+            : 'Session trop courte pour être coupée (minimum 2 minutes)',
+          kind: 'small secondary',
+          behaviorTarget: 'entry-split',
+        });
         splitBtn.disabled = !canSplit;
-        splitBtn.title = canSplit
-          ? 'Couper cette session en deux activités'
-          : 'Session trop courte pour être coupée (minimum 2 minutes)';
         splitBtn.onclick = () => openEntrySplitModal(e.id);
 
-        const edit = button('Modifier', 'small', 'entry-edit');
+        const edit = iconActionButton({
+          svgMarkup: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+          ariaLabel: 'Modifier',
+          title: 'Modifier cette entrée',
+          kind: 'small secondary',
+          behaviorTarget: 'entry-edit',
+        });
         edit.onclick = () => {
           routeManager.navigate('entry');
           state.editingEntryId = e.id;
@@ -7463,7 +7614,13 @@ export function createUI({
           root.querySelector('.entry-form')?.scrollIntoView?.({ behavior: 'smooth' });
         };
 
-        const del = button('Supprimer', 'small danger', 'entry-delete');
+        const del = iconActionButton({
+          svgMarkup: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>',
+          ariaLabel: 'Supprimer',
+          title: 'Supprimer cette entrée',
+          kind: 'small danger',
+          behaviorTarget: 'entry-delete',
+        });
         del.onclick = async () => {
           recordUndoCheckpoint(`Suppression « ${e.activity} »`);
           const trashRec = recordDeletedItem({ kind: TRASH_ITEM_KINDS.ENTRY, item: e });
@@ -8027,7 +8184,14 @@ export function createUI({
       quickControls.appendChild(grainField);
     }
 
-    c.appendChild(quickControls);
+    const { details: quickControlsDetails, body: quickControlsBody } = createCollapsibleSubpanel({
+      key: `widget-controls-${widget.id}`,
+      summaryText: 'Options du graphique',
+      className: 'dashboard-chart-controls-details',
+      behaviorTarget: `widget-controls-toggle-${widget.id}`,
+    });
+    quickControlsBody.appendChild(quickControls);
+    c.appendChild(quickControlsDetails);
 
     const customizeStrip = renderWidgetCustomizeStrip(widget, config, widget.title);
     if (customizeStrip) c.appendChild(customizeStrip);
@@ -8710,17 +8874,27 @@ export function createUI({
    * et les hypothèses comportementales locales (utilisation de TimeTracker).
    */
   function insightsCard() {
-    const c = card('Observations & Suggestions personnalisées');
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'insights-card',
+      title: 'Observations & Suggestions personnalisées',
+      className: 'insights-card',
+      behaviorTarget: 'insights-card-toggle',
+    });
     c.dataset.insightsCard = 'true';
 
     // -------------------------------------------------------------------------
     // Section A : Habitudes personnelles (moteur métier local)
     // -------------------------------------------------------------------------
+    const { details: personalDetails, body: personalBody } = createCollapsibleSubpanel({
+      key: 'insights-business',
+      summaryText: 'Habitudes personnelles',
+      className: 'insights-section-details',
+      behaviorTarget: 'insights-business-toggle',
+    });
+    personalDetails.dataset.insightsSection = 'business';
     const personalSection = node('div', 'insights-section');
-    personalSection.dataset.insightsSection = 'business';
     const personalHeader = node('div', 'insights-section__header');
     personalHeader.append(
-      node('h3', 'insights-section__title', 'Habitudes personnelles'),
       node('span', 'insights-section__subtitle', 'Données métier locales : sessions, horaires, catégories')
     );
     personalSection.appendChild(personalHeader);
@@ -8773,17 +8947,23 @@ export function createUI({
       personalList.appendChild(box);
     }
     personalSection.appendChild(personalList);
-    c.appendChild(personalSection);
+    personalBody.appendChild(personalSection);
+    cardBody.appendChild(personalDetails);
 
     // -------------------------------------------------------------------------
     // Section B : Utilisation de TimeTracker (moteur comportemental local)
     // -------------------------------------------------------------------------
+    const { details: behaviorDetails, body: behaviorBody } = createCollapsibleSubpanel({
+      key: 'insights-behavior',
+      summaryText: 'Utilisation de TimeTracker (100 % local)',
+      className: 'insights-section-details',
+      behaviorTarget: 'insights-behavior-toggle',
+    });
+    behaviorDetails.dataset.insightsSection = 'behavior';
     const behaviorSection = node('div', 'insights-section');
-    behaviorSection.dataset.insightsSection = 'behavior';
     const behaviorHeader = node('div', 'insights-section__header');
     const behaviorTitleWrap = node('div', 'insights-section__title-row');
     behaviorTitleWrap.append(
-      node('h3', 'insights-section__title', 'Utilisation de TimeTracker'),
       node('span', 'insights-privacy-pill', '100 % local · jamais transmis')
     );
     behaviorHeader.append(
@@ -8885,7 +9065,8 @@ export function createUI({
     }
 
     behaviorSection.appendChild(behaviorList);
-    c.appendChild(behaviorSection);
+    behaviorBody.appendChild(behaviorSection);
+    cardBody.appendChild(behaviorDetails);
     return c;
   }
 
@@ -9060,6 +9241,43 @@ export function createUI({
       }
       rerender();
     };
+
+    if (m.type === 'timer-end-prompt') {
+      const box = node('div', 'modal-box timer-end-prompt-modal');
+      box.dataset.timerEndPromptModal = 'true';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', `Fin de ${m.activity || 'l’activité'}`);
+      const head = node('div', 'modal-head');
+      head.appendChild(node('h2', 'card-title', `Fin de « ${m.activity || 'Activité'} » · À lire / dire`));
+      const close = button('×', 'modal-close', 'modal-close');
+      close.onclick = closeModal;
+      head.appendChild(close);
+      box.appendChild(head);
+
+      const contentBox = node('div', 'timer-end-prompt-card');
+      contentBox.appendChild(node('div', 'timer-content-block-text', m.endContent || ''));
+      box.appendChild(contentBox);
+
+      const actions = node('div', 'action-row');
+      const okBtn = button('Compris', 'primary', 'timer-end-prompt-modal-close');
+      okBtn.onclick = () => {
+        lastCompletedEndPrompt = null;
+        closeModal();
+      };
+      const openChronoBtn = button('Ouvrir Chrono', 'secondary', 'timer-end-prompt-open-chrono');
+      openChronoBtn.onclick = () => {
+        state.modal = null;
+        routeManager.navigate('entry');
+        rerender();
+      };
+      actions.append(okBtn, openChronoBtn);
+      box.appendChild(actions);
+
+      overlay.appendChild(box);
+      isolateModalEvents(overlay, box, { onBackdropClose: closeModal });
+      return overlay;
+    }
 
     if (m.type === 'confirm-abandon-timer') {
       const box = node('div', 'modal-box confirm-abandon-modal');
@@ -10039,7 +10257,12 @@ export function createUI({
   }
 
   function dataCard() {
-    const c = card('Gestion des données');
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'data-card',
+      title: 'Gestion des données',
+      className: 'data-card',
+      behaviorTarget: 'data-card-toggle',
+    });
     const row = node('div', 'action-row');
     const exp = button('Exporter les données', undefined, 'data-export');
     const imp = button('Importer un fichier', undefined, 'data-import');
@@ -10064,9 +10287,9 @@ export function createUI({
       row.appendChild(clearGeo);
     }
 
-    c.appendChild(row);
+    cardBody.appendChild(row);
     if (lastExportMeta?.locationLabel) {
-      c.appendChild(
+      cardBody.appendChild(
         node(
           'p',
           'muted data-last-export-note',
@@ -10074,7 +10297,7 @@ export function createUI({
         )
       );
     }
-    c.appendChild(renderGeoOptInControl());
+    cardBody.appendChild(renderGeoOptInControl());
 
     const appUsageDataRow = node('div', 'geo-consent-row app-usage-data-row');
     appUsageDataRow.dataset.appUsageDataControl = 'true';
@@ -10092,7 +10315,7 @@ export function createUI({
     );
     appUsageDataLabel.append(appUsageDataCb, appUsageDataText);
     appUsageDataRow.appendChild(appUsageDataLabel);
-    c.appendChild(appUsageDataRow);
+    cardBody.appendChild(appUsageDataRow);
     return c;
   }
 
@@ -10104,13 +10327,18 @@ export function createUI({
   };
 
   function trashCard() {
-    const c = node('section', 'card trash-card');
+    const items = Array.isArray(state.deletedItems) ? state.deletedItems : [];
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'trash-card',
+      title: 'Corbeille & Restauration',
+      badgeText: items.length ? String(items.length) : '',
+      className: 'trash-card',
+      behaviorTarget: 'trash-card-toggle',
+    });
     c.dataset.trashCard = 'true';
 
-    const items = Array.isArray(state.deletedItems) ? state.deletedItems : [];
     const headerRow = node('div', 'trash-card-header');
     const titleGroup = node('div', 'trash-card-title-group');
-    titleGroup.appendChild(node('h2', 'card-title', 'Corbeille & Restauration'));
     titleGroup.appendChild(
       node(
         'span',
@@ -10127,10 +10355,10 @@ export function createUI({
       emptyBtn.onclick = handleEmptyTrash;
       headerRow.appendChild(emptyBtn);
     }
-    c.appendChild(headerRow);
+    cardBody.appendChild(headerRow);
 
     if (!items.length) {
-      c.appendChild(
+      cardBody.appendChild(
         node(
           'p',
           'empty',
@@ -10173,20 +10401,27 @@ export function createUI({
       kindTabs.appendChild(btn);
     }
     filterBar.append(searchInput, kindTabs);
-    c.appendChild(filterBar);
 
     const selectionStrip = node('div', 'trash-selection-strip');
     const trashMetaText = node('span', 'muted trash-filtered-count', '');
     const trashSelectAllBtn = button('Tout sélectionner', 'small secondary', 'trash-select-all');
     const trashResetBtn = button('Réinitialiser', 'small secondary', 'trash-filter-reset');
     selectionStrip.append(trashMetaText, trashSelectAllBtn, trashResetBtn);
-    c.appendChild(selectionStrip);
+
+    const { details: trashFiltersDetails, body: trashFiltersBody } = createCollapsibleSubpanel({
+      key: 'trash-filters',
+      summaryText: 'Filtres & sélection',
+      className: 'trash-filters-details',
+      behaviorTarget: 'trash-filters-toggle',
+    });
+    trashFiltersBody.append(filterBar, selectionStrip);
+    cardBody.appendChild(trashFiltersDetails);
 
     const trashBulkHost = node('div', 'trash-bulk-bar-host');
-    c.appendChild(trashBulkHost);
+    cardBody.appendChild(trashBulkHost);
 
     const list = node('div', 'trash-list');
-    c.appendChild(list);
+    cardBody.appendChild(list);
 
     function renderTrashBulkBar(filteredItems) {
       trashBulkHost.replaceChildren();
@@ -10340,7 +10575,12 @@ export function createUI({
   }
 
   function syncCard() {
-    const c = card('Synchronisation multi-appareils');
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'sync-card',
+      title: 'Synchronisation multi-appareils',
+      className: 'sync-card',
+      behaviorTarget: 'sync-card-toggle',
+    });
     const meta = getSyncMeta();
     const p2pSnap = p2pManager.getSnapshot();
 
@@ -10368,12 +10608,12 @@ export function createUI({
     };
 
     tabs.append(driveTabBtn, p2pTabBtn);
-    c.appendChild(tabs);
+    cardBody.appendChild(tabs);
 
     if (syncPanelTab === 'drive') {
-      c.appendChild(renderDriveSyncPanel(meta));
+      cardBody.appendChild(renderDriveSyncPanel(meta));
     } else {
-      c.appendChild(renderP2PSyncPanel(meta, p2pSnap));
+      cardBody.appendChild(renderP2PSyncPanel(meta, p2pSnap));
     }
 
     return c;
@@ -10666,8 +10906,13 @@ export function createUI({
   }
 
   function accountCard() {
-    const c = card('Compte & Authentification');
-    c.appendChild(accountSectionContent());
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'account-card',
+      title: 'Compte & Authentification',
+      className: 'account-card',
+      behaviorTarget: 'account-card-toggle',
+    });
+    cardBody.appendChild(accountSectionContent());
     return c;
   }
 
@@ -10705,7 +10950,12 @@ export function createUI({
   }
 
   function mobileAppCard() {
-    const c = card('Application mobile');
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'mobile-app-card',
+      title: 'Application mobile',
+      className: 'mobile-app-card',
+      behaviorTarget: 'mobile-app-card-toggle',
+    });
     const snap = pwaController.getSnapshot();
     const { isWebBrowser, isPwaReady } = resolvePwaBrowserStatus(snap);
     const wrap = node('div', 'mobile-app-panel');
@@ -10760,17 +11010,22 @@ export function createUI({
       wrap.appendChild(installBtn);
     }
 
-    c.appendChild(wrap);
+    cardBody.appendChild(wrap);
     return c;
   }
 
   function quickTilesCard() {
-    const c = card('Tuiles Android & Écran verrouillé');
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'quick-tiles-card',
+      title: 'Tuiles Android & Écran verrouillé',
+      className: 'quick-tiles-card',
+      behaviorTarget: 'quick-tiles-card-toggle',
+    });
     c.id = 'quick-tiles-card';
     c.dataset.quickTilesCard = 'true';
 
     if (!isWidgetPageAvailable('tiles', getPageVisibilityEnv())) {
-      c.appendChild(
+      cardBody.appendChild(
         node(
           'p',
           'muted sync-desc',
@@ -10806,9 +11061,9 @@ export function createUI({
     statusRow.appendChild(
       node('span', 'quick-tiles-count-pill', `${configuredCount} / ${config.slots.length} tuiles associées`)
     );
-    c.appendChild(statusRow);
+    cardBody.appendChild(statusRow);
 
-    c.appendChild(
+    cardBody.appendChild(
       node(
         'p',
         'muted sync-desc',
@@ -10841,7 +11096,7 @@ export function createUI({
       createActBtn.onclick = () => openActivityCreateModal();
       toolbar.appendChild(createActBtn);
     }
-    c.appendChild(toolbar);
+    cardBody.appendChild(toolbar);
 
     const lockLabel = document.createElement('label');
     lockLabel.className = 'sync-auto-toggle quick-tiles-lock-toggle';
@@ -10859,7 +11114,7 @@ export function createUI({
       );
     };
     lockLabel.append(lockCheck, document.createTextNode(' Autoriser démarrage / arrêt depuis l’écran verrouillé'));
-    c.appendChild(lockLabel);
+    cardBody.appendChild(lockLabel);
 
     if (quickTilesCapabilities.supported && quickTilesCapabilities.lockScreenChronoSupported) {
       const notifRow = node('div', 'quick-tiles-notif-row');
@@ -10887,7 +11142,7 @@ export function createUI({
         };
         notifRow.appendChild(notifBtn);
       }
-      c.appendChild(notifRow);
+      cardBody.appendChild(notifRow);
     }
 
     const slotsList = node('div', 'quick-tiles-slots-list');
@@ -11000,9 +11255,9 @@ export function createUI({
       slotsList.appendChild(row);
     }
 
-    c.appendChild(slotsList);
+    cardBody.appendChild(slotsList);
 
-    c.appendChild(
+    cardBody.appendChild(
       node(
         'p',
         'muted quick-tiles-picker-note',
@@ -11577,52 +11832,79 @@ export function createUI({
     const list = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
     const target = timerId ? list.find(item => item.id === timerId) : list[0];
     if (!target) return false;
-    recordUndoCheckpoint(`Fin du chrono en pause « ${target.activity} »`);
-    const nowTs = Date.now();
-    const end = nowTime();
-    const endDate = target.date === today() ? target.date : today();
-    const activeMs = getTimerActiveMs(target, nowTs);
-    const durationMinutes = elapsedMinutes(target, nowTs);
-    const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
-    const startLocation = normalizeLocation(target.startLocation ?? target.location);
-    const resolvedContents = resolveActivityContentPair(target.activity, target.categoryId ?? target.cat);
-    const entry = createTimeEntry({
-      id: crypto.randomUUID(),
-      activity: target.activity,
-      categoryId: target.categoryId ?? target.cat,
-      date: target.date,
-      start: target.startTime,
-      end,
-      endDate,
-      mins: durationMinutes,
-      durationSecs,
-      viaTimer: true,
-      startLocation,
-      content: (typeof target.content === 'string' && target.content.trim()) ? target.content.trim() : resolvedContents.content,
-      startContent: (typeof target.startContent === 'string' && target.startContent.trim()) ? target.startContent.trim() : resolvedContents.startContent,
-      endContent: (typeof target.endContent === 'string' && target.endContent.trim()) ? target.endContent.trim() : resolvedContents.endContent,
-    });
-    state.pausedTimers = list.filter(item => item !== target);
-    state.entries = [entry, ...state.entries];
-    const actIdx = state.activities.findIndex(a => (a.label || a.activity) === target.activity);
-    if (actIdx >= 0) {
-      const usedAtIso = new Date(nowTs).toISOString();
-      state.activities = state.activities.map((a, idx) =>
-        idx === actIdx
-          ? { ...a, useCount: (a.useCount || 0) + 1, lastUsedAt: usedAtIso }
-          : a
+    const stopKey = target.id || `paused:${target.activity}:${target.startTs}`;
+    if (stoppingTimerIds.has(stopKey)) return false;
+    stoppingTimerIds.add(stopKey);
+    try {
+      recordUndoCheckpoint(`Fin du chrono en pause « ${target.activity} »`);
+      const nowTs = Date.now();
+      const end = nowTime();
+      const endDate = target.date === today() ? target.date : today();
+      const activeMs = getTimerActiveMs(target, nowTs);
+      const durationMinutes = elapsedMinutes(target, nowTs);
+      const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
+      const startLocation = normalizeLocation(target.startLocation ?? target.location);
+      const resolvedContents = resolveActivityContentPair(target.activity, target.categoryId ?? target.cat);
+      const entry = createTimeEntry({
+        id: crypto.randomUUID(),
+        activity: target.activity,
+        categoryId: target.categoryId ?? target.cat,
+        date: target.date,
+        start: target.startTime,
+        end,
+        endDate,
+        mins: durationMinutes,
+        durationSecs,
+        viaTimer: true,
+        startLocation,
+        content: (typeof target.content === 'string' && target.content.trim()) ? target.content.trim() : resolvedContents.content,
+        startContent: (typeof target.startContent === 'string' && target.startContent.trim()) ? target.startContent.trim() : resolvedContents.startContent,
+        endContent: (typeof target.endContent === 'string' && target.endContent.trim()) ? target.endContent.trim() : resolvedContents.endContent,
+      });
+      const completedEndContent = entry.endContent || '';
+      lastCompletedEndPrompt = completedEndContent
+        ? {
+            activity: target.activity,
+            endContent: completedEndContent,
+            durationMinutes,
+          }
+        : null;
+      state.pausedTimers = list.filter(item => item !== target);
+      state.entries = [entry, ...state.entries];
+      const actIdx = state.activities.findIndex(a => (a.label || a.activity) === target.activity);
+      if (actIdx >= 0) {
+        const usedAtIso = new Date(nowTs).toISOString();
+        state.activities = state.activities.map((a, idx) =>
+          idx === actIdx
+            ? { ...a, useCount: (a.useCount || 0) + 1, lastUsedAt: usedAtIso }
+            : a
+        );
+      }
+      if (completedEndContent && state.tab !== 'entry' && !state.modal) {
+        state.modal = {
+          type: 'timer-end-prompt',
+          activity: target.activity,
+          endContent: completedEndContent,
+          durationMinutes,
+        };
+      }
+      if (state.geoTrackingEnabled && entry.id) {
+        captureEntryEndLocationAsync(entry.id);
+      }
+      rerender();
+      const saved = await persistSafelyForAction('timer');
+      if (!saved) {
+        rerender();
+        return false;
+      }
+      errorManager.notifySuccess(
+        `Session « ${target.activity} » enregistrée (${formatDuration(durationMinutes, { durationSecs })}).`
       );
+      rerender();
+      return true;
+    } finally {
+      stoppingTimerIds.delete(stopKey);
     }
-    if (state.geoTrackingEnabled && entry.id) {
-      captureEntryEndLocationAsync(entry.id);
-    }
-    const saved = await persistSafelyForAction('timer');
-    if (!saved) return false;
-    errorManager.notifySuccess(
-      `Session « ${target.activity} » enregistrée (${formatDuration(durationMinutes, { durationSecs })}).`
-    );
-    rerender();
-    return true;
   }
 
   async function discardPausedTimer(timerId) {
@@ -11870,68 +12152,89 @@ export function createUI({
   async function stopTimer(options = {}) {
     const t = state.activeTimer;
     if (!t) return false;
-    recordUndoCheckpoint(`Arrêt « ${t.activity} »`);
-    const nowTs = Date.now();
-    const recorded = recordRunningTimerIntoEntries(nowTs, nowTime());
-    const completedEndContent = recorded?.entry?.endContent
-      || (typeof t.endContent === 'string' ? t.endContent.trim() : '')
-      || resolveActivityContentPair(t.activity, t.categoryId ?? t.cat).endContent;
-    lastCompletedEndPrompt = completedEndContent
-      ? {
+    const stopKey = t.id || `active:${t.activity}:${t.startTs}`;
+    if (stoppingTimerIds.has(stopKey)) return false;
+    stoppingTimerIds.add(stopKey);
+    try {
+      recordUndoCheckpoint(`Arrêt « ${t.activity} »`);
+      const nowTs = Date.now();
+      const recorded = recordRunningTimerIntoEntries(nowTs, nowTime());
+      const completedEndContent = recorded?.entry?.endContent
+        || (typeof t.endContent === 'string' ? t.endContent.trim() : '')
+        || resolveActivityContentPair(t.activity, t.categoryId ?? t.cat).endContent;
+      lastCompletedEndPrompt = completedEndContent
+        ? {
+            activity: t.activity,
+            endContent: completedEndContent,
+            durationMinutes: recorded?.durationMinutes || 0,
+          }
+        : null;
+
+      state.activeTimer = null;
+      state.timerUpdatedAt = nowTs;
+
+      let nextPausedStepName = null;
+      let templateCompletedByStop = false;
+      if (state.activeTemplateRun?.stepState === 'running') {
+        const nextRun = pauseTemplateRunAfterManualStop(state.activeTemplateRun);
+        if (nextRun) {
+          state.activeTemplateRun = nextRun;
+          nextPausedStepName = nextRun.steps[nextRun.currentIndex]?.activity || null;
+        } else {
+          state.activeTemplateRun = null;
+          templateCompletedByStop = true;
+        }
+      }
+
+      const autoResume = options?.autoResume !== false;
+      const resumed = (autoResume && !nextPausedStepName)
+        ? popAndResumePausedTimer(nowTs)
+        : null;
+
+      if (completedEndContent && state.tab !== 'entry' && !state.modal) {
+        state.modal = {
+          type: 'timer-end-prompt',
           activity: t.activity,
           endContent: completedEndContent,
           durationMinutes: recorded?.durationMinutes || 0,
-        }
-      : null;
-
-    state.activeTimer = null;
-    state.timerUpdatedAt = nowTs;
-
-    let nextPausedStepName = null;
-    let templateCompletedByStop = false;
-    if (state.activeTemplateRun?.stepState === 'running') {
-      const nextRun = pauseTemplateRunAfterManualStop(state.activeTemplateRun);
-      if (nextRun) {
-        state.activeTemplateRun = nextRun;
-        nextPausedStepName = nextRun.steps[nextRun.currentIndex]?.activity || null;
-      } else {
-        state.activeTemplateRun = null;
-        templateCompletedByStop = true;
+        };
       }
-    }
 
-    const autoResume = options?.autoResume !== false;
-    const resumed = (autoResume && !nextPausedStepName)
-      ? popAndResumePausedTimer(nowTs)
-      : null;
+      if (state.geoTrackingEnabled && recorded?.entry?.id) {
+        captureEntryEndLocationAsync(recorded.entry.id);
+      }
 
-    if (state.geoTrackingEnabled && recorded?.entry?.id) {
-      captureEntryEndLocationAsync(recorded.entry.id);
+      rerender();
+      const saved = await persistSafelyForAction('timer');
+      if (!saved) {
+        rerender();
+        return false;
+      }
+      pushActiveTimerToNative(resumed?.resumedTimer || null, nowTs).catch(() => {});
+      const resumeSuffix = resumed?.resumedTimer
+        ? ` — Reprise automatique de « ${resumed.resumedTimer.activity} ».`
+        : '';
+      const durLabel = formatDuration(recorded?.durationMinutes || 0, {
+        durationSecs: recorded?.durationSecs,
+      });
+      if (nextPausedStepName) {
+        errorManager.notifySuccess(
+          `Session « ${t.activity} » enregistrée (${durLabel}). Étape suivante prête : « ${nextPausedStepName} ».`
+        );
+      } else if (templateCompletedByStop) {
+        errorManager.notifySuccess(
+          `Session « ${t.activity} » enregistrée (${durLabel}). Gabarit terminé !${resumeSuffix}`
+        );
+      } else {
+        errorManager.notifySuccess(
+          `Session « ${t.activity} » enregistrée (${durLabel})${resumeSuffix}`
+        );
+      }
+      rerender();
+      return true;
+    } finally {
+      stoppingTimerIds.delete(stopKey);
     }
-    const saved = await persistSafelyForAction('timer');
-    if (!saved) return false;
-    pushActiveTimerToNative(resumed?.resumedTimer || null, nowTs).catch(() => {});
-    const resumeSuffix = resumed?.resumedTimer
-      ? ` — Reprise automatique de « ${resumed.resumedTimer.activity} ».`
-      : '';
-    const durLabel = formatDuration(recorded?.durationMinutes || 0, {
-      durationSecs: recorded?.durationSecs,
-    });
-    if (nextPausedStepName) {
-      errorManager.notifySuccess(
-        `Session « ${t.activity} » enregistrée (${durLabel}). Étape suivante prête : « ${nextPausedStepName} ».`
-      );
-    } else if (templateCompletedByStop) {
-      errorManager.notifySuccess(
-        `Session « ${t.activity} » enregistrée (${durLabel}). Gabarit terminé !${resumeSuffix}`
-      );
-    } else {
-      errorManager.notifySuccess(
-        `Session « ${t.activity} » enregistrée (${durLabel})${resumeSuffix}`
-      );
-    }
-    rerender();
-    return true;
   }
 
   function captureAsyncTimerLocationAsync(timerId) {
@@ -12268,7 +12571,7 @@ export function createUI({
           drawCharts();
         },
         onAgendaSelectEntry: (entryId) => {
-          state.tab = 'entry';
+          routeManager.navigate('entry');
           state.editingEntryId = entryId;
           rerender();
           root.querySelector('.entry-form')?.scrollIntoView?.({ behavior: 'smooth' });
@@ -12395,6 +12698,99 @@ export function createUI({
     const c = node('section', 'card');
     c.appendChild(node('h2', 'card-title', title));
     return c;
+  }
+
+  function createCollapsibleCard({
+    key,
+    title,
+    badgeText = '',
+    className = '',
+    behaviorTarget = null,
+    forceOpen = false,
+  }) {
+    const c = node('section', ['card', 'collapsible-card', className].filter(Boolean).join(' '));
+    const isOpen = Boolean(forceOpen || expandedPanels.has(key));
+    c.dataset.collapsed = isOpen ? 'false' : 'true';
+    c.dataset.collapsibleKey = key;
+
+    const details = document.createElement('details');
+    details.className = 'collapsible-card-details';
+    details.open = isOpen;
+
+    const summary = document.createElement('summary');
+    summary.className = 'collapsible-card-summary';
+    if (behaviorTarget) summary.dataset.behaviorTarget = behaviorTarget;
+
+    const titleSide = node('span', 'collapsible-card-summary-main');
+    const chevron = node('span', 'collapsible-chevron', '▸');
+    chevron.setAttribute('aria-hidden', 'true');
+    const titleEl = node('h2', 'card-title collapsible-card-title', title);
+    titleSide.append(chevron, titleEl);
+    summary.appendChild(titleSide);
+
+    if (badgeText) {
+      summary.appendChild(node('span', 'collapsible-card-badge', badgeText));
+    }
+
+    const body = node('div', 'collapsible-card-body');
+    details.ontoggle = () => {
+      if (details.open) expandedPanels.add(key);
+      else expandedPanels.delete(key);
+      c.dataset.collapsed = details.open ? 'false' : 'true';
+    };
+
+    details.append(summary, body);
+    c.appendChild(details);
+    return { card: c, body, summary, details };
+  }
+
+  function createCollapsibleSubpanel({
+    key,
+    summaryText,
+    className = '',
+    behaviorTarget = null,
+    forceOpen = false,
+  }) {
+    const details = document.createElement('details');
+    details.className = ['card-sub-details', className].filter(Boolean).join(' ');
+    const isOpen = Boolean(forceOpen || expandedPanels.has(key));
+    details.open = isOpen;
+    details.dataset.collapsed = isOpen ? 'false' : 'true';
+    details.dataset.collapsibleSubpanel = key;
+
+    const summary = document.createElement('summary');
+    summary.className = 'card-sub-details-summary';
+    if (behaviorTarget) summary.dataset.behaviorTarget = behaviorTarget;
+    const chevron = node('span', 'collapsible-chevron', '▸');
+    chevron.setAttribute('aria-hidden', 'true');
+    summary.append(chevron, node('span', 'card-sub-details-title', summaryText));
+
+    const body = node('div', 'card-sub-details-body');
+    details.ontoggle = () => {
+      if (details.open) expandedPanels.add(key);
+      else expandedPanels.delete(key);
+      details.dataset.collapsed = details.open ? 'false' : 'true';
+    };
+
+    details.append(summary, body);
+    return { details, body, summary };
+  }
+
+  function iconActionButton({
+    svgMarkup,
+    ariaLabel,
+    title,
+    kind = 'small secondary',
+    behaviorTarget = null,
+  }) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `btn ${kind} entry-icon-btn`.trim();
+    if (behaviorTarget) b.dataset.behaviorTarget = behaviorTarget;
+    if (ariaLabel) b.setAttribute('aria-label', ariaLabel);
+    if (title) b.title = title;
+    b.innerHTML = svgMarkup;
+    return b;
   }
 
   function button(text, kind = '', behaviorTarget = null) {

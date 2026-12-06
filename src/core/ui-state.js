@@ -27,7 +27,7 @@ export const DEFAULT_UI_STATE = Object.freeze({
   shortcutCategoryFilter: 'all',
   entryFormMode: 'timer',
   manualAutoChainLastEnd: false,
-  todaySummaryCollapsed: false,
+  todaySummaryCollapsed: true,
   mapCategoryFilter: 'all',
   mapPeriodFilter: 'global',
   mapCustomStart: null,

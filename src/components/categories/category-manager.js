@@ -30,6 +30,55 @@ export function createCategoryManager({
   let draggedCategoryId = null;
   let initializedCollapsedNodes = Array.isArray(initialUi.collapsedCategoryIds);
   const collapsedNodes = new Set(initializedCollapsedNodes ? initialUi.collapsedCategoryIds : []);
+  const expandedSections = new Set();
+
+  function createCollapsibleSection({ key, titleText, badgeText = '', className = '', behaviorTarget = null }) {
+    const card = document.createElement('section');
+    card.className = ['card', 'collapsible-card', className].filter(Boolean).join(' ');
+    const isOpen = expandedSections.has(key);
+    card.dataset.collapsed = isOpen ? 'false' : 'true';
+    card.dataset.collapsibleKey = key;
+
+    const details = document.createElement('details');
+    details.className = 'collapsible-card-details';
+    details.open = isOpen;
+
+    const summary = document.createElement('summary');
+    summary.className = 'collapsible-card-summary';
+    if (behaviorTarget) summary.dataset.behaviorTarget = behaviorTarget;
+
+    const main = document.createElement('span');
+    main.className = 'collapsible-card-summary-main';
+    const chev = document.createElement('span');
+    chev.className = 'collapsible-chevron';
+    chev.setAttribute('aria-hidden', 'true');
+    chev.textContent = '▸';
+    const title = document.createElement('h2');
+    title.className = 'card-title collapsible-card-title';
+    title.textContent = titleText;
+    main.append(chev, title);
+    summary.appendChild(main);
+
+    if (badgeText) {
+      const badge = document.createElement('span');
+      badge.className = 'collapsible-card-badge';
+      badge.textContent = badgeText;
+      summary.appendChild(badge);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'collapsible-card-body';
+
+    details.ontoggle = () => {
+      if (details.open) expandedSections.add(key);
+      else expandedSections.delete(key);
+      card.dataset.collapsed = details.open ? 'false' : 'true';
+    };
+
+    details.append(summary, body);
+    card.appendChild(details);
+    return { card, body };
+  }
 
   function ensureDefaultCollapsedNodes() {
     if (initializedCollapsedNodes) return;
@@ -81,12 +130,12 @@ export function createCategoryManager({
   }
 
   function renderVisualTreeCard() {
-    const card = document.createElement('section');
-    card.className = 'card category-visual-tree-card';
-
-    const title = document.createElement('h3');
-    title.className = 'card-title';
-    title.textContent = 'Arbre des catégories et activités';
+    const { card, body } = createCollapsibleSection({
+      key: 'category-visual-tree',
+      titleText: 'Arbre des catégories et activités',
+      className: 'category-visual-tree-card',
+      behaviorTarget: 'category-visual-tree-toggle',
+    });
 
     const subtitle = document.createElement('p');
     subtitle.className = 'muted';
@@ -96,7 +145,7 @@ export function createCategoryManager({
     const host = document.createElement('div');
     host.className = 'category-visual-tree-host';
 
-    card.append(title, subtitle, host);
+    body.append(subtitle, host);
 
     treeController = renderCategoryActivityTree({
       container: host,
@@ -200,8 +249,27 @@ export function createCategoryManager({
   }
 
   function renderTreeCard() {
-    const card = document.createElement('section');
-    card.className = 'card category-manager-content';
+    const { card, body } = createCollapsibleSection({
+      key: 'category-tree-list',
+      titleText: 'Liste et gestion des catégories',
+      badgeText: String(state.categories.length),
+      className: 'category-manager-content',
+      behaviorTarget: 'category-list-card-toggle',
+    });
+
+    const filtersSub = document.createElement('details');
+    filtersSub.className = 'card-sub-details category-filters-details';
+    filtersSub.open = expandedSections.has('category-filters');
+    filtersSub.ontoggle = () => {
+      if (filtersSub.open) expandedSections.add('category-filters');
+      else expandedSections.delete('category-filters');
+    };
+    const filtersSummary = document.createElement('summary');
+    filtersSummary.className = 'card-sub-details-summary';
+    filtersSummary.textContent = 'Filtres, couleurs & actions d’arbre';
+    const filtersBody = document.createElement('div');
+    filtersBody.className = 'card-sub-details-body';
+    filtersSub.append(filtersSummary, filtersBody);
 
     // Search and Filter Bar
     const filterBar = document.createElement('div');
@@ -321,7 +389,7 @@ export function createCategoryManager({
     });
 
     filterBar.append(searchWrap, filterGroup);
-    card.appendChild(filterBar);
+    filtersBody.appendChild(filterBar);
 
     // Color Swatch Filter Row
     const colorFilterBar = document.createElement('div');
@@ -402,14 +470,15 @@ export function createCategoryManager({
 
     treeActions.append(expandAllBtn, collapseAllBtn);
     colorFilterBar.appendChild(treeActions);
-    card.appendChild(colorFilterBar);
+    filtersBody.appendChild(colorFilterBar);
+    body.appendChild(filtersSub);
 
     // Tree container
     const treeContainer = document.createElement('div');
     treeContainer.className = 'category-tree-container';
     ensureDefaultCollapsedNodes();
     renderCategoryList(treeContainer);
-    card.appendChild(treeContainer);
+    body.appendChild(treeContainer);
 
     return card;
   }
