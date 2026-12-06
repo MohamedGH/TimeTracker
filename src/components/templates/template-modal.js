@@ -3,6 +3,7 @@ import { formatDuration } from '../../core/statistics.js';
 import { today } from '../../core/time.js';
 import { isolateModalEvents } from '../../core/modal-events.js';
 import { getUsualCategoryForActivity } from '../../core/suggestions-engine.js';
+import { attachActivitySuggestionsToInput } from '../../core/activity-suggestions-helper.js';
 import {
   buildEntriesFromTemplate,
   buildTemplateFromEntries,
@@ -396,6 +397,19 @@ export function renderTemplateEditorModal({
         step.categoryId = catSelect.value || null;
         step._categoryManuallySet = true;
       };
+
+      attachActivitySuggestionsToInput({
+        input: actInput,
+        categorySelect: catSelect,
+        categories: safeCategories,
+        activities: safeActivities,
+        entries: safeEntries,
+        onSelect: (name) => {
+          step.activity = name;
+          localError = null;
+          updatePreviewLine();
+        },
+      });
 
       const minsWrap = el('div', 'template-step-mins-wrap');
       const minsInput = document.createElement('input');
