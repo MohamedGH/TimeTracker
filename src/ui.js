@@ -6558,7 +6558,7 @@ export function createUI({
         const name = String(a.label || a.name || a.activity || '').trim();
         const categoryId = a.categoryId ?? a.cat;
         if (!name || seen.has(name.toLowerCase())) continue;
-        if (allowed && categoryId && !allowed.has(categoryId)) continue;
+        if (allowed && (!categoryId || !allowed.has(categoryId))) continue;
         if (query && !normalizeSearchText(name).includes(query)) continue;
         seen.add(name.toLowerCase());
         matches.push(name);
@@ -6568,7 +6568,7 @@ export function createUI({
       for (const e of state.entries) {
         const name = String(e.activity || '').trim();
         if (!name || seen.has(name.toLowerCase())) continue;
-        if (allowed && e.categoryId && !allowed.has(e.categoryId)) continue;
+        if (allowed && (!e.categoryId || !allowed.has(e.categoryId))) continue;
         if (query && !normalizeSearchText(name).includes(query)) continue;
         seen.add(name.toLowerCase());
         matches.push(name);
