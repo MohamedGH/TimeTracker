@@ -505,6 +505,13 @@ export function createUI({
   let appUsageConfigOpen = false;
   const stoppingTimerIds = new Set();
   const expandedPanels = new Set();
+  const ENTRY_CARD_KEYS = ['entry-search', 'entry-timer', 'entry-today', 'entry-manual'];
+  const DATA_CARD_KEYS = ['data-card', 'trash-card'];
+  let entryExpandedKey = null;
+  let prevLaunchedTimerSession = hasLaunchedTimerSession();
+  let prevEditingEntryId = state.editingEntryId;
+  let dataExpandedKey = 'data-card';
+  let isSyncingDeck = false;
   let lastAppUsageInteractionTs = 0;
   let lastAppUsagePersistTs = Date.now();
   let appUsageLeaveInFlight = false;
@@ -615,6 +622,9 @@ export function createUI({
   const routeManager = createRouteManager({
     onRouteChanged: (route) => {
       if (state.tab !== route) {
+        if (state.tab === 'entry' && route !== 'entry') {
+          lastCompletedEndPrompt = null;
+        }
         state.tab = route;
         state.modal = null;
         state.editingEntryId = null;
@@ -1754,6 +1764,7 @@ export function createUI({
       }
       const saved = await persistSafelyForAction('template');
       if (!saved) return false;
+      entryExpandedKey = 'entry-timer';
       pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
       trackEvent(
         ANALYTICS_EVENTS.TEMPLATE_STARTED,
@@ -2168,6 +2179,7 @@ export function createUI({
         `Gabarit « ${template.name} » lancé — Étape 1/${run.steps.length} : ${firstStep.activity}`
       );
       routeManager.navigate('entry');
+      entryExpandedKey = 'entry-timer';
       rerender();
       return true;
     } catch (err) {
@@ -2506,6 +2518,27 @@ export function createUI({
     ) {
       searchCategoryFilter = 'all';
     }
+
+    const isLaunchedNow = hasLaunchedTimerSession();
+    if (isLaunchedNow && !prevLaunchedTimerSession) {
+      if (entryExpandedKey !== 'entry-today') {
+        entryExpandedKey = 'entry-timer';
+      }
+    } else if (!isLaunchedNow && prevLaunchedTimerSession) {
+      if (entryExpandedKey === 'entry-timer') {
+        entryExpandedKey = state.uiState?.todaySummaryCollapsed === false ? 'entry-today' : 'entry-search';
+      }
+    }
+    prevLaunchedTimerSession = isLaunchedNow;
+
+    if (state.editingEntryId && state.editingEntryId !== prevEditingEntryId) {
+      entryExpandedKey = 'entry-manual';
+    } else if (!state.editingEntryId && prevEditingEntryId && entryExpandedKey === 'entry-manual') {
+      entryExpandedKey = isLaunchedNow
+        ? 'entry-timer'
+        : (state.uiState?.todaySummaryCollapsed === false ? 'entry-today' : 'entry-search');
+    }
+    prevEditingEntryId = state.editingEntryId;
 
     const navProfile = deviceNavController.getProfile();
     state.deviceType = navProfile.deviceType;
@@ -3199,24 +3232,89 @@ export function createUI({
     );
   }
 
+  const CARD_ICONS = {
+    search: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>',
+    timer: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/><path d="M12 2v3"/></svg>',
+    today: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><circle cx="12" cy="15" r="2"/></svg>',
+    manual: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+    data: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>',
+  };
+
+  function resolveActiveEntryCardKey() {
+    if (state.editingEntryId) return 'entry-manual';
+    if (entryExpandedKey === '__none__') return null;
+    if (entryExpandedKey && ENTRY_CARD_KEYS.includes(entryExpandedKey)) return entryExpandedKey;
+    if (hasLaunchedTimerSession()) return 'entry-timer';
+    if (state.uiState?.todaySummaryCollapsed === false) return 'entry-today';
+    return 'entry-search';
+  }
+
+  function syncSingleCardDeck(deckEl, activeKey) {
+    if (!deckEl) return;
+    isSyncingDeck = true;
+    try {
+      const cards = deckEl.querySelectorAll(':scope > .collapsible-card');
+      for (const cardEl of cards) {
+        const key = cardEl.dataset.collapsibleKey;
+        const shouldOpen = Boolean(activeKey && key === activeKey);
+        cardEl.dataset.collapsed = shouldOpen ? 'false' : 'true';
+        const detailsEl = cardEl.querySelector(':scope > .collapsible-card-details');
+        if (detailsEl) {
+          detailsEl._lastAppliedOpen = shouldOpen;
+          if (detailsEl.open !== shouldOpen) {
+            detailsEl.open = shouldOpen;
+          }
+        }
+      }
+    } finally {
+      isSyncingDeck = false;
+    }
+  }
+
+  function setEntryActiveCard(nextKey) {
+    if (nextKey === 'entry-today') {
+      entryExpandedKey = 'entry-today';
+      for (const k of ENTRY_CARD_KEYS) expandedPanels.delete(k);
+      expandedPanels.add('entry-today');
+      updateUiState({ todaySummaryCollapsed: false });
+      rerender();
+      return;
+    }
+
+    entryExpandedKey = nextKey || '__none__';
+    for (const k of ENTRY_CARD_KEYS) expandedPanels.delete(k);
+    if (nextKey) expandedPanels.add(nextKey);
+
+    if (state.uiState?.todaySummaryCollapsed === false) {
+      updateUiState({ todaySummaryCollapsed: true });
+      rerender();
+      return;
+    }
+
+    const deck = root.querySelector('[data-single-card-deck="entry"]');
+    syncSingleCardDeck(deck, nextKey);
+  }
+
   function entryPage() {
-    const f = document.createDocumentFragment();
+    const deck = node('div', 'single-card-deck');
+    deck.dataset.singleCardDeck = 'entry';
     if (hasLaunchedTimerSession()) {
-      f.append(
+      deck.append(
         timerCard(),
         activitySearchCard(),
         todaySummaryCard(),
         entryCard()
       );
     } else {
-      f.append(
+      deck.append(
         activitySearchCard(),
         timerCard(),
         todaySummaryCard(),
         entryCard()
       );
     }
-    return f;
+    return deck;
   }
 
   function renderWidgetSubpage(pageId, contentNode) {
@@ -3355,7 +3453,10 @@ export function createUI({
       const undoLastBtn = button('Annuler la dernière', 'small secondary', 'trash-undo-last');
       undoLastBtn.onclick = () => handleRestoreDeletedItem(null);
       const openTrashBtn = button('Corbeille →', 'small secondary', 'trash-open-data');
-      openTrashBtn.onclick = () => routeManager.navigate('data');
+      openTrashBtn.onclick = () => {
+        dataExpandedKey = 'trash-card';
+        routeManager.navigate('data');
+      };
       actions.append(undoLastBtn, openTrashBtn);
       undoBar.appendChild(actions);
       wrap.appendChild(undoBar);
@@ -3366,9 +3467,10 @@ export function createUI({
   }
 
   function dataPage() {
-    const wrap = document.createDocumentFragment();
-    wrap.append(dataCard(), trashCard());
-    return renderWidgetSubpage('data', wrap);
+    const deck = node('div', 'single-card-deck');
+    deck.dataset.singleCardDeck = 'data';
+    deck.append(dataCard(), trashCard());
+    return renderWidgetSubpage('data', deck);
   }
 
   function renderGeoOptInControl() {
@@ -3627,6 +3729,8 @@ export function createUI({
     const runProgress = computeTemplateRunProgress(state.activeTemplateRun);
     const pausedSection = renderPausedTimersSection();
     const asyncSection = renderRunningAsyncTimersSection();
+    const activeEntryKey = resolveActiveEntryCardKey();
+    const isTimerOpen = activeEntryKey === 'entry-timer';
 
     if (
       !state.activeTimer
@@ -3636,11 +3740,15 @@ export function createUI({
       && !asyncSection
     ) {
       const { card: idleCard, body: idleBody } = createCollapsibleCard({
-        key: 'timer-idle',
+        key: 'entry-timer',
         title: 'Chronomètre',
-        badgeText: 'Aucun chrono actif',
+        compactLabel: 'Chrono',
+        iconSvg: CARD_ICONS.timer,
+        badgeText: 'Aucun',
         className: 'timer-card timer-idle-card',
         behaviorTarget: 'timer-idle-toggle',
+        forceOpen: isTimerOpen,
+        onToggle: (open) => setEntryActiveCard(open ? 'entry-timer' : null),
       });
       idleCard.dataset.timerCard = 'true';
       idleBody.append(
@@ -3650,10 +3758,37 @@ export function createUI({
       return idleCard;
     }
 
-    const c = card('Chronomètre');
-    c.classList.add('timer-card');
+    const activeBadgeNode = state.activeTimer
+      ? (() => {
+          const badge = node('span', 'collapsible-card-badge timer-summary-clock-badge', clock(elapsedSeconds(state.activeTimer)));
+          badge.dataset.timerClock = '1';
+          return badge;
+        })()
+      : null;
+    const pausedCount = Array.isArray(state.pausedTimers) ? state.pausedTimers.length : 0;
+    const asyncCount = Array.isArray(state.activeAsyncTimers) ? state.activeAsyncTimers.length : 0;
+    const fallbackBadgeText = state.activeTimer
+      ? ''
+      : (asyncCount > 0
+          ? `${asyncCount} en parallèle`
+          : (pausedCount > 0 ? `${pausedCount} en pause` : (runProgress ? 'Gabarit prêt' : 'Fin')));
+    const compactLabel = state.activeTimer
+      ? state.activeTimer.activity
+      : 'Chrono';
+
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'entry-timer',
+      title: 'Chronomètre',
+      compactLabel,
+      iconSvg: CARD_ICONS.timer,
+      badgeText: fallbackBadgeText,
+      badgeNode: activeBadgeNode,
+      className: 'timer-card',
+      behaviorTarget: 'timer-idle-toggle',
+      forceOpen: isTimerOpen,
+      onToggle: (open) => setEntryActiveCard(open ? 'entry-timer' : null),
+    });
     c.dataset.timerCard = 'true';
-    c.dataset.collapsed = 'false';
 
     if (!state.activeTimer) {
       if (lastCompletedEndPrompt?.endContent) {
@@ -3677,7 +3812,7 @@ export function createUI({
           promptHead,
           node('div', 'timer-content-block-text', lastCompletedEndPrompt.endContent)
         );
-        c.appendChild(endPrompt);
+        cardBody.appendChild(endPrompt);
       }
 
       if (runProgress && runProgress.stepState === 'ready') {
@@ -3756,17 +3891,17 @@ export function createUI({
           readyBox.appendChild(queueBox);
         }
 
-        c.appendChild(readyBox);
-        if (pausedSection) c.appendChild(pausedSection);
-        if (asyncSection) c.appendChild(asyncSection);
-        c.appendChild(renderGeoOptInControl());
+        cardBody.appendChild(readyBox);
+        if (pausedSection) cardBody.appendChild(pausedSection);
+        if (asyncSection) cardBody.appendChild(asyncSection);
+        cardBody.appendChild(renderGeoOptInControl());
         return c;
       }
 
-      c.appendChild(node('p', 'muted', 'Aucun chronomètre actif. Utilisez « Lancer un chrono par recherche » ci-dessus.'));
-      if (pausedSection) c.appendChild(pausedSection);
-      if (asyncSection) c.appendChild(asyncSection);
-      c.appendChild(renderGeoOptInControl());
+      cardBody.appendChild(node('p', 'muted', 'Aucun chronomètre actif. Utilisez « Lancer un chrono par recherche » ci-dessus.'));
+      if (pausedSection) cardBody.appendChild(pausedSection);
+      if (asyncSection) cardBody.appendChild(asyncSection);
+      cardBody.appendChild(renderGeoOptInControl());
       return c;
     }
 
@@ -3981,10 +4116,10 @@ export function createUI({
       box.appendChild(mainTimerActions);
     }
 
-    c.appendChild(box);
-    if (pausedSection) c.appendChild(pausedSection);
-    if (asyncSection) c.appendChild(asyncSection);
-    c.appendChild(renderGeoOptInControl());
+    cardBody.appendChild(box);
+    if (pausedSection) cardBody.appendChild(pausedSection);
+    if (asyncSection) cardBody.appendChild(asyncSection);
+    cardBody.appendChild(renderGeoOptInControl());
     return c;
   }
 
@@ -4002,10 +4137,44 @@ export function createUI({
       nowTs: Date.now(),
     });
 
-    const isCollapsed = Boolean(state.uiState?.todaySummaryCollapsed);
-    const c = node('section', `card today-summary-card${isCollapsed ? ' is-collapsed' : ''}`);
+    const isCollapsed = resolveActiveEntryCardKey() !== 'entry-today';
+    const c = node('section', `card collapsible-card today-summary-card${isCollapsed ? ' is-collapsed' : ''}`);
     c.dataset.todaySummaryCard = 'true';
     c.dataset.collapsed = isCollapsed ? 'true' : 'false';
+    c.dataset.collapsibleKey = 'entry-today';
+
+    if (isCollapsed) {
+      const compactBtn = document.createElement('button');
+      compactBtn.type = 'button';
+      compactBtn.className = 'collapsible-card-summary today-summary-toggle-btn';
+      compactBtn.dataset.behaviorTarget = 'today-summary-toggle';
+      compactBtn.setAttribute('aria-expanded', 'false');
+      compactBtn.setAttribute('aria-label', 'Activités du jour');
+      compactBtn.title = 'Afficher les activités du jour';
+
+      const mainSpan = node('span', 'collapsible-card-summary-main');
+      const chev = node('span', 'collapsible-chevron', '▸');
+      chev.setAttribute('aria-hidden', 'true');
+      const iconEl = node('span', 'collapsible-card-icon');
+      iconEl.setAttribute('aria-hidden', 'true');
+      iconEl.innerHTML = CARD_ICONS.today;
+      const titleEl = node('h2', 'card-title collapsible-card-title', 'Activités du jour');
+      const compactLabelEl = node('span', 'collapsible-card-compact-label', 'Aujourd’hui');
+      mainSpan.append(chev, iconEl, titleEl, compactLabelEl);
+
+      const badgeEl = node('span', 'collapsible-card-badge today-summary-total', summary.formattedRecorded);
+      badgeEl.dataset.todayTotalDuration = 'true';
+      compactBtn.append(mainSpan, badgeEl);
+      if (summary.liveCount > 0) {
+        compactBtn.appendChild(node('span', 'collapsible-card-badge today-summary-live-pill', `${summary.liveCount}●`));
+      }
+
+      compactBtn.onclick = () => {
+        setEntryActiveCard('entry-today');
+      };
+      c.appendChild(compactBtn);
+      return c;
+    }
 
     const header = node('div', 'today-summary-header');
     const titleWrap = node('div', 'today-summary-title-wrap');
@@ -4036,21 +4205,16 @@ export function createUI({
     toggleBtn.type = 'button';
     toggleBtn.className = 'btn small secondary today-summary-toggle-btn';
     toggleBtn.dataset.behaviorTarget = 'today-summary-toggle';
-    toggleBtn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
-    toggleBtn.title = isCollapsed ? 'Afficher les activités du jour' : 'Masquer les activités du jour';
-    toggleBtn.textContent = isCollapsed ? '▾ Afficher' : '▴ Masquer';
+    toggleBtn.setAttribute('aria-expanded', 'true');
+    toggleBtn.title = 'Masquer les activités du jour';
+    toggleBtn.textContent = '▴ Masquer';
     toggleBtn.onclick = () => {
-      updateUiState({ todaySummaryCollapsed: !isCollapsed });
-      rerender();
+      setEntryActiveCard(null);
     };
 
     headerRight.append(totalWrap, toggleBtn);
     header.append(titleWrap, headerRight);
     c.appendChild(header);
-
-    if (isCollapsed) {
-      return c;
-    }
 
     if (summary.liveItems.length > 0) {
       const liveStrip = node('div', 'today-live-strip');
@@ -4235,7 +4399,7 @@ export function createUI({
           restartBtn.title = `Relancer « ${group.name} »`;
           restartBtn.setAttribute('aria-label', `Relancer ${group.name}`);
           restartBtn.onclick = () => {
-            startTimer(group.name, group.categoryId ?? null, today(), nowTime());
+            startTimer(group.name, group.categoryId ?? null, today(), nowTime(), { keepTodayOpen: true });
           };
 
           right.append(metricsCol, restartBtn);
@@ -4405,6 +4569,7 @@ export function createUI({
       badgeText: cfg.enabled ? clock(todaySecs) : 'Désactivé',
       className: `app-usage-card ${cfg.enabled ? 'is-enabled' : 'is-disabled'}`,
       behaviorTarget: 'app-usage-card-toggle',
+      forceOpen: true,
     });
     c.dataset.appUsageCard = 'true';
 
@@ -4610,19 +4775,25 @@ export function createUI({
   }
 
   function activitySearchCard() {
-    const c = node('section', 'card activity-search-card');
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'entry-search',
+      title: 'Lancer un chrono par recherche',
+      compactLabel: 'Recherche',
+      iconSvg: CARD_ICONS.search,
+      className: 'activity-search-card',
+      behaviorTarget: 'activity-search-toggle',
+      forceOpen: resolveActiveEntryCardKey() === 'entry-search',
+      onToggle: (open) => setEntryActiveCard(open ? 'entry-search' : null),
+    });
     c.dataset.activityChronoSearch = 'true';
 
-    const headerRow = node('div', 'activity-search-card-header');
-    headerRow.appendChild(node('h2', 'card-title', 'Lancer un chrono par recherche'));
-    headerRow.appendChild(
+    cardBody.appendChild(
       node(
-        'span',
+        'p',
         'muted activity-search-subtitle',
         'Chrono normal, pause & reprise, ou activité en parallèle — depuis un seul endroit'
       )
     );
-    c.appendChild(headerRow);
 
     if (searchLaunchMode === 'pause' && !state.activeTimer) {
       searchLaunchMode = 'normal';
@@ -4694,7 +4865,7 @@ export function createUI({
       : 'all';
 
     inputRow.append(searchInput, clearBtn, catFilterSelect, datalist);
-    c.appendChild(inputRow);
+    cardBody.appendChild(inputRow);
 
     // Conditional sub-bar: delay bar in normal/pause mode, target duration presets in parallel mode
     const subBar = node('div', 'activity-search-subbar');
@@ -4741,11 +4912,11 @@ export function createUI({
       behaviorTarget: 'search-options-toggle',
     });
     searchOptionsBody.append(modeBar, subBar, quickChipsWrap);
-    c.appendChild(searchOptionsDetails);
+    cardBody.appendChild(searchOptionsDetails);
 
     const resultsList = node('div', 'activity-search-results');
     resultsList.dataset.activitySearchResults = 'true';
-    c.appendChild(resultsList);
+    cardBody.appendChild(resultsList);
 
     const getAllowedCategoryIds = () => {
       const selectedCat = catFilterSelect.value || 'all';
@@ -5136,6 +5307,7 @@ export function createUI({
       badgeText: templates.length ? String(templates.length) : '',
       className: 'templates-card',
       behaviorTarget: 'templates-card-toggle',
+      forceOpen: true,
     });
     c.dataset.templatesCard = 'true';
 
@@ -5248,10 +5420,13 @@ export function createUI({
     const { card: c, body: cardBody } = createCollapsibleCard({
       key: 'entry-manual',
       title: isEditing ? 'Modifier une entrée' : 'Saisie manuelle',
-      badgeText: isEditing ? 'Édition' : 'Optionnel',
+      compactLabel: isEditing ? 'Modifier' : 'Saisie',
+      iconSvg: CARD_ICONS.manual,
+      badgeText: isEditing ? 'Édition' : '',
       className: 'entry-manual-card',
       behaviorTarget: 'entry-manual-toggle',
-      forceOpen: isEditing,
+      forceOpen: isEditing || resolveActiveEntryCardKey() === 'entry-manual',
+      onToggle: (open) => setEntryActiveCard(open ? 'entry-manual' : null),
     });
 
     if (!isEditing) {
@@ -6621,6 +6796,7 @@ export function createUI({
       badgeText: String(state.activities.length),
       className: 'activities-card',
       behaviorTarget: 'activities-card-toggle',
+      forceOpen: true,
     });
     const actionRow = node('div', 'action-row');
     const add = button('Ajouter une activité', 'secondary', 'activity-add-open');
@@ -7178,6 +7354,7 @@ export function createUI({
       badgeText: state.entries.length ? String(state.entries.length) : '',
       className: 'entries-card',
       behaviorTarget: 'entries-card-toggle',
+      forceOpen: true,
     });
     if (!state.entries.length) {
       cardBody.appendChild(node('p', 'empty', 'Aucune session enregistrée.'));
@@ -8877,6 +9054,7 @@ export function createUI({
       title: 'Observations & Suggestions personnalisées',
       className: 'insights-card',
       behaviorTarget: 'insights-card-toggle',
+      forceOpen: true,
     });
     c.dataset.insightsCard = 'true';
 
@@ -10254,12 +10432,24 @@ export function createUI({
     return overlay;
   }
 
+  function setDataActiveCard(nextKey) {
+    dataExpandedKey = nextKey || null;
+    for (const k of DATA_CARD_KEYS) expandedPanels.delete(k);
+    if (nextKey) expandedPanels.add(nextKey);
+    const deck = root.querySelector('[data-single-card-deck="data"]');
+    syncSingleCardDeck(deck, nextKey);
+  }
+
   function dataCard() {
     const { card: c, body: cardBody } = createCollapsibleCard({
       key: 'data-card',
       title: 'Gestion des données',
+      compactLabel: 'Données',
+      iconSvg: CARD_ICONS.data,
       className: 'data-card',
       behaviorTarget: 'data-card-toggle',
+      forceOpen: dataExpandedKey === 'data-card',
+      onToggle: (open) => setDataActiveCard(open ? 'data-card' : null),
     });
     const row = node('div', 'action-row');
     const exp = button('Exporter les données', undefined, 'data-export');
@@ -10329,9 +10519,13 @@ export function createUI({
     const { card: c, body: cardBody } = createCollapsibleCard({
       key: 'trash-card',
       title: 'Corbeille & Restauration',
+      compactLabel: 'Corbeille',
+      iconSvg: CARD_ICONS.trash,
       badgeText: items.length ? String(items.length) : '',
       className: 'trash-card',
       behaviorTarget: 'trash-card-toggle',
+      forceOpen: dataExpandedKey === 'trash-card',
+      onToggle: (open) => setDataActiveCard(open ? 'trash-card' : null),
     });
     c.dataset.trashCard = 'true';
 
@@ -10578,6 +10772,7 @@ export function createUI({
       title: 'Synchronisation multi-appareils',
       className: 'sync-card',
       behaviorTarget: 'sync-card-toggle',
+      forceOpen: true,
     });
     const meta = getSyncMeta();
     const p2pSnap = p2pManager.getSnapshot();
@@ -10909,6 +11104,7 @@ export function createUI({
       title: 'Compte & Authentification',
       className: 'account-card',
       behaviorTarget: 'account-card-toggle',
+      forceOpen: true,
     });
     cardBody.appendChild(accountSectionContent());
     return c;
@@ -10953,6 +11149,7 @@ export function createUI({
       title: 'Application mobile',
       className: 'mobile-app-card',
       behaviorTarget: 'mobile-app-card-toggle',
+      forceOpen: true,
     });
     const snap = pwaController.getSnapshot();
     const { isWebBrowser, isPwaReady } = resolvePwaBrowserStatus(snap);
@@ -11018,6 +11215,7 @@ export function createUI({
       title: 'Tuiles Android & Écran verrouillé',
       className: 'quick-tiles-card',
       behaviorTarget: 'quick-tiles-card-toggle',
+      forceOpen: true,
     });
     c.id = 'quick-tiles-card';
     c.dataset.quickTilesCard = 'true';
@@ -12097,6 +12295,9 @@ export function createUI({
         ? `Activité « ${cleanActivity} » créée et chronomètre lancé${delayNote}${transitionNote} !`
         : `Chronomètre lancé pour « ${cleanActivity} »${delayNote}${transitionNote}`
     );
+    if (!options?.keepTodayOpen) {
+      entryExpandedKey = 'entry-timer';
+    }
     rerender();
     return true;
   }
@@ -12382,6 +12583,9 @@ export function createUI({
     errorManager.notifySuccess(
       `En parallèle : « ${cleanActivity} »${targetMins ? ` (cible ${targetMins} min)` : ''} — vous pouvez continuer une autre activité.`
     );
+    if (!options?.keepTodayOpen) {
+      entryExpandedKey = 'entry-timer';
+    }
     rerender();
     return true;
   }
@@ -12701,40 +12905,84 @@ export function createUI({
   function createCollapsibleCard({
     key,
     title,
+    compactLabel = '',
+    iconSvg = '',
     badgeText = '',
+    badgeNode = null,
     className = '',
     behaviorTarget = null,
     forceOpen = false,
+    onToggle = null,
   }) {
     const c = node('section', ['card', 'collapsible-card', className].filter(Boolean).join(' '));
-    const isOpen = Boolean(forceOpen || expandedPanels.has(key));
+    const isOpen = Boolean(forceOpen || (onToggle ? false : expandedPanels.has(key)));
     c.dataset.collapsed = isOpen ? 'false' : 'true';
     c.dataset.collapsibleKey = key;
 
     const details = document.createElement('details');
     details.className = 'collapsible-card-details';
+    details._lastAppliedOpen = isOpen;
     details.open = isOpen;
 
     const summary = document.createElement('summary');
     summary.className = 'collapsible-card-summary';
     if (behaviorTarget) summary.dataset.behaviorTarget = behaviorTarget;
+    summary.setAttribute('aria-label', title);
+    summary.title = title;
 
     const titleSide = node('span', 'collapsible-card-summary-main');
     const chevron = node('span', 'collapsible-chevron', '▸');
     chevron.setAttribute('aria-hidden', 'true');
+    titleSide.appendChild(chevron);
+    if (iconSvg) {
+      const iconEl = node('span', 'collapsible-card-icon');
+      iconEl.setAttribute('aria-hidden', 'true');
+      iconEl.innerHTML = iconSvg;
+      titleSide.appendChild(iconEl);
+    }
     const titleEl = node('h2', 'card-title collapsible-card-title', title);
-    titleSide.append(chevron, titleEl);
+    titleSide.appendChild(titleEl);
+    if (compactLabel) {
+      titleSide.appendChild(node('span', 'collapsible-card-compact-label', compactLabel));
+    }
     summary.appendChild(titleSide);
 
-    if (badgeText) {
+    if (badgeNode) {
+      summary.appendChild(badgeNode);
+    } else if (badgeText) {
       summary.appendChild(node('span', 'collapsible-card-badge', badgeText));
     }
 
     const body = node('div', 'collapsible-card-body');
+    const applyToggleState = (nextOpen) => {
+      c.dataset.collapsed = nextOpen ? 'false' : 'true';
+      if (typeof onToggle === 'function') {
+        onToggle(nextOpen, key, c, details);
+      } else {
+        if (nextOpen) expandedPanels.add(key);
+        else expandedPanels.delete(key);
+        if (nextOpen) {
+          syncSingleCardDeck(c.closest('.single-card-deck'), key);
+        }
+      }
+    };
+
+    summary.onclick = (e) => {
+      e.preventDefault();
+      const nextOpen = !details.open;
+      isSyncingDeck = true;
+      details._lastAppliedOpen = nextOpen;
+      details.open = nextOpen;
+      isSyncingDeck = false;
+      applyToggleState(nextOpen);
+    };
+
     details.ontoggle = () => {
-      if (details.open) expandedPanels.add(key);
-      else expandedPanels.delete(key);
-      c.dataset.collapsed = details.open ? 'false' : 'true';
+      if (isSyncingDeck || !details.isConnected || details.open === details._lastAppliedOpen) {
+        return;
+      }
+      details._lastAppliedOpen = details.open;
+      applyToggleState(details.open);
     };
 
     details.append(summary, body);

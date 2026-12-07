@@ -10186,7 +10186,8 @@ html.is-keyboard-open .activity-suggestions,
   content: '';
 }
 
-.collapsible-card-summary-left {
+.collapsible-card-summary-left,
+.collapsible-card-summary-main {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -10195,8 +10196,36 @@ html.is-keyboard-open .activity-suggestions,
   flex: 1;
 }
 
+.collapsible-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--brass-deep);
+  flex-shrink: 0;
+}
+
+.collapsible-card-icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
 .collapsible-card-title {
   margin: 0;
+}
+
+.collapsible-card-compact-label {
+  display: none;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 150px;
 }
 
 .collapsible-card-badge {
@@ -10206,10 +10235,12 @@ html.is-keyboard-open .activity-suggestions,
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-soft);
   background: var(--paper-card);
   border: 1px solid var(--line-subtle);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .collapsible-chevron {
@@ -10219,6 +10250,8 @@ html.is-keyboard-open .activity-suggestions,
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  font-size: 0;
+  line-height: 0;
   color: var(--ink-soft);
   background: var(--paper-card);
   border: 1px solid var(--line-subtle);
@@ -10247,6 +10280,119 @@ html.is-keyboard-open .activity-suggestions,
 
 .collapsible-card-body {
   margin-top: 12px;
+}
+
+/* =========================================================================
+   SINGLE-CARD DECK (ONE OPEN CARD AT A TIME, COMPACT ICON+TEXT TABS FOR OTHERS)
+   ========================================================================= */
+
+.single-card-deck {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.single-card-deck > .collapsible-card {
+  margin: 0;
+}
+
+.single-card-deck > .collapsible-card[data-collapsed="true"] {
+  order: 1;
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border-radius: 14px;
+  background: var(--paper-card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+}
+
+.single-card-deck > .collapsible-card[data-collapsed="true"]:hover {
+  border-color: var(--brass);
+  background: var(--paper-raised);
+}
+
+.single-card-deck > .collapsible-card[data-collapsed="true"] > .collapsible-card-details > .collapsible-card-summary,
+.single-card-deck > .today-summary-card[data-collapsed="true"] > .today-summary-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: auto;
+  min-height: 38px;
+  padding: 7px 11px;
+  gap: 7px;
+  margin: 0;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  border-radius: 14px;
+  box-shadow: none;
+  font: inherit;
+}
+
+.single-card-deck > .collapsible-card[data-collapsed="true"] .collapsible-card-summary-main {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.single-card-deck > .collapsible-card[data-collapsed="true"] .collapsible-chevron {
+  display: none;
+}
+
+.single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-compact-label) .collapsible-card-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.single-card-deck > .collapsible-card[data-collapsed="true"] .collapsible-card-compact-label {
+  display: inline-block;
+}
+
+.single-card-deck > .collapsible-card[data-collapsed="true"] .collapsible-card-badge {
+  padding: 1px 6px;
+  font-size: 11px;
+  background: var(--paper-raised);
+}
+
+.single-card-deck > .collapsible-card[data-collapsed="false"] {
+  order: 10;
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+}
+
+.single-card-deck > .collapsible-card[data-collapsed="false"] .collapsible-card-compact-label {
+  display: none;
+}
+
+@media (max-width: 480px) {
+  .single-card-deck {
+    gap: 6px;
+  }
+
+  .single-card-deck > .collapsible-card[data-collapsed="true"] > .collapsible-card-details > .collapsible-card-summary,
+  .single-card-deck > .today-summary-card[data-collapsed="true"] > .today-summary-toggle-btn {
+    min-height: 36px;
+    padding: 6px 10px;
+    gap: 5px;
+  }
+
+  .single-card-deck > .collapsible-card[data-collapsed="true"] .collapsible-card-compact-label {
+    font-size: 12.5px;
+    max-width: 118px;
+  }
 }
 
 .card-sub-details {

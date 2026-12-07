@@ -30,22 +30,63 @@ export function createCategoryManager({
   let draggedCategoryId = null;
   let initializedCollapsedNodes = Array.isArray(initialUi.collapsedCategoryIds);
   const collapsedNodes = new Set(initializedCollapsedNodes ? initialUi.collapsedCategoryIds : []);
+  let activeSectionKey = 'category-overview';
+  let isSyncingDeck = false;
   const expandedSections = new Set();
 
-  function createCollapsibleSection({ key, titleText, badgeText = '', className = '', behaviorTarget = null }) {
+  const CATEGORY_CARD_ICONS = {
+    overview: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+    tree: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 11.2 15.5 7.2"/><path d="M8.5 12.8 15.5 16.8"/></svg>',
+    list: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>',
+  };
+
+  function syncCategoryDeck(deckEl, nextActiveKey) {
+    if (!deckEl) return;
+    isSyncingDeck = true;
+    try {
+      const cards = deckEl.querySelectorAll(':scope > .collapsible-card');
+      for (const cardEl of cards) {
+        const cardKey = cardEl.dataset.collapsibleKey;
+        const shouldOpen = Boolean(nextActiveKey && cardKey === nextActiveKey);
+        cardEl.dataset.collapsed = shouldOpen ? 'false' : 'true';
+        const detailsEl = cardEl.querySelector(':scope > .collapsible-card-details');
+        if (detailsEl) {
+          detailsEl._lastAppliedOpen = shouldOpen;
+          if (detailsEl.open !== shouldOpen) {
+            detailsEl.open = shouldOpen;
+          }
+        }
+      }
+    } finally {
+      isSyncingDeck = false;
+    }
+  }
+
+  function createCollapsibleSection({
+    key,
+    titleText,
+    compactLabel = '',
+    iconSvg = '',
+    badgeText = '',
+    className = '',
+    behaviorTarget = null,
+  }) {
     const card = document.createElement('section');
     card.className = ['card', 'collapsible-card', className].filter(Boolean).join(' ');
-    const isOpen = expandedSections.has(key);
+    const isOpen = activeSectionKey === key;
     card.dataset.collapsed = isOpen ? 'false' : 'true';
     card.dataset.collapsibleKey = key;
 
     const details = document.createElement('details');
     details.className = 'collapsible-card-details';
+    details._lastAppliedOpen = isOpen;
     details.open = isOpen;
 
     const summary = document.createElement('summary');
     summary.className = 'collapsible-card-summary';
     if (behaviorTarget) summary.dataset.behaviorTarget = behaviorTarget;
+    summary.setAttribute('aria-label', titleText);
+    summary.title = titleText;
 
     const main = document.createElement('span');
     main.className = 'collapsible-card-summary-main';
@@ -53,10 +94,24 @@ export function createCategoryManager({
     chev.className = 'collapsible-chevron';
     chev.setAttribute('aria-hidden', 'true');
     chev.textContent = '▸';
+    main.appendChild(chev);
+    if (iconSvg) {
+      const iconEl = document.createElement('span');
+      iconEl.className = 'collapsible-card-icon';
+      iconEl.setAttribute('aria-hidden', 'true');
+      iconEl.innerHTML = iconSvg;
+      main.appendChild(iconEl);
+    }
     const title = document.createElement('h2');
     title.className = 'card-title collapsible-card-title';
     title.textContent = titleText;
-    main.append(chev, title);
+    main.appendChild(title);
+    if (compactLabel) {
+      const compactEl = document.createElement('span');
+      compactEl.className = 'collapsible-card-compact-label';
+      compactEl.textContent = compactLabel;
+      main.appendChild(compactEl);
+    }
     summary.appendChild(main);
 
     if (badgeText) {
@@ -69,10 +124,32 @@ export function createCategoryManager({
     const body = document.createElement('div');
     body.className = 'collapsible-card-body';
 
+    const applyToggle = (nextOpen) => {
+      activeSectionKey = nextOpen ? key : null;
+      const deckEl = card.closest('.single-card-deck');
+      if (deckEl) {
+        syncCategoryDeck(deckEl, activeSectionKey);
+      } else {
+        card.dataset.collapsed = nextOpen ? 'false' : 'true';
+      }
+    };
+
+    summary.onclick = (e) => {
+      e.preventDefault();
+      const nextOpen = !details.open;
+      isSyncingDeck = true;
+      details._lastAppliedOpen = nextOpen;
+      details.open = nextOpen;
+      isSyncingDeck = false;
+      applyToggle(nextOpen);
+    };
+
     details.ontoggle = () => {
-      if (details.open) expandedSections.add(key);
-      else expandedSections.delete(key);
-      card.dataset.collapsed = details.open ? 'false' : 'true';
+      if (isSyncingDeck || !details.isConnected || details.open === details._lastAppliedOpen) {
+        return;
+      }
+      details._lastAppliedOpen = details.open;
+      applyToggle(details.open);
     };
 
     details.append(summary, body);
@@ -115,24 +192,28 @@ export function createCategoryManager({
 
   function render() {
     destroy();
-    const fragment = document.createDocumentFragment();
+    const deck = document.createElement('div');
+    deck.className = 'single-card-deck';
+    deck.dataset.singleCardDeck = 'categories';
 
     // 1. Header Card with Title & Quick Stats
-    fragment.appendChild(renderHeaderCard());
+    deck.appendChild(renderHeaderCard());
 
     // 2. Interactive Animated Tree Card (Categories <-> Activities)
-    fragment.appendChild(renderVisualTreeCard());
+    deck.appendChild(renderVisualTreeCard());
 
     // 3. Management Tree & List Card (CRUD)
-    fragment.appendChild(renderTreeCard());
+    deck.appendChild(renderTreeCard());
 
-    return fragment;
+    return deck;
   }
 
   function renderVisualTreeCard() {
     const { card, body } = createCollapsibleSection({
       key: 'category-visual-tree',
       titleText: 'Arbre des catégories et activités',
+      compactLabel: 'Arbre',
+      iconSvg: CATEGORY_CARD_ICONS.tree,
       className: 'category-visual-tree-card',
       behaviorTarget: 'category-visual-tree-toggle',
     });
@@ -169,20 +250,28 @@ export function createCategoryManager({
   }
 
   function renderHeaderCard() {
-    const card = document.createElement('section');
-    card.className = 'card category-manager-header';
+    const rootsCount = getRoots(state.categories).length;
+    const totalCount = state.categories.length;
+    const subCount = totalCount - rootsCount;
+    const entriesWithCat = state.entries.filter(e => Boolean(e.categoryId)).length;
+
+    const { card, body } = createCollapsibleSection({
+      key: 'category-overview',
+      titleText: 'Gestion des catégories',
+      compactLabel: 'Vue d’ensemble',
+      iconSvg: CATEGORY_CARD_ICONS.overview,
+      badgeText: String(totalCount),
+      className: 'category-manager-header',
+      behaviorTarget: 'category-overview-toggle',
+    });
 
     const topRow = document.createElement('div');
     topRow.className = 'category-manager-header__top';
 
-    const titleGroup = document.createElement('div');
-    const title = document.createElement('h2');
-    title.className = 'card-title';
-    title.textContent = 'Gestion des catégories';
     const subtitle = document.createElement('p');
     subtitle.className = 'muted';
+    subtitle.style.margin = '0';
     subtitle.textContent = 'Créez, modifiez et organisez vos catégories avec des étiquettes colorées pour catégoriser vos activités.';
-    titleGroup.append(title, subtitle);
 
     const headerActions = document.createElement('div');
     headerActions.className = 'category-header-actions';
@@ -212,14 +301,8 @@ export function createCategoryManager({
     };
 
     headerActions.append(addRootBtn, mergeBtn);
-    topRow.append(titleGroup, headerActions);
-    card.appendChild(topRow);
-
-    // Stats Grid
-    const rootsCount = getRoots(state.categories).length;
-    const totalCount = state.categories.length;
-    const subCount = totalCount - rootsCount;
-    const entriesWithCat = state.entries.filter(e => Boolean(e.categoryId)).length;
+    topRow.append(subtitle, headerActions);
+    body.appendChild(topRow);
 
     const statsGrid = document.createElement('div');
     statsGrid.className = 'category-stats-grid';
@@ -231,7 +314,7 @@ export function createCategoryManager({
       createStatPill('Entrées classées', entriesWithCat)
     );
 
-    card.appendChild(statsGrid);
+    body.appendChild(statsGrid);
     return card;
   }
 
@@ -252,6 +335,8 @@ export function createCategoryManager({
     const { card, body } = createCollapsibleSection({
       key: 'category-tree-list',
       titleText: 'Liste et gestion des catégories',
+      compactLabel: 'Liste',
+      iconSvg: CATEGORY_CARD_ICONS.list,
       badgeText: String(state.categories.length),
       className: 'category-manager-content',
       behaviorTarget: 'category-list-card-toggle',
