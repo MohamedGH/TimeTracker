@@ -59,13 +59,52 @@ export function migrateCategoryTree(customCategories = [], subCategories = []) {
   }));
 }
 
+export function compareFrenchLabels(a, b) {
+  return String(a || '').localeCompare(String(b || ''), 'fr', { sensitivity: 'base' });
+}
+
 export function getChildren(nodes, parentId = null) {
   if (!Array.isArray(nodes)) return [];
-  return nodes.filter(node => node && (node.parentId ?? null) === parentId);
+  return nodes
+    .filter(node => node && (node.parentId ?? null) === parentId)
+    .sort((a, b) => compareFrenchLabels(a.label, b.label));
 }
 
 export function getRoots(nodes) {
   return getChildren(nodes, null);
+}
+
+export function flattenCategoryTree(nodes) {
+  if (!Array.isArray(nodes) || !nodes.length) return [];
+  const safe = nodes.filter(node => node?.id);
+  const ids = new Set(safe.map(node => node.id));
+  const byParent = new Map();
+  for (const node of safe) {
+    const pId = node.parentId && node.parentId !== node.id && ids.has(node.parentId) ? node.parentId : null;
+    if (!byParent.has(pId)) byParent.set(pId, []);
+    byParent.get(pId).push(node);
+  }
+  for (const siblings of byParent.values()) {
+    siblings.sort((a, b) => compareFrenchLabels(a.label, b.label));
+  }
+  const result = [];
+  const visited = new Set();
+  const visit = (parentId) => {
+    for (const node of byParent.get(parentId) || []) {
+      if (visited.has(node.id)) continue;
+      visited.add(node.id);
+      result.push(node);
+      visit(node.id);
+    }
+  };
+  visit(null);
+  if (result.length < safe.length) {
+    const remaining = safe
+      .filter(node => !visited.has(node.id))
+      .sort((a, b) => compareFrenchLabels(a.label, b.label));
+    result.push(...remaining);
+  }
+  return result;
 }
 
 export function getAncestors(nodes, nodeId) {

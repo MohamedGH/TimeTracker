@@ -3,7 +3,7 @@
  * sorting, and filtering one-click activity shortcuts grouped by category.
  */
 
-import { formatCategoryPath, getAncestors } from './category-tree.js';
+import { formatCategoryPath, getAncestors, compareFrenchLabels } from './category-tree.js';
 import { getCategoryColor } from './category-palette.js';
 import { normalizeSearchText } from './ui-state.js';
 import {
@@ -438,12 +438,10 @@ export function searchLaunchableActivities({
 
   return results
     .sort((a, b) => (
-      b._matchScore - a._matchScore
+      (cleanQuery ? (b._matchScore - a._matchScore) : 0)
       || (prioritizeAsync ? ((b.isAsync ? 1 : 0) - (a.isAsync ? 1 : 0)) : 0)
-      || (b.isSaved ? 1 : 0) - (a.isSaved ? 1 : 0)
-      || b.count - a.count
-      || (b.lastDate || '').localeCompare(a.lastDate || '')
-      || a.name.localeCompare(b.name, 'fr')
+      || compareFrenchLabels(a.name, b.name)
+      || compareFrenchLabels(a.categoryPath, b.categoryPath)
     ))
     .slice(0, Math.max(1, limit))
     .map(({ _matchScore, ...item }) => item);

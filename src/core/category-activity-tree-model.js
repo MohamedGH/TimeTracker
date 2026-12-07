@@ -4,7 +4,7 @@
  */
 
 import { formatDuration } from './statistics.js';
-import { wouldCreateCycle } from './category-tree.js';
+import { wouldCreateCycle, compareFrenchLabels } from './category-tree.js';
 import { normalizeSearchText } from './ui-state.js';
 
 export const TREE_NODE_TYPES = Object.freeze({
@@ -51,12 +51,15 @@ export function buildCategoryActivityTree({
 
   const categoryMap = new Map(safeCategories.map(c => [c.id, c]));
 
-  // Group child categories by parentId
+  // Group child categories by parentId, sorted alphabetically
   const childrenByParent = new Map();
   for (const cat of safeCategories) {
     const parentKey = cat.parentId && categoryMap.has(cat.parentId) ? cat.parentId : '__root__';
     if (!childrenByParent.has(parentKey)) childrenByParent.set(parentKey, []);
     childrenByParent.get(parentKey).push(cat);
+  }
+  for (const siblings of childrenByParent.values()) {
+    siblings.sort((a, b) => compareFrenchLabels(a.label, b.label));
   }
 
   // Group activities & entries per categoryId
@@ -154,7 +157,7 @@ export function buildCategoryActivityTree({
       const childActivityNodes = (act.rawId ? (childBucketsByParentId.get(act.rawId) || []) : [])
         .map(child => buildNode(child, nextVisited))
         .filter(Boolean)
-        .sort((a, b) => b.totalMins - a.totalMins || b.sessionCount - a.sessionCount || a.label.localeCompare(b.label, 'fr'));
+        .sort((a, b) => compareFrenchLabels(a.label, b.label));
 
       const sortedSessions = [...act.sessions]
         .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.start || '').localeCompare(a.start || ''))
@@ -188,7 +191,7 @@ export function buildCategoryActivityTree({
     return rootBuckets
       .map(act => buildNode(act))
       .filter(Boolean)
-      .sort((a, b) => b.totalMins - a.totalMins || b.sessionCount - a.sessionCount || a.label.localeCompare(b.label, 'fr'));
+      .sort((a, b) => compareFrenchLabels(a.label, b.label));
   };
 
   // Recursive category node builder
@@ -368,8 +371,8 @@ export function collectMatchingTreeSuggestions(rawTree, query = '', limit = 8) {
     .sort((a, b) => (
       a._score - b._score
       || (a.type === b.type ? 0 : a.type === TREE_NODE_TYPES.CATEGORY ? -1 : 1)
-      || b.totalMins - a.totalMins
-      || a.label.localeCompare(b.label, 'fr')
+      || compareFrenchLabels(a.label, b.label)
+      || compareFrenchLabels(a.categoryPath, b.categoryPath)
     ))
     .slice(0, Math.max(1, limit))
     .map(({ _score, ...item }) => item);

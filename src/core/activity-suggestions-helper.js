@@ -3,7 +3,7 @@
  * attached directly underneath activity text inputs, filtered by selected category/subcategory.
  */
 
-import { getDescendants } from './category-tree.js';
+import { getDescendants, compareFrenchLabels } from './category-tree.js';
 import { getUsualCategoryForActivity } from './suggestions-engine.js';
 import { disableNativeDatalistPopup } from './viewport-keyboard.js';
 import { normalizeSearchText } from './ui-state.js';
@@ -50,6 +50,8 @@ export function attachActivitySuggestionsToInput({
       seen.add(name.toLowerCase());
       matches.push(name);
     }
+
+    matches.sort(compareFrenchLabels);
 
     for (const e of (Array.isArray(entries) ? entries : [])) {
       const name = String(e.activity || '').trim();

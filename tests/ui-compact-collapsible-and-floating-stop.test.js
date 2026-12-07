@@ -340,4 +340,97 @@ describe('UI compact layout, collapsible defaults, top running chrono, and float
     ui.destroy();
     root.remove();
   });
+
+  it('shows only one open card at a time on multi-card pages and renders others as compact icon + label tabs', async () => {
+    window.location.hash = '#entry';
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const app = await createAppState();
+    app.state.entries = [
+      { id: 's1', activity: 'Lecture', categoryId: 'loisirs', date: today(), start: '10:00', end: '10:30', mins: 30 },
+    ];
+    await app.persist();
+
+    const ui = createUI({
+      root,
+      state: app.state,
+      stateManager: app.stateManager,
+      persist: app.persist,
+      authClient: { isConfigured: () => false, signOut: async () => {} },
+    });
+
+    // 1. On #entry: exactly 1 open card (entry-search), 3 compact icon+text tabs
+    const getOpenKeys = (deckSelector) => {
+      const deck = root.querySelector(deckSelector);
+      if (!deck) return [];
+      return [...deck.querySelectorAll(':scope > .collapsible-card')]
+        .filter((el) => el.dataset.collapsed === 'false')
+        .map((el) => el.dataset.collapsibleKey);
+    };
+    const getCompactTabs = (deckSelector) => {
+      const deck = root.querySelector(deckSelector);
+      if (!deck) return [];
+      return [...deck.querySelectorAll(':scope > .collapsible-card[data-collapsed="true"]')].map((el) => ({
+        key: el.dataset.collapsibleKey,
+        hasIcon: Boolean(el.querySelector('.collapsible-card-icon svg')),
+        compactLabel: el.querySelector('.collapsible-card-compact-label')?.textContent || '',
+      }));
+    };
+
+    expect(getOpenKeys('[data-single-card-deck="entry"]')).toEqual(['entry-search']);
+    expect(getCompactTabs('[data-single-card-deck="entry"]')).toEqual([
+      { key: 'entry-timer', hasIcon: true, compactLabel: 'Chrono' },
+      { key: 'entry-today', hasIcon: true, compactLabel: 'Aujourd’hui' },
+      { key: 'entry-manual', hasIcon: true, compactLabel: 'Saisie' },
+    ]);
+
+    // Opening manual entry collapses entry-search and keeps only 1 open card
+    root.querySelector('[data-behavior-target="entry-manual-toggle"]').click();
+    expect(getOpenKeys('[data-single-card-deck="entry"]')).toEqual(['entry-manual']);
+    expect(getCompactTabs('[data-single-card-deck="entry"]').some((t) => t.key === 'entry-search' && t.hasIcon && t.compactLabel === 'Recherche')).toBe(true);
+
+    // Opening today summary collapses entry-manual and opens only entry-today
+    root.querySelector('[data-behavior-target="today-summary-toggle"]').click();
+    expect(getOpenKeys('[data-single-card-deck="entry"]')).toEqual(['entry-today']);
+
+    // Opening idle timer collapses entry-today
+    root.querySelector('[data-behavior-target="timer-idle-toggle"]').click();
+    expect(getOpenKeys('[data-single-card-deck="entry"]')).toEqual(['entry-timer']);
+
+    // 2. On #categories: exactly 1 open card at a time, switching tabs collapses previous card
+    root.querySelector('#nav-categories').click();
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-single-card-deck="categories"]')).toBeTruthy();
+    });
+    expect(getOpenKeys('[data-single-card-deck="categories"]')).toEqual(['category-overview']);
+    expect(getCompactTabs('[data-single-card-deck="categories"]')).toEqual([
+      { key: 'category-visual-tree', hasIcon: true, compactLabel: 'Arbre' },
+      { key: 'category-tree-list', hasIcon: true, compactLabel: 'Liste' },
+    ]);
+
+    root.querySelector('[data-behavior-target="category-visual-tree-toggle"]').click();
+    expect(getOpenKeys('[data-single-card-deck="categories"]')).toEqual(['category-visual-tree']);
+
+    root.querySelector('[data-behavior-target="category-list-card-toggle"]').click();
+    expect(getOpenKeys('[data-single-card-deck="categories"]')).toEqual(['category-tree-list']);
+
+    // 3. On #data: exactly 1 open card at a time
+    window.location.hash = '#data';
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-single-card-deck="data"]')).toBeTruthy();
+    });
+    expect(getOpenKeys('[data-single-card-deck="data"]')).toEqual(['data-card']);
+    expect(getCompactTabs('[data-single-card-deck="data"]')).toEqual([
+      { key: 'trash-card', hasIcon: true, compactLabel: 'Corbeille' },
+    ]);
+
+    root.querySelector('[data-behavior-target="trash-card-toggle"]').click();
+    expect(getOpenKeys('[data-single-card-deck="data"]')).toEqual(['trash-card']);
+    expect(getCompactTabs('[data-single-card-deck="data"]')).toEqual([
+      { key: 'data-card', hasIcon: true, compactLabel: 'Données' },
+    ]);
+
+    ui.destroy();
+    root.remove();
+  });
 });

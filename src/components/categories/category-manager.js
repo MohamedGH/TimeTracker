@@ -1,4 +1,4 @@
-import { getRoots, getChildren, getDescendants, formatCategoryPath, wouldCreateCycle } from '../../core/category-tree.js';
+import { getRoots, getChildren, getDescendants, formatCategoryPath, wouldCreateCycle, compareFrenchLabels, flattenCategoryTree } from '../../core/category-tree.js';
 import { addCategory, updateCategory, moveCategory, deleteCategory } from '../../state/category-actions.js';
 import { CATEGORY_PALETTE, DEFAULT_CATEGORY_COLOR, createCategoryBadge } from '../../core/category-palette.js';
 import { trackEvent } from '../../core/analytics/analytics.js';
@@ -387,6 +387,10 @@ export function createCategoryManager({
           const normPath = normalizeSearchText(formatCategoryPath(state.categories, c.id));
           return normLabel.includes(clean) || normPath.includes(clean);
         })
+        .sort((a, b) => compareFrenchLabels(
+          formatCategoryPath(state.categories, a.id) || a.label,
+          formatCategoryPath(state.categories, b.id) || b.label
+        ))
         .slice(0, 8);
 
       if (!matches.length) {
@@ -604,7 +608,12 @@ export function createCategoryManager({
 
     // If searching or filtering by flat criteria, show matching list
     if (searchQuery.trim() || activeColorFilter || activeFilter !== 'all') {
-      const matching = allCategories.filter(matchesFilters);
+      const matching = allCategories
+        .filter(matchesFilters)
+        .sort((a, b) => compareFrenchLabels(
+          formatCategoryPath(allCategories, a.id) || a.label,
+          formatCategoryPath(allCategories, b.id) || b.label
+        ));
       if (!matching.length) {
         const empty = document.createElement('div');
         empty.className = 'empty';
@@ -1052,7 +1061,7 @@ export function renderCategoryEditorModal({ state, modal, persist, rerender, onB
     getDescendants(state.categories, existingCategory.id).forEach(d => invalidParentIds.add(d.id));
   }
 
-  state.categories
+  flattenCategoryTree(state.categories)
     .filter(c => !invalidParentIds.has(c.id))
     .forEach(c => {
       const opt = document.createElement('option');

@@ -1,4 +1,4 @@
-import { formatCategoryPath } from '../../core/category-tree.js';
+import { formatCategoryPath, flattenCategoryTree } from '../../core/category-tree.js';
 import { formatDuration } from '../../core/statistics.js';
 import { isolateModalEvents } from '../../core/modal-events.js';
 import { getUsualCategoryForActivity } from '../../core/suggestions-engine.js';
@@ -32,7 +32,7 @@ function populateCategorySelect(selectEl, categories, selectedId) {
   noneOpt.textContent = 'Aucune catégorie';
   selectEl.appendChild(noneOpt);
 
-  for (const c of categories) {
+  for (const c of flattenCategoryTree(categories)) {
     const opt = document.createElement('option');
     opt.value = c.id;
     opt.textContent = formatCategoryPath(categories, c.id) || c.label;

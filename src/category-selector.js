@@ -73,7 +73,7 @@ export function installCategorySelectors(root) {
         const label = option.path[parentPath.length];
         if (!result.some(item => item.label === label)) result.push({ label, id: option.id });
       }
-      return result;
+      return result.sort((a, b) => a.label.localeCompare(b.label, 'fr', { sensitivity: 'base' }));
     };
 
     const currentPath = () => pathForId(select.value);

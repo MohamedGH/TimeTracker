@@ -916,7 +916,7 @@ export function createUI({
     lastCompletedEndPrompt = null;
   }
 
-  async function performUndo() {
+  async function performUndo(options = {}) {
     syncStateToStateManager();
     let result = null;
     if (_stateManager?.undo) {
@@ -935,6 +935,9 @@ export function createUI({
     await syncQuickTilesToNative();
     pushActiveTimerToNative(state.activeTimer, state.timerUpdatedAt || 0).catch(() => {});
     errorManager.notifyInfo(`Annulé : ${result.label}`);
+    if (!options?.keepTodayOpen) {
+      entryExpandedKey = 'entry-timer';
+    }
     rerender();
     return true;
   }
@@ -1778,6 +1781,7 @@ export function createUI({
         `Gabarit « ${template.name} » lancé — Étape ${run.currentIndex + 1}/${run.steps.length} : ${firstStep.activity}`
       );
       routeManager.navigate('entry');
+      entryExpandedKey = 'entry-timer';
       rerender();
       return true;
     } catch (err) {
@@ -2166,6 +2170,7 @@ export function createUI({
       }
       const saved = await persistSafelyForAction('template');
       if (!saved) return false;
+      entryExpandedKey = 'entry-timer';
       pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
       trackEvent(
         ANALYTICS_EVENTS.TEMPLATE_STARTED,
@@ -12896,11 +12901,7 @@ export function createUI({
     return { wrap, textarea: ta };
   }
 
-  function card(title) {
-    const c = node('section', 'card');
-    c.appendChild(node('h2', 'card-title', title));
-    return c;
-  }
+
 
   function createCollapsibleCard({
     key,

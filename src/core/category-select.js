@@ -1,9 +1,11 @@
-import { getCategoryPath } from './category-tree.js';
+import { getCategoryPath, compareFrenchLabels } from './category-tree.js';
 import { escapeHtml } from './html.js';
 
 /** Build a flat select while preserving unlimited hierarchy visually. */
 export function buildCategoryOptions(categories, selectedId = null, parentId = null, depth = 0) {
-  const children = categories.filter(category => (category.parentId ?? null) === parentId);
+  const children = categories
+    .filter(category => (category.parentId ?? null) === parentId)
+    .sort((a, b) => compareFrenchLabels(a.label, b.label));
 
   return children.map(category => {
     const selected = category.id === selectedId ? ' selected' : '';

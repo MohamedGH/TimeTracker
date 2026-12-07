@@ -3,7 +3,7 @@
  * matching time entries and active timer references.
  */
 
-import { formatCategoryPath, getDescendants } from '../core/category-tree.js';
+import { formatCategoryPath, getDescendants, compareFrenchLabels } from '../core/category-tree.js';
 import { getCategoryColor } from '../core/category-palette.js';
 import { normalizeSearchText } from '../core/ui-state.js';
 
@@ -40,13 +40,17 @@ export function findSavedActivityMatch(activities = [], { activityId = null, lab
 export function getActivityChildren(activities = [], parentId = null) {
   const safe = Array.isArray(activities) ? activities : [];
   const targetParent = parentId || null;
-  return safe.filter(item => (item?.parentId || null) === targetParent);
+  return safe
+    .filter(item => (item?.parentId || null) === targetParent)
+    .sort((a, b) => compareFrenchLabels(activityLabel(a), activityLabel(b)));
 }
 
 export function getActivityRoots(activities = []) {
   const safe = Array.isArray(activities) ? activities : [];
   const ids = new Set(safe.map(item => item?.id).filter(Boolean));
-  return safe.filter(item => !item?.parentId || !ids.has(item.parentId) || item.parentId === item.id);
+  return safe
+    .filter(item => !item?.parentId || !ids.has(item.parentId) || item.parentId === item.id)
+    .sort((a, b) => compareFrenchLabels(activityLabel(a), activityLabel(b)));
 }
 
 export function getActivityAncestors(activities = [], activityId) {
@@ -659,10 +663,8 @@ export function collectMergeableActivities({
   }
 
   return [...byKey.values()].sort((a, b) => (
-    (b.isSaved ? 1 : 0) - (a.isSaved ? 1 : 0)
-    || b.entryCount - a.entryCount
-    || b.useCount - a.useCount
-    || a.label.localeCompare(b.label, 'fr')
+    compareFrenchLabels(a.label, b.label)
+    || compareFrenchLabels(a.categoryPath, b.categoryPath)
   ));
 }
 
@@ -1124,7 +1126,10 @@ export function collectAllActivitiesDirectory({
     });
   }
 
-  return items;
+  return items.sort((a, b) => (
+    compareFrenchLabels(a.label, b.label)
+    || compareFrenchLabels(a.hierarchyPath, b.hierarchyPath)
+  ));
 }
 
 /**
@@ -1187,13 +1192,13 @@ export function filterActivitiesDirectory(
   });
 
   if (sortBy === 'duration') {
-    filtered.sort((a, b) => b.totalMins - a.totalMins || b.entryCount - a.entryCount || a.label.localeCompare(b.label, 'fr'));
+    filtered.sort((a, b) => b.totalMins - a.totalMins || b.entryCount - a.entryCount || compareFrenchLabels(a.label, b.label));
   } else if (sortBy === 'count') {
-    filtered.sort((a, b) => b.entryCount - a.entryCount || b.totalMins - a.totalMins || a.label.localeCompare(b.label, 'fr'));
+    filtered.sort((a, b) => b.entryCount - a.entryCount || b.totalMins - a.totalMins || compareFrenchLabels(a.label, b.label));
   } else if (sortBy === 'recent') {
-    filtered.sort((a, b) => (b.lastUsedDate || '').localeCompare(a.lastUsedDate || '') || b.entryCount - a.entryCount || a.label.localeCompare(b.label, 'fr'));
-  } else if (sortBy === 'alpha') {
-    filtered.sort((a, b) => a.label.localeCompare(b.label, 'fr'));
+    filtered.sort((a, b) => (b.lastUsedDate || '').localeCompare(a.lastUsedDate || '') || b.entryCount - a.entryCount || compareFrenchLabels(a.label, b.label));
+  } else if (sortBy === 'alpha' || sortBy === 'hierarchy') {
+    filtered.sort((a, b) => compareFrenchLabels(a.label, b.label) || compareFrenchLabels(a.hierarchyPath, b.hierarchyPath));
   }
 
   return filtered;

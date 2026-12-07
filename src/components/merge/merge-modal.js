@@ -1,4 +1,4 @@
-import { formatCategoryPath } from '../../core/category-tree.js';
+import { formatCategoryPath, flattenCategoryTree } from '../../core/category-tree.js';
 import { createCategoryBadge } from '../../core/category-palette.js';
 import { computeCategoryMergeImpact } from '../../state/category-actions.js';
 import {
@@ -230,7 +230,7 @@ export function renderMergeModal({
       entryCounts.set(e.categoryId, (entryCounts.get(e.categoryId) || 0) + 1);
     }
 
-    for (const cat of safeCategories) {
+    for (const cat of flattenCategoryTree(safeCategories)) {
       const path = formatCategoryPath(safeCategories, cat.id);
       const count = entryCounts.get(cat.id) || 0;
       const suffix = count > 0 ? ` (${count} session${count > 1 ? 's' : ''})` : '';
