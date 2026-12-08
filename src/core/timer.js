@@ -20,6 +20,12 @@ export function createTimerState(timer = null) {
   const pausedAt = Number.isFinite(Number(timer.pausedAt)) && Number(timer.pausedAt) > 0
     ? Number(timer.pausedAt)
     : null;
+  const pauseHistory = Array.isArray(timer.pauseHistory)
+    ? timer.pauseHistory.map(p => ({
+        startTs: Number(p.startTs),
+        ...(Number.isFinite(Number(p.endTs)) ? { endTs: Number(p.endTs) } : {}),
+      })).filter(p => Number.isFinite(p.startTs))
+    : [];
   const id = typeof timer.id === 'string' && timer.id.trim() ? timer.id.trim() : null;
   const pausedTemplateRun = timer.pausedTemplateRun && typeof timer.pausedTemplateRun === 'object'
     ? timer.pausedTemplateRun
@@ -32,6 +38,7 @@ export function createTimerState(timer = null) {
     pausedMs: _pm,
     pausedAt: _pa,
     pausedTemplateRun: _ptr,
+    pauseHistory: _ph,
     id: _id,
     ...rest
   } = timer;
@@ -41,6 +48,7 @@ export function createTimerState(timer = null) {
     categoryId: timer.categoryId ?? timer.cat ?? null,
     ...(pausedMs > 0 ? { pausedMs } : {}),
     ...(pausedAt ? { pausedAt } : {}),
+    ...(pauseHistory.length > 0 ? { pauseHistory } : {}),
     ...(pausedTemplateRun ? { pausedTemplateRun } : {}),
     ...(startLocation ? { startLocation } : {}),
     ...(content ? { content } : {}),
@@ -59,6 +67,7 @@ export function createActiveTimer({
   date,
   pausedMs = 0,
   pausedAt = null,
+  pauseHistory = [],
   startLocation = null,
   location = null,
   content = '',
@@ -79,6 +88,12 @@ export function createActiveTimer({
   const safePausedAt = Number.isFinite(Number(pausedAt)) && Number(pausedAt) > 0
     ? Number(pausedAt)
     : null;
+  const resolvedPauseHistory = Array.isArray(pauseHistory)
+    ? pauseHistory.map(p => ({
+        startTs: Number(p.startTs),
+        ...(Number.isFinite(Number(p.endTs)) ? { endTs: Number(p.endTs) } : {}),
+      })).filter(p => Number.isFinite(p.startTs))
+    : [];
   const resolvedId = typeof id === 'string' && id.trim() ? id.trim() : crypto.randomUUID();
   return {
     id: resolvedId,
@@ -90,6 +105,7 @@ export function createActiveTimer({
     date,
     ...(safePausedMs > 0 ? { pausedMs: safePausedMs } : {}),
     ...(safePausedAt ? { pausedAt: safePausedAt } : {}),
+    ...(resolvedPauseHistory.length > 0 ? { pauseHistory: resolvedPauseHistory } : {}),
     ...(normalizedStart ? { startLocation: normalizedStart } : {}),
     ...(cleanPermanentContent ? { content: cleanPermanentContent } : {}),
     ...(cleanStartContent ? { startContent: cleanStartContent } : {}),
@@ -125,10 +141,18 @@ export function pauseTimerState(timer, nowTs = Date.now()) {
   const pausedAt = Number.isFinite(alreadyPausedAt) && alreadyPausedAt > 0
     ? alreadyPausedAt
     : safeNow;
+
+  const existingHistory = Array.isArray(timer.pauseHistory) ? timer.pauseHistory : [];
+  const hasOpenPause = existingHistory.length > 0 && !existingHistory[existingHistory.length - 1].endTs;
+  const pauseHistory = hasOpenPause
+    ? existingHistory
+    : [...existingHistory, { startTs: pausedAt }];
+
   return createTimerState({
     ...timer,
     id: typeof timer.id === 'string' && timer.id.trim() ? timer.id.trim() : crypto.randomUUID(),
     pausedAt,
+    pauseHistory,
   });
 }
 
@@ -140,11 +164,21 @@ export function resumeTimerState(timer, nowTs = Date.now()) {
     ? Math.max(0, safeNow - pausedAt)
     : 0;
   const totalPausedMs = Math.max(0, Number(timer.pausedMs) || 0) + extraPausedMs;
+
+  const existingHistory = Array.isArray(timer.pauseHistory) ? timer.pauseHistory : [];
+  const pauseHistory = existingHistory.map((p, idx) => {
+    if (idx === existingHistory.length - 1 && !p.endTs) {
+      return { ...p, endTs: safeNow };
+    }
+    return p;
+  });
+
   const { pausedAt: _pa, pausedTemplateRun: _ptr, ...rest } = timer;
   return createTimerState({
     ...rest,
     id: typeof timer.id === 'string' && timer.id.trim() ? timer.id.trim() : crypto.randomUUID(),
     ...(totalPausedMs > 0 ? { pausedMs: totalPausedMs } : { pausedMs: 0 }),
+    ...(pauseHistory.length > 0 ? { pauseHistory } : {}),
   });
 }
 

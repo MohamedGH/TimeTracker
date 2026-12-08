@@ -62,6 +62,7 @@ export function createTimeEntry({
   endLocation,
   location,
   locations,
+  pauseHistory,
   content,
   startContent,
   endContent,
@@ -76,6 +77,12 @@ export function createTimeEntry({
   const resolvedEndLoc = normalizeLocation(endLocation);
   const resolvedLocations = Array.isArray(locations)
     ? locations.map(normalizeLocation).filter(Boolean)
+    : [];
+  const resolvedPauseHistory = Array.isArray(pauseHistory)
+    ? pauseHistory.map(p => ({
+        startTs: Number(p.startTs),
+        ...(Number.isFinite(Number(p.endTs)) ? { endTs: Number(p.endTs) } : {}),
+      })).filter(p => Number.isFinite(p.startTs))
     : [];
   const resolvedContent = typeof content === 'string' ? content.trim() : '';
   const resolvedStartContent = typeof startContent === 'string' ? startContent.trim() : '';
@@ -118,6 +125,7 @@ export function createTimeEntry({
     ...(resolvedStartLoc ? { startLocation: resolvedStartLoc } : {}),
     ...(resolvedEndLoc ? { endLocation: resolvedEndLoc } : {}),
     ...(resolvedLocations.length > 0 ? { locations: resolvedLocations } : {}),
+    ...(resolvedPauseHistory.length > 0 ? { pauseHistory: resolvedPauseHistory } : {}),
     ...(resolvedContent ? { content: resolvedContent } : {}),
     ...(resolvedStartContent ? { startContent: resolvedStartContent } : {}),
     ...(resolvedEndContent ? { endContent: resolvedEndContent } : {}),
@@ -157,6 +165,7 @@ export function isTimeEntry(value) {
     (value.endLocation === undefined || value.endLocation === null || isValidCoordinates(value.endLocation)) &&
     (value.location === undefined || value.location === null || isValidCoordinates(value.location)) &&
     (value.locations === undefined || value.locations === null || (Array.isArray(value.locations) && value.locations.every(isValidCoordinates))) &&
+    (value.pauseHistory === undefined || value.pauseHistory === null || (Array.isArray(value.pauseHistory) && value.pauseHistory.every(p => p && Number.isFinite(p.startTs)))) &&
     (value.content === undefined || value.content === null || typeof value.content === 'string') &&
     (value.startContent === undefined || value.startContent === null || typeof value.startContent === 'string') &&
     (value.endContent === undefined || value.endContent === null || typeof value.endContent === 'string'),

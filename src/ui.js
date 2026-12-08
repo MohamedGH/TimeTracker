@@ -2051,6 +2051,7 @@ export function createUI({
       durationSecs,
       viaTimer: true,
       startLocation,
+      ...(Array.isArray(t.pauseHistory) && t.pauseHistory.length > 0 ? { pauseHistory: t.pauseHistory } : {}),
       content,
       startContent,
       endContent,
@@ -7787,6 +7788,22 @@ export function createUI({
         }
         info.appendChild(meta);
 
+        if (Array.isArray(e.pauseHistory) && e.pauseHistory.length > 0) {
+          const pauseNote = node('div', 'entry-meta entry-pause-history-note');
+          const pauseStrs = e.pauseHistory.map(p => {
+            const startD = new Date(p.startTs);
+            const startStr = `${String(startD.getHours()).padStart(2, '0')}:${String(startD.getMinutes()).padStart(2, '0')}`;
+            if (p.endTs) {
+              const endD = new Date(p.endTs);
+              const endStr = `${String(endD.getHours()).padStart(2, '0')}:${String(endD.getMinutes()).padStart(2, '0')}`;
+              return `${startStr}→${endStr}`;
+            }
+            return `${startStr}→...`;
+          });
+          pauseNote.appendChild(document.createTextNode(`⏸ Pauses (${e.pauseHistory.length}) : ${pauseStrs.join(', ')}`));
+          info.appendChild(pauseNote);
+        }
+
         const matchedSavedForEntry = findSavedActivityMatch(state.activities, {
           label: e.activity,
           categoryId: e.categoryId ?? null,
@@ -12120,6 +12137,7 @@ export function createUI({
         durationSecs,
         viaTimer: true,
         startLocation,
+        ...(Array.isArray(target.pauseHistory) && target.pauseHistory.length > 0 ? { pauseHistory: target.pauseHistory } : {}),
         content: (typeof target.content === 'string' && target.content.trim()) ? target.content.trim() : resolvedContents.content,
         startContent: (typeof target.startContent === 'string' && target.startContent.trim()) ? target.startContent.trim() : resolvedContents.startContent,
         endContent: (typeof target.endContent === 'string' && target.endContent.trim()) ? target.endContent.trim() : resolvedContents.endContent,
