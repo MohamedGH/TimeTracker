@@ -468,6 +468,7 @@ export function createUI({
   let dashboardCustomizeOpen = false;
   let manualStartLocationOverride = undefined;
   let manualEndLocationOverride = undefined;
+  let manualLocationsOverride = undefined;
   let manualLocationEditingId = null;
   let manualDurationMode = 'range'; // 'range' | 'manual' | 'estimated'
   let manualDurationMins = 30;
@@ -6127,6 +6128,7 @@ export function createUI({
       manualLocationEditingId = targetEditingId;
       manualStartLocationOverride = undefined;
       manualEndLocationOverride = undefined;
+      manualLocationsOverride = undefined;
     }
     const oldGeo = resolveEntryGeoLocations(old);
     const activeManualStartLoc = manualStartLocationOverride !== undefined
@@ -6135,6 +6137,9 @@ export function createUI({
     const activeManualEndLoc = manualEndLocationOverride !== undefined
       ? manualEndLocationOverride
       : oldGeo.endLocation;
+    const activeManualLocations = manualLocationsOverride !== undefined
+      ? manualLocationsOverride
+      : (Array.isArray(oldGeo.locations) && oldGeo.locations.length > 0 ? [...oldGeo.locations] : [activeManualStartLoc, activeManualEndLoc].filter(Boolean));
 
     const buildManualGeoControl = ({
       labelPrefix,
@@ -6223,6 +6228,58 @@ export function createUI({
         onCleared: () => { manualEndLocationOverride = null; },
       })
     );
+
+    // Multiple GPS positions / waypoints control
+    const waypointsBlock = node('div', 'manual-waypoints-block');
+    waypointsBlock.appendChild(node('h4', 'manual-waypoints-title', `📍 Positions GPS multiples (${activeManualLocations.length})`));
+    
+    const waypointsList = node('div', 'manual-waypoints-list');
+    activeManualLocations.forEach((pt, idx) => {
+      const ptRow = node('div', 'manual-waypoint-row');
+      ptRow.appendChild(node('span', 'manual-waypoint-label', `Pt ${idx + 1}: ${formatCoordinates(pt, 4)}`));
+      const delBtn = button('×', 'small danger', `waypoint-del-${idx}`);
+      delBtn.title = 'Supprimer ce point';
+      delBtn.onclick = () => {
+        const next = [...activeManualLocations];
+        next.splice(idx, 1);
+        manualLocationsOverride = next;
+        rerender();
+      };
+      ptRow.appendChild(delBtn);
+      waypointsList.appendChild(ptRow);
+    });
+    waypointsBlock.appendChild(waypointsList);
+
+    const wpBtnGroup = node('div', 'manual-geo-btn-group');
+    const addWpGpsBtn = button('+ GPS Point', 'small secondary', 'entry-wp-capture');
+    addWpGpsBtn.onclick = async () => {
+      const res = await captureCurrentLocation({ geolocation });
+      if (res.ok && res.location) {
+        manualLocationsOverride = [...activeManualLocations, res.location];
+        errorManager.notifySuccess('Point GPS ajouté.');
+        rerender();
+      } else {
+        notifyGeoUnavailable(res.reason, 'point gps');
+      }
+    };
+    const addWpMapBtn = button('+ Carte Point', 'small secondary', 'entry-wp-map');
+    addWpMapBtn.onclick = () => {
+      state.modal = {
+        type: 'geo-picker',
+        labelPrefix: 'Nouveau point GPS',
+        location: null,
+        onConfirm: (chosenLoc) => {
+          manualLocationsOverride = [...activeManualLocations, chosenLoc];
+          state.modal = null;
+          errorManager.notifySuccess('Point GPS ajouté depuis la carte.');
+          rerender();
+        },
+      };
+      rerender();
+    };
+    wpBtnGroup.append(addWpGpsBtn, addWpMapBtn);
+    waypointsBlock.appendChild(wpBtnGroup);
+    advancedOptionsBody.appendChild(waypointsBlock);
 
     // Parallel / Async toggle & parallelized activity selector
     const parallelBlock = node('div', 'manual-parallel-block');
@@ -6555,6 +6612,7 @@ export function createUI({
         state.editingEntryId = null;
         manualStartLocationOverride = undefined;
         manualEndLocationOverride = undefined;
+        manualLocationsOverride = undefined;
         rerender();
       };
       form.appendChild(cancel);
@@ -6571,6 +6629,9 @@ export function createUI({
       const resolvedEndLoc = manualEndLocationOverride !== undefined
         ? manualEndLocationOverride
         : oldGeo.endLocation;
+      const resolvedLocations = manualLocationsOverride !== undefined
+        ? manualLocationsOverride
+        : (Array.isArray(oldGeo.locations) && oldGeo.locations.length > 0 ? oldGeo.locations : [resolvedStartLoc, resolvedEndLoc].filter(Boolean));
       const typedAlways = alwaysContentField.textarea.value.trim();
       const typedStart = startContentField.textarea.value.trim();
       const typedEnd = endContentField.textarea.value.trim();
@@ -6619,6 +6680,7 @@ export function createUI({
           : {}),
         startLocation: resolvedStartLoc,
         endLocation: resolvedEndLoc,
+        ...(resolvedLocations.length > 0 ? { locations: resolvedLocations } : {}),
         content: typedAlways,
         startContent: typedStart,
         endContent: typedEnd,
@@ -7673,13 +7735,13 @@ export function createUI({
           : (obsEntry ? ' · Observation app' : '');
         meta.appendChild(document.createTextNode(`${e.date} · ${e.start}–${e.end} · ${formatDuration(e.mins, { durationSecs: e.durationSecs })}${asyncSuffix}${appUsageSuffix}`));
         if (hasEntryGeoLocations(e)) {
-          const { startLocation, endLocation } = resolveEntryGeoLocations(e);
-          const displayLoc = startLocation || endLocation;
+          const { startLocation, endLocation, locations } = resolveEntryGeoLocations(e);
+          const displayLoc = locations[0] || startLocation || endLocation;
           const mapJumpBtn = document.createElement('button');
           mapJumpBtn.type = 'button';
           mapJumpBtn.className = 'entry-geo-link';
           mapJumpBtn.dataset.behaviorTarget = 'entry-open-map';
-          const suffix = startLocation && endLocation ? ' (D→A)' : (endLocation ? ' (Arrêt)' : '');
+          const suffix = locations.length > 2 ? ` (${locations.length} pts)` : (startLocation && endLocation ? ' (D→A)' : (endLocation ? ' (Arrêt)' : ''));
           mapJumpBtn.textContent = `📍 ${formatCoordinates(displayLoc, 3)}${suffix}`;
           mapJumpBtn.title = 'Voir cette session sur la carte';
           mapJumpBtn.onclick = () => {
@@ -7711,7 +7773,7 @@ export function createUI({
           };
           meta.appendChild(mapJumpBtn);
 
-          const extUrl = buildGoogleMapsUrl(startLocation, endLocation);
+          const extUrl = buildGoogleMapsUrl(startLocation, endLocation, locations);
           if (extUrl) {
             const extAnchor = document.createElement('a');
             extAnchor.href = extUrl;

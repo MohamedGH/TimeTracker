@@ -54,6 +54,9 @@ export function normalizeLocation(loc) {
   const capturedAt = typeof loc.capturedAt === 'string' && loc.capturedAt.trim()
     ? loc.capturedAt.trim()
     : null;
+  const label = typeof loc.label === 'string' && loc.label.trim()
+    ? loc.label.trim()
+    : null;
   const source = loc.source === 'manual' ? 'manual' : 'gps';
 
   return {
@@ -61,6 +64,7 @@ export function normalizeLocation(loc) {
     longitude,
     ...(accuracy !== null ? { accuracy } : {}),
     ...(capturedAt ? { capturedAt } : {}),
+    ...(label ? { label } : {}),
     source,
   };
 }
@@ -86,18 +90,24 @@ export function formatCoordinates(loc, decimals = 4) {
 }
 
 /**
- * Builds a standard Google Maps URL so positions can always be viewed externally
- * even without a Google Maps JavaScript API key.
+ * Builds a standard Google Maps URL supporting multi-point waypoints and directions.
  * Pure function.
  */
-export function buildGoogleMapsUrl(startLoc, endLoc = null) {
-  const start = normalizeLocation(startLoc);
-  const end = normalizeLocation(endLoc);
+export function buildGoogleMapsUrl(startLoc, endLoc = null, locations = []) {
+  const normLocs = (Array.isArray(locations) && locations.length > 0 ? locations : [startLoc, endLoc].filter(Boolean))
+    .map(normalizeLocation)
+    .filter(Boolean);
 
-  if (start && end && haversineMeters(start, end) >= 20) {
-    return `https://www.google.com/maps/dir/?api=1&origin=${start.latitude},${start.longitude}&destination=${end.latitude},${end.longitude}`;
+  if (normLocs.length >= 2) {
+    const origin = `${normLocs[0].latitude},${normLocs[0].longitude}`;
+    const destination = `${normLocs[normLocs.length - 1].latitude},${normLocs[normLocs.length - 1].longitude}`;
+    if (normLocs.length > 2) {
+      const waypoints = normLocs.slice(1, -1).map(l => `${l.latitude},${l.longitude}`).join('|');
+      return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}&waypoints=${encodeURIComponent(waypoints)}`;
+    }
+    return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}`;
   }
-  const target = start || end;
+  const target = normLocs[0] || normalizeLocation(startLoc) || normalizeLocation(endLoc);
   if (!target) return null;
   return `https://www.google.com/maps/search/?api=1&query=${target.latitude},${target.longitude}`;
 }
@@ -123,23 +133,32 @@ export function haversineMeters(a, b) {
 }
 
 /**
- * Resolves `startLocation` and `endLocation` from any entry (including older v1 entries
- * that used a single `location` field).
+ * Resolves startLocation, endLocation, and locations array from any entry.
  * Pure function.
  */
 export function resolveEntryGeoLocations(entry) {
-  const startLocation = normalizeLocation(entry?.startLocation ?? entry?.location ?? null);
-  const endLocation = normalizeLocation(entry?.endLocation ?? null);
-  return { startLocation, endLocation };
+  const rawLocs = Array.isArray(entry?.locations) ? entry.locations.map(normalizeLocation).filter(Boolean) : [];
+  const startLocation = normalizeLocation(entry?.startLocation ?? entry?.location ?? (rawLocs[0] || null));
+  const endLocation = normalizeLocation(entry?.endLocation ?? (rawLocs.length > 1 ? rawLocs[rawLocs.length - 1] : null));
+
+  let locations = rawLocs;
+  if (locations.length === 0) {
+    if (startLocation) locations.push(startLocation);
+    if (endLocation && (!startLocation || haversineMeters(startLocation, endLocation) >= 1)) {
+      locations.push(endLocation);
+    }
+  }
+
+  return { startLocation, endLocation, locations };
 }
 
 /**
- * Returns whether an entry has at least one valid coordinate (start or end).
+ * Returns whether an entry has at least one valid coordinate.
  * Pure function.
  */
 export function hasEntryGeoLocations(entry) {
-  const { startLocation, endLocation } = resolveEntryGeoLocations(entry);
-  return Boolean(startLocation || endLocation);
+  const { startLocation, endLocation, locations } = resolveEntryGeoLocations(entry);
+  return Boolean(startLocation || endLocation || (Array.isArray(locations) && locations.length > 0));
 }
 
 /**
