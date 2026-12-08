@@ -327,6 +327,344 @@ export function filterEntriesByActivity(entries = [], activityFilter = 'all') {
   );
 }
 
+const TIME_BAND_FILTERS = Object.freeze({
+  night: { label: 'Nuit (00h–06h)', minMins: 0, maxMins: 360 },
+  morning: { label: 'Matin (06h–12h)', minMins: 360, maxMins: 720 },
+  afternoon: { label: 'Après-midi (12h–18h)', minMins: 720, maxMins: 1080 },
+  evening: { label: 'Soir (18h–24h)', minMins: 1080, maxMins: 1440 },
+});
+
+export function normalizeTimeFilter(raw = 'all') {
+  if (typeof raw !== 'string') return 'all';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === 'all' || trimmed === 'global') return trimmed || 'all';
+  if (TIME_BAND_FILTERS[trimmed]) return trimmed;
+  if (/^hour:(?:[01]?\d|2[0-3])$/.test(trimmed)) {
+    const h = Number(trimmed.slice(5));
+    return `hour:${String(h).padStart(2, '0')}`;
+  }
+  if (/^(?:exact:)?([01]?\d|2[0-3]):[0-5]\d$/.test(trimmed)) {
+    const timePart = trimmed.startsWith('exact:') ? trimmed.slice(6) : trimmed;
+    const [hh, mm] = timePart.split(':');
+    return `exact:${String(Number(hh)).padStart(2, '0')}:${mm}`;
+  }
+  if (/^range:([01]?\d|2[0-3]):[0-5]\d-([01]?\d|2[0-3]):[0-5]\d$/.test(trimmed)) {
+    const body = trimmed.slice(6);
+    const [a, b] = body.split('-');
+    const [ah, am] = a.split(':');
+    const [bh, bm] = b.split(':');
+    return `range:${String(Number(ah)).padStart(2, '0')}:${am}-${String(Number(bh)).padStart(2, '0')}:${bm}`;
+  }
+  return 'all';
+}
+
+export function normalizeTimeToleranceMins(raw = 30) {
+  if (raw === '' || raw === null || raw === undefined) return 30;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 30;
+  return Math.max(0, Math.min(360, Math.round(num)));
+}
+
+export function formatTimeFilterLabel(timeFilter = 'all', toleranceMins = 30) {
+  const norm = normalizeTimeFilter(timeFilter);
+  if (norm === 'all' || norm === 'global') return '';
+  if (TIME_BAND_FILTERS[norm]) return TIME_BAND_FILTERS[norm].label;
+  if (norm.startsWith('hour:')) {
+    const h = norm.slice(5);
+    const nextH = String((Number(h) + 1) % 24).padStart(2, '0');
+    return `${h}h–${nextH}h`;
+  }
+  if (norm.startsWith('exact:')) {
+    const hm = norm.slice(6);
+    const tol = normalizeTimeToleranceMins(toleranceMins);
+    return tol === 0 ? `À ${hm} (exact)` : `À ${hm} (±${tol} min)`;
+  }
+  if (norm.startsWith('range:')) {
+    return norm.slice(6).replace('-', '–');
+  }
+  return '';
+}
+
+function resolveEntryStartMins(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  if (Number.isFinite(Number(entry.startMinutes))) {
+    const m = Math.round(Number(entry.startMinutes)) % MINUTES_PER_DAY;
+    return m < 0 ? m + MINUTES_PER_DAY : m;
+  }
+  const parsed = parseTime(entry.start);
+  return parsed !== null ? parsed % MINUTES_PER_DAY : null;
+}
+
+/**
+ * Filters entries by start time-of-day (time band, hour slot, exact time ± tolerance, or HH:MM-HH:MM range).
+ * Pure function: (entries, timeFilter, toleranceMins) -> entries[]
+ */
+export function filterEntriesByTimeFilter(entries = [], timeFilter = 'all', toleranceMins = 30) {
+  const list = Array.isArray(entries) ? entries : [];
+  const norm = normalizeTimeFilter(timeFilter);
+  if (norm === 'all' || norm === 'global') return list;
+
+  const tol = normalizeTimeToleranceMins(toleranceMins);
+
+  if (TIME_BAND_FILTERS[norm]) {
+    const { minMins, maxMins } = TIME_BAND_FILTERS[norm];
+    return list.filter((e) => {
+      const s = resolveEntryStartMins(e);
+      return s !== null && s >= minMins && s < maxMins;
+    });
+  }
+
+  if (norm.startsWith('hour:')) {
+    const targetHour = Number(norm.slice(5));
+    return list.filter((e) => {
+      const s = resolveEntryStartMins(e);
+      return s !== null && Math.floor(s / 60) === targetHour;
+    });
+  }
+
+  if (norm.startsWith('exact:')) {
+    const targetMins = parseTime(norm.slice(6));
+    if (targetMins === null) return list;
+    return list.filter((e) => {
+      const s = resolveEntryStartMins(e);
+      if (s === null) return false;
+      const diff = Math.abs(s - targetMins);
+      const circularDiff = Math.min(diff, MINUTES_PER_DAY - diff);
+      return circularDiff <= tol;
+    });
+  }
+
+  if (norm.startsWith('range:')) {
+    const [fromStr, toStr] = norm.slice(6).split('-');
+    const fromMins = parseTime(fromStr);
+    const toMins = parseTime(toStr);
+    if (fromMins === null || toMins === null) return list;
+    return list.filter((e) => {
+      const s = resolveEntryStartMins(e);
+      if (s === null) return false;
+      return fromMins <= toMins
+        ? (s >= fromMins && s <= toMins)
+        : (s >= fromMins || s <= toMins);
+    });
+  }
+
+  return list;
+}
+
+function compareEntriesChronological(a, b) {
+  const da = String(a?.date || '');
+  const db = String(b?.date || '');
+  if (da !== db) return da.localeCompare(db);
+  const sa = resolveEntryStartMins(a);
+  const sb = resolveEntryStartMins(b);
+  const na = sa === null ? 0 : sa;
+  const nb = sb === null ? 0 : sb;
+  if (na !== nb) return na - nb;
+  return String(a?.id || '').localeCompare(String(b?.id || ''));
+}
+
+/**
+ * Computes average, evolution (delta & %), and latest duration summary for an evolution series.
+ * Pure function: (periodEntries, options) -> EvolutionSummary
+ */
+export function computeEvolutionSummary(
+  periodEntries = [],
+  { series = [], timeGrain = 'day', metric = 'minutes' } = {}
+) {
+  const sortedSessions = (Array.isArray(periodEntries) ? periodEntries : [])
+    .filter(Boolean)
+    .slice()
+    .sort(compareEntriesChronological);
+
+  const sessionCount = sortedSessions.length;
+  const totalMinutes = sortedSessions.reduce((s, e) => s + Math.max(0, Number(e.mins) || 0), 0);
+  const totalSeconds = sortedSessions.reduce((s, e) => s + getEntryDurationSeconds(e), 0);
+  const formattedTotal = formatDuration(totalMinutes, { durationSecs: totalSeconds });
+
+  const averageSessionMinutes = sessionCount > 0 ? Math.round(totalMinutes / sessionCount) : 0;
+  const averageSessionSeconds = sessionCount > 0 ? Math.round(totalSeconds / sessionCount) : 0;
+  const formattedAverageSession = sessionCount > 0
+    ? formatDuration(averageSessionMinutes, { durationSecs: averageSessionSeconds })
+    : '—';
+
+  const toSessionSnapshot = (entry) => {
+    if (!entry) return null;
+    const mins = Math.max(0, Number(entry.mins) || 0);
+    const secs = getEntryDurationSeconds(entry);
+    return {
+      id: entry.id || null,
+      minutes: mins,
+      secs,
+      formatted: formatDuration(mins, { durationSecs: secs }),
+      date: entry.date || '',
+      shortDate: entry.date ? entry.date.slice(5).replace('-', '/') : '',
+      start: entry.start || '',
+      end: entry.end || '',
+      activity: String(entry.activity || '').trim(),
+    };
+  };
+
+  const firstTime = sessionCount > 0 ? toSessionSnapshot(sortedSessions[0]) : null;
+  const lastTime = sessionCount > 0 ? toSessionSnapshot(sortedSessions[sessionCount - 1]) : null;
+
+  const isBucketAggregated = timeGrain === 'day' || timeGrain === 'week' || timeGrain === 'month';
+  const activeBuckets = (Array.isArray(series) ? series : []).filter(
+    b => (Number(b?.count) || 0) > 0 || (Number(b?.minutes) || 0) > 0
+  );
+
+  let averageMinutes = averageSessionMinutes;
+  let averageSeconds = averageSessionSeconds;
+  let formattedAverage = formattedAverageSession;
+  let averageLabel = 'par session';
+  let averageCountValue = null;
+
+  if (isBucketAggregated && activeBuckets.length > 0) {
+    const bucketUnitLabel = timeGrain === 'week'
+      ? 'par semaine active'
+      : (timeGrain === 'month' ? 'par mois actif' : 'par jour actif');
+    averageLabel = bucketUnitLabel;
+
+    if (metric === 'count') {
+      const avgCount = Math.round((sessionCount / activeBuckets.length) * 10) / 10;
+      averageCountValue = avgCount;
+      formattedAverage = `${avgCount} / ${timeGrain === 'week' ? 'sem.' : (timeGrain === 'month' ? 'mois' : 'j')}`;
+    } else {
+      const bucketSum = activeBuckets.reduce((s, b) => s + Math.max(0, Number(b.value) || 0), 0);
+      averageMinutes = Math.round(bucketSum / activeBuckets.length);
+      averageSeconds = activeBuckets.length === sessionCount ? averageSessionSeconds : averageMinutes * 60;
+      formattedAverage = formatDuration(averageMinutes, { durationSecs: averageSeconds });
+    }
+  } else if (metric === 'count' && sessionCount > 0) {
+    averageCountValue = 1;
+    averageLabel = 'par session';
+  }
+
+  // Chronological comparison points for evolution delta
+  let comparePoints = [];
+  if (isBucketAggregated) {
+    comparePoints = activeBuckets.map(b => ({
+      val: metric === 'count' ? (Number(b.count) || 0) : (Number(b.value) || 0),
+      secs: metric === 'count' ? 0 : (Number(b.value) || 0) * 60,
+      label: b.label || b.fullLabel || '',
+    }));
+  } else {
+    comparePoints = sortedSessions.map(e => ({
+      val: metric === 'count' ? 1 : Math.max(0, Number(e.mins) || 0),
+      secs: metric === 'count' ? 0 : getEntryDurationSeconds(e),
+      label: `${e.date ? e.date.slice(5).replace('-', '/') : ''} ${e.start || ''}`.trim(),
+    }));
+  }
+
+  let evolutionDeltaMinutes = null;
+  let evolutionDeltaSeconds = null;
+  let evolutionDeltaPct = null;
+  let halfTrendDeltaMinutes = null;
+  let trendDirection = 'none';
+  let formattedEvolution = '—';
+
+  if (comparePoints.length >= 2) {
+    const firstPt = comparePoints[0];
+    const lastPt = comparePoints[comparePoints.length - 1];
+
+    if (metric === 'count' && isBucketAggregated) {
+      const diffCount = Math.round((lastPt.val - firstPt.val) * 10) / 10;
+      evolutionDeltaMinutes = diffCount;
+      evolutionDeltaPct = firstPt.val > 0
+        ? Math.round(((lastPt.val - firstPt.val) / firstPt.val) * 1000) / 10
+        : null;
+      trendDirection = diffCount > 0 ? 'up' : (diffCount < 0 ? 'down' : 'flat');
+      const sign = diffCount > 0 ? '+' : '';
+      const pctTxt = evolutionDeltaPct !== null && diffCount !== 0
+        ? ` (${diffCount > 0 ? '+' : ''}${evolutionDeltaPct}%)`
+        : '';
+      formattedEvolution = diffCount === 0 ? 'Stable (0)' : `${sign}${diffCount} sess.${pctTxt}`;
+    } else {
+      const useSecondsPrecision = firstPt.secs < 120 || lastPt.secs < 120 || (firstPt.val === 0 && lastPt.val === 0);
+      const diffSecs = lastPt.secs - firstPt.secs;
+      const diffMins = Math.round(lastPt.val - firstPt.val);
+      evolutionDeltaMinutes = diffMins;
+      evolutionDeltaSeconds = diffSecs;
+      const baseForPct = useSecondsPrecision ? firstPt.secs : firstPt.val;
+      const diffForPct = useSecondsPrecision ? diffSecs : diffMins;
+      evolutionDeltaPct = baseForPct > 0
+        ? Math.round((diffForPct / baseForPct) * 1000) / 10
+        : null;
+
+      if (diffMins === 0 && (!useSecondsPrecision || diffSecs === 0)) {
+        trendDirection = 'flat';
+        formattedEvolution = useSecondsPrecision && firstPt.secs < 60 ? 'Stable (0 s)' : 'Stable (0 min)';
+      } else {
+        const isUp = diffMins !== 0 ? diffMins > 0 : diffSecs > 0;
+        trendDirection = isUp ? 'up' : 'down';
+        const sign = isUp ? '+' : '-';
+        const absFmt = formatDuration(Math.abs(diffMins), { durationSecs: Math.abs(diffSecs) });
+        const pctTxt = evolutionDeltaPct !== null
+          ? ` (${isUp ? '+' : ''}${evolutionDeltaPct}%)`
+          : '';
+        formattedEvolution = `${sign}${absFmt}${pctTxt}`;
+      }
+    }
+
+    if (comparePoints.length >= 4) {
+      const mid = Math.floor(comparePoints.length / 2);
+      const firstHalf = comparePoints.slice(0, mid);
+      const secondHalf = comparePoints.slice(mid);
+      const avg1 = firstHalf.reduce((s, p) => s + p.val, 0) / firstHalf.length;
+      const avg2 = secondHalf.reduce((s, p) => s + p.val, 0) / secondHalf.length;
+      halfTrendDeltaMinutes = Math.round(avg2 - avg1);
+    }
+  }
+
+  let minMinutes = 0;
+  let maxMinutes = 0;
+  let minSeconds = 0;
+  let maxSeconds = 0;
+  if (sessionCount > 0) {
+    minMinutes = Infinity;
+    maxMinutes = -Infinity;
+    minSeconds = Infinity;
+    maxSeconds = -Infinity;
+    for (const s of sortedSessions) {
+      const m = Math.max(0, Number(s.mins) || 0);
+      const sec = getEntryDurationSeconds(s);
+      minMinutes = Math.min(minMinutes, m);
+      maxMinutes = Math.max(maxMinutes, m);
+      minSeconds = Math.min(minSeconds, sec);
+      maxSeconds = Math.max(maxSeconds, sec);
+    }
+  }
+
+  return {
+    timeGrain,
+    metric,
+    sessionCount,
+    activeBucketCount: activeBuckets.length,
+    totalMinutes,
+    totalSeconds,
+    formattedTotal,
+    averageMinutes,
+    averageSeconds,
+    averageCountValue,
+    formattedAverage,
+    averageLabel,
+    averageSessionMinutes,
+    averageSessionSeconds,
+    formattedAverageSession,
+    firstTime,
+    lastTime,
+    evolutionDeltaMinutes,
+    evolutionDeltaSeconds,
+    evolutionDeltaPct,
+    halfTrendDeltaMinutes,
+    trendDirection,
+    formattedEvolution,
+    minMinutes,
+    maxMinutes,
+    formattedMin: sessionCount > 0 ? formatDuration(minMinutes, { durationSecs: minSeconds }) : '—',
+    formattedMax: sessionCount > 0 ? formatDuration(maxMinutes, { durationSecs: maxSeconds }) : '—',
+  };
+}
+
 /**
  * Returns sorted unique canonical activity names across recorded entries and saved activities.
  */
@@ -367,10 +705,13 @@ export function calculateDashboardStats(
     customRange = null,
     categoryFilter = 'all',
     activityFilter = 'all',
+    timeFilter = 'all',
+    timeToleranceMins = 30,
     includeAppObservations = false,
   } = options || {};
   const catScoped = filterEntriesByCategorySubtree(allEntries, categories, categoryFilter);
-  const scopedEntries = filterEntriesByActivity(catScoped, activityFilter);
+  const actScoped = filterEntriesByActivity(catScoped, activityFilter);
+  const scopedEntries = filterEntriesByTimeFilter(actScoped, timeFilter, timeToleranceMins);
   const { primaryEntries: primaryScoped, observationEntries: observationScoped } = includeAppObservations
     ? { primaryEntries: scopedEntries, observationEntries: [] }
     : partitionEntriesByKind(scopedEntries);
@@ -574,7 +915,7 @@ function finalizeSeries(items = [], metric = 'minutes') {
 
 /**
  * Builds a normalized dataset for any customizable dashboard chart widget.
- * Pure function: ({ entries, categories, dataSource, metric, period, customRange, categoryFilter, refDate }) -> Dataset
+ * Pure function: ({ entries, categories, dataSource, metric, period, customRange, categoryFilter, activityFilter, timeFilter, timeToleranceMins, timeGrain, refDate }) -> Dataset
  */
 export function buildCustomDashboardDataset({
   entries = [],
@@ -585,6 +926,8 @@ export function buildCustomDashboardDataset({
   customRange = null,
   categoryFilter = 'global',
   activityFilter = 'global',
+  timeFilter = 'all',
+  timeToleranceMins = 30,
   timeGrain = 'day',
   refDate = today(),
   includeAppObservations = false,
@@ -597,6 +940,8 @@ export function buildCustomDashboardDataset({
       customRange,
       categoryFilter,
       activityFilter,
+      timeFilter,
+      timeToleranceMins,
       metric,
       refDate,
     });
@@ -605,17 +950,97 @@ export function buildCustomDashboardDataset({
   const catFiltered = filterEntriesByCategorySubtree(entries, categories, categoryFilter);
   const actFiltered = filterEntriesByActivity(catFiltered, activityFilter);
   const primaryOnly = includeAppObservations ? actFiltered : partitionEntriesByKind(actFiltered).primaryEntries;
-  const periodEntries = filterEntriesByPeriod(
+  const periodFiltered = filterEntriesByPeriod(
     primaryOnly,
     period,
     refDate,
     customRange
   );
+  const periodEntries = filterEntriesByTimeFilter(periodFiltered, timeFilter, timeToleranceMins);
 
   const categoryMap = new Map(categories.map(c => [c.id, c]));
   const resolveRoot = buildRootResolver(categories);
 
   if (dataSource === 'daily') {
+    if (timeGrain === 'raw') {
+      const sortedSessions = [...periodEntries]
+        .filter(e => e && e.date)
+        .sort(compareEntriesChronological);
+
+      const usedLabels = new Map();
+      const seriesItems = [];
+      const rows = [];
+
+      sortedSessions.forEach((entry, idx) => {
+        const mins = Math.max(0, Number(entry.mins) || 0);
+        const secs = getEntryDurationSeconds(entry);
+        const cat = entry.categoryId ? categoryMap.get(entry.categoryId) : null;
+        const root = resolveRoot(entry.categoryId);
+        const color = cat?.color || root.color || '#3F7068';
+        const shortDate = entry.date ? entry.date.slice(5).replace('-', '/') : '';
+        const timePart = entry.start || '';
+        const baseLabel = timePart ? `${shortDate} ${timePart}` : shortDate;
+        const seenCount = (usedLabels.get(baseLabel) || 0) + 1;
+        usedLabels.set(baseLabel, seenCount);
+        const uniqueLabel = seenCount > 1 ? `${baseLabel} ·${seenCount}` : baseLabel;
+
+        const actName = String(entry.activity || '').trim() || 'Activité';
+        const timeSpan = entry.start && entry.end ? `${entry.start}–${entry.end}` : (entry.start || '');
+        const fullLabel = [entry.date, timeSpan, actName].filter(Boolean).join(' · ');
+
+        const itemStats = { minutes: mins, count: 1, max: mins };
+        const value = selectMetricValue(itemStats, metric);
+
+        seriesItems.push({
+          key: entry.id || `${entry.date}-${timePart || idx}-${idx}`,
+          label: uniqueLabel,
+          fullLabel,
+          subLabel: `${actName}${cat?.label ? ` · ${cat.label}` : ''}`,
+          color,
+          date: entry.date,
+          start: entry.start || '',
+          end: entry.end || '',
+          activity: actName,
+          minutes: mins,
+          secs,
+          count: 1,
+          max: mins,
+          value,
+        });
+
+        rows.push({
+          id: entry.id || `raw-${idx}`,
+          date: entry.date,
+          start: entry.start || '',
+          end: entry.end || '',
+          activity: actName,
+          label: uniqueLabel,
+          total: value,
+          minutes: mins,
+          secs,
+          count: 1,
+          max: mins,
+          valuesByStack: { [root.id]: value },
+        });
+      });
+
+      const finalized = finalizeSeries(seriesItems, metric);
+      const evolutionSummary = computeEvolutionSummary(sortedSessions, {
+        series: finalized.series,
+        timeGrain: 'raw',
+        metric,
+      });
+
+      return {
+        dataSource,
+        timeGrain: 'raw',
+        ...finalized,
+        stacks: [],
+        rows,
+        evolutionSummary,
+      };
+    }
+
     const byDay = new Map();
     const stackMeta = new Map();
 
@@ -802,12 +1227,20 @@ export function buildCustomDashboardDataset({
       };
     });
 
+    const finalized = finalizeSeries(seriesItems, metric);
+    const evolutionSummary = computeEvolutionSummary(periodEntries, {
+      series: finalized.series,
+      timeGrain,
+      metric,
+    });
+
     return {
       dataSource,
       timeGrain,
-      ...finalizeSeries(seriesItems, metric),
+      ...finalized,
       stacks,
       rows,
+      evolutionSummary,
     };
   }
 
@@ -1066,6 +1499,8 @@ export function buildCustomDashboardDataset({
       customRange,
       categoryFilter,
       activityFilter,
+      timeFilter,
+      timeToleranceMins,
       metric,
       refDate,
     });
@@ -1214,6 +1649,8 @@ export function buildDailyAgendaDataset({
   customRange = null,
   categoryFilter = 'global',
   activityFilter = 'global',
+  timeFilter = 'all',
+  timeToleranceMins = 30,
   metric = 'minutes',
   activeTimer = null,
   activeAsyncTimers = [],
@@ -1226,7 +1663,8 @@ export function buildDailyAgendaDataset({
 
   const catFiltered = filterEntriesByCategorySubtree(entries, categoryList, categoryFilter);
   const actFiltered = filterEntriesByActivity(catFiltered, activityFilter);
-  const periodEntries = filterEntriesByPeriod(actFiltered, period, refDate, customRange);
+  const periodFiltered = filterEntriesByPeriod(actFiltered, period, refDate, customRange);
+  const periodEntries = filterEntriesByTimeFilter(periodFiltered, timeFilter, timeToleranceMins);
   const dateRange = getDateRangeForPeriod(period, refDate, customRange);
 
   const safeNowTs = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();

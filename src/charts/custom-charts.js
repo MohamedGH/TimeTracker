@@ -148,7 +148,7 @@ function renderVerticalBars(container, dataset, tooltip) {
 function renderStackedBars(container, dataset, tooltip) {
   const rows = dataset.rows;
   const stacks = dataset.stacks;
-  if (!Array.isArray(rows) || !Array.isArray(stacks) || !stacks.length) {
+  if (dataset.timeGrain === 'raw' || !Array.isArray(rows) || !Array.isArray(stacks) || !stacks.length) {
     renderVerticalBars(container, dataset, tooltip);
     return;
   }
@@ -373,7 +373,7 @@ function renderLineOrArea(container, dataset, chartType, tooltip) {
     .attr('cy', d => y(d.value))
     .attr('r', items.length > 16 ? 3 : 4)
     .attr('fill', '#FFFFFF')
-    .attr('stroke', strokeColor)
+    .attr('stroke', d => d.color || strokeColor)
     .attr('stroke-width', 2)
     .on('mouseenter', (event, d) => {
       tooltip.show(`${d.fullLabel || d.label} : ${d.formattedValue}`, event);
@@ -1760,6 +1760,66 @@ function renderGantt(container, dataset, tooltip, options = {}) {
   container.appendChild(wrap);
 }
 
+function renderEvolutionSummaryBar(container, dataset) {
+  const summary = dataset?.evolutionSummary;
+  if (!summary || !summary.sessionCount) return;
+
+  const bar = document.createElement('div');
+  bar.className = 'custom-chart-evolution-bar';
+  bar.dataset.evolutionSummary = 'true';
+
+  const makeItem = (metricKey, labelText, valueText, subText = '', toneClass = '') => {
+    const item = document.createElement('div');
+    item.className = `custom-chart-evolution-item${toneClass ? ` ${toneClass}` : ''}`;
+    item.dataset.evolutionMetric = metricKey;
+
+    const lbl = document.createElement('span');
+    lbl.className = 'custom-chart-evolution-label';
+    lbl.textContent = labelText;
+
+    const val = document.createElement('strong');
+    val.className = `custom-chart-evolution-value${toneClass ? ` ${toneClass}` : ''}`;
+    val.textContent = valueText;
+
+    item.append(lbl, val);
+    if (subText) {
+      const sub = document.createElement('span');
+      sub.className = 'custom-chart-evolution-sub';
+      sub.textContent = subText;
+      item.appendChild(sub);
+    }
+    return item;
+  };
+
+  const avgSub = summary.sessionCount >= 2 && summary.formattedMin && summary.formattedMax
+    ? `${summary.averageLabel} · ${summary.formattedMin}–${summary.formattedMax}`
+    : summary.averageLabel;
+  bar.appendChild(makeItem('average', 'Moyenne', summary.formattedAverage, avgSub));
+
+  const evoTone = summary.trendDirection === 'up'
+    ? 'is-up'
+    : (summary.trendDirection === 'down'
+        ? 'is-down'
+        : (summary.trendDirection === 'flat' ? 'is-flat' : 'is-none'));
+  const evoSub = summary.sessionCount >= 2 && summary.firstTime && summary.lastTime
+    ? `${summary.firstTime.shortDate || summary.firstTime.date} → ${summary.lastTime.shortDate || summary.lastTime.date}`
+    : 'Min. 2 mesures';
+  bar.appendChild(makeItem('evolution', 'Évolution', summary.formattedEvolution, evoSub, evoTone));
+
+  const lastVal = summary.lastTime ? summary.lastTime.formatted : '—';
+  const lastSub = summary.lastTime
+    ? [summary.lastTime.shortDate || summary.lastTime.date, summary.lastTime.start, summary.lastTime.activity]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+  bar.appendChild(makeItem('last', 'Dernier temps', lastVal, lastSub));
+
+  const totalSub = `${summary.sessionCount} session${summary.sessionCount > 1 ? 's' : ''}`;
+  bar.appendChild(makeItem('total', 'Total période', summary.formattedTotal, totalSub));
+
+  container.appendChild(bar);
+}
+
 /**
  * Renders any customizable dashboard chart widget into `container`.
  */
@@ -1783,6 +1843,10 @@ export function renderCustomChart(container, dataset, chartType = 'bar', options
   if (!dataset || dataset.empty) {
     renderEmpty(container);
     return;
+  }
+
+  if (dataset.evolutionSummary) {
+    renderEvolutionSummaryBar(container, dataset);
   }
 
   const tooltip = createTooltip(container);

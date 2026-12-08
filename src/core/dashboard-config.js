@@ -58,8 +58,8 @@ export const DASHBOARD_DATA_SOURCES = Object.freeze({
 export const DASHBOARD_DATA_SOURCE_DEFS = Object.freeze([
   {
     id: 'daily',
-    label: 'Évolution par jour',
-    description: 'Volume quotidien de temps ou de sessions',
+    label: 'Évolution temporelle',
+    description: 'Évolution agrégée ou par session, selon la période et l’heure',
     defaultChartType: 'stackedBar',
     compatibleCharts: ['stackedBar', 'bar', 'line', 'area', 'table'],
     compatibleMetrics: ['minutes', 'count', 'avg', 'max'],
@@ -161,6 +161,7 @@ export const DASHBOARD_METRIC_DEFS = Object.freeze([
 ]);
 
 export const DASHBOARD_TIME_GRAINS = Object.freeze({
+  RAW: 'raw',
   DAY: 'day',
   WEEK: 'week',
   MONTH: 'month',
@@ -168,10 +169,34 @@ export const DASHBOARD_TIME_GRAINS = Object.freeze({
 });
 
 export const DASHBOARD_TIME_GRAIN_DEFS = Object.freeze([
-  { id: 'day', label: 'Par jour' },
-  { id: 'week', label: 'Par semaine' },
-  { id: 'month', label: 'Par mois' },
+  { id: 'raw', label: 'Non agrégé (par session)' },
+  { id: 'day', label: 'Agrégé par jour' },
+  { id: 'week', label: 'Agrégé par semaine' },
+  { id: 'month', label: 'Agrégé par mois' },
   { id: 'cumulative', label: 'Progression cumulée' },
+]);
+
+export const DASHBOARD_TIME_FILTER_PRESETS = Object.freeze([
+  { id: 'all', label: 'Toutes les heures' },
+  { id: 'exact', label: 'Heure précise (± marge)' },
+  { id: 'morning', label: 'Matin (06h–12h)' },
+  { id: 'afternoon', label: 'Après-midi (12h–18h)' },
+  { id: 'evening', label: 'Soir (18h–24h)' },
+  { id: 'night', label: 'Nuit (00h–06h)' },
+  ...Array.from({ length: 24 }, (_, h) => {
+    const hh = String(h).padStart(2, '0');
+    const nextHh = String((h + 1) % 24).padStart(2, '0');
+    return { id: `hour:${hh}`, label: `${hh}h–${nextHh}h` };
+  }),
+]);
+
+export const DASHBOARD_TIME_TOLERANCE_OPTIONS = Object.freeze([
+  { mins: 0, label: 'Exacte (0 min)' },
+  { mins: 15, label: '±15 min' },
+  { mins: 30, label: '±30 min' },
+  { mins: 45, label: '±45 min' },
+  { mins: 60, label: '±1 h' },
+  { mins: 120, label: '±2 h' },
 ]);
 
 export const DASHBOARD_WIDGET_PERIOD_DEFS = Object.freeze([
@@ -444,6 +469,15 @@ export const QUICK_CHART_TEMPLATES = Object.freeze([
     width: 'full',
   },
   {
+    id: 'tpl-activity-evolution',
+    label: 'Évolution détaillée (par session / heure)',
+    dataSource: 'daily',
+    chartType: 'line',
+    metric: 'minutes',
+    timeGrain: 'raw',
+    width: 'full',
+  },
+  {
     id: 'tpl-daily-cumulative',
     label: 'Progression cumulée (Courbe)',
     dataSource: 'daily',
@@ -539,8 +573,36 @@ export function getMetricDef(metric) {
   return METRIC_MAP.get(metric) || DASHBOARD_METRIC_DEFS[0];
 }
 
+const VALID_TIME_GRAINS = ['raw', 'day', 'week', 'month', 'cumulative'];
+
+function normalizeWidgetTimeFilter(raw) {
+  if (typeof raw !== 'string') return 'global';
+  const trimmed = raw.trim();
+  if (!trimmed) return 'global';
+  if (['global', 'all', 'morning', 'afternoon', 'evening', 'night'].includes(trimmed)) return trimmed;
+  if (/^hour:(?:[01]?\d|2[0-3])$/.test(trimmed)) {
+    return `hour:${String(Number(trimmed.slice(5))).padStart(2, '0')}`;
+  }
+  if (/^(?:exact:)?([01]?\d|2[0-3]):[0-5]\d$/.test(trimmed)) {
+    const timePart = trimmed.startsWith('exact:') ? trimmed.slice(6) : trimmed;
+    const [hh, mm] = timePart.split(':');
+    return `exact:${String(Number(hh)).padStart(2, '0')}:${mm}`;
+  }
+  if (/^range:([01]?\d|2[0-3]):[0-5]\d-([01]?\d|2[0-3]):[0-5]\d$/.test(trimmed)) {
+    return trimmed;
+  }
+  return 'global';
+}
+
+function normalizeWidgetTimeTolerance(raw) {
+  if (raw === '' || raw === null || raw === undefined) return 30;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 30;
+  return Math.max(0, Math.min(360, Math.round(num)));
+}
+
 export function getTimeGrainDef(grain) {
-  return TIME_GRAIN_MAP.get(grain) || DASHBOARD_TIME_GRAIN_DEFS[0];
+  return TIME_GRAIN_MAP.get(grain) || TIME_GRAIN_MAP.get('day') || DASHBOARD_TIME_GRAIN_DEFS[0];
 }
 
 export function getWidgetPeriodDef(period) {
@@ -576,6 +638,7 @@ export function resolveCompatibleMetric(dataSource, preferredMetric) {
 export function getDefaultTitleForChart({ dataSource, chartType: _chartType, metric, timeGrain }) {
   const srcDef = getDataSourceDef(dataSource);
   if (dataSource === 'daily') {
+    if (timeGrain === 'raw') return 'Évolution détaillée (par session)';
     if (timeGrain === 'cumulative') return 'Progression cumulée du temps';
     if (timeGrain === 'week') return 'Temps par semaine';
     if (timeGrain === 'month') return 'Temps par mois';
@@ -619,7 +682,7 @@ function normalizeWidget(raw, idx) {
   const period = typeof raw.period === 'string' && raw.period.trim()
     ? raw.period.trim()
     : 'global';
-  const timeGrain = ['day', 'week', 'month', 'cumulative'].includes(raw.timeGrain)
+  const timeGrain = VALID_TIME_GRAINS.includes(raw.timeGrain)
     ? raw.timeGrain
     : 'day';
   const categoryFilter = typeof raw.categoryFilter === 'string' && raw.categoryFilter.trim()
@@ -628,6 +691,8 @@ function normalizeWidget(raw, idx) {
   const activityFilter = typeof raw.activityFilter === 'string' && raw.activityFilter.trim()
     ? raw.activityFilter.trim()
     : 'global';
+  const timeFilter = normalizeWidgetTimeFilter(raw.timeFilter);
+  const timeToleranceMins = normalizeWidgetTimeTolerance(raw.timeToleranceMins);
   const title = typeof raw.title === 'string' && raw.title.trim()
     ? raw.title.trim()
     : getDefaultTitleForChart({ dataSource, chartType, metric, timeGrain });
@@ -643,6 +708,8 @@ function normalizeWidget(raw, idx) {
     timeGrain,
     categoryFilter,
     activityFilter,
+    timeFilter,
+    timeToleranceMins,
     width,
     visible,
   };
@@ -702,22 +769,24 @@ export function addChartWidget(config, widgetInput = {}) {
   const id = typeof widgetInput.id === 'string' && widgetInput.id.trim()
     ? widgetInput.id.trim()
     : `w-chart-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const timeGrain = VALID_TIME_GRAINS.includes(widgetInput.timeGrain)
+    ? widgetInput.timeGrain
+    : 'day';
   const title = typeof widgetInput.title === 'string' && widgetInput.title.trim()
     ? widgetInput.title.trim()
-    : getDefaultTitleForChart({ dataSource, chartType, metric });
+    : getDefaultTitleForChart({ dataSource, chartType, metric, timeGrain });
   const width = DASHBOARD_WIDGET_WIDTHS.includes(widgetInput.width) ? widgetInput.width : 'half';
   const period = typeof widgetInput.period === 'string' && widgetInput.period.trim()
     ? widgetInput.period.trim()
     : 'global';
-  const timeGrain = ['day', 'week', 'month', 'cumulative'].includes(widgetInput.timeGrain)
-    ? widgetInput.timeGrain
-    : 'day';
   const categoryFilter = typeof widgetInput.categoryFilter === 'string' && widgetInput.categoryFilter.trim()
     ? widgetInput.categoryFilter.trim()
     : 'global';
   const activityFilter = typeof widgetInput.activityFilter === 'string' && widgetInput.activityFilter.trim()
     ? widgetInput.activityFilter.trim()
     : 'global';
+  const timeFilter = normalizeWidgetTimeFilter(widgetInput.timeFilter);
+  const timeToleranceMins = normalizeWidgetTimeTolerance(widgetInput.timeToleranceMins);
 
   const newWidget = {
     id,
@@ -730,6 +799,8 @@ export function addChartWidget(config, widgetInput = {}) {
     timeGrain,
     categoryFilter,
     activityFilter,
+    timeFilter,
+    timeToleranceMins,
     width,
     visible: true,
   };
@@ -771,9 +842,15 @@ export function updateDashboardWidget(config, widgetId, patch = {}) {
     const nextPeriod = typeof patch.period === 'string' && patch.period.trim()
       ? patch.period.trim()
       : (w.period || 'global');
-    const nextTimeGrain = ['day', 'week', 'month', 'cumulative'].includes(patch.timeGrain)
+    const nextTimeGrain = VALID_TIME_GRAINS.includes(patch.timeGrain)
       ? patch.timeGrain
       : (w.timeGrain || 'day');
+    const nextTimeFilter = patch.timeFilter !== undefined
+      ? normalizeWidgetTimeFilter(patch.timeFilter)
+      : (w.timeFilter || 'global');
+    const nextTimeToleranceMins = patch.timeToleranceMins !== undefined
+      ? normalizeWidgetTimeTolerance(patch.timeToleranceMins)
+      : (w.timeToleranceMins ?? 30);
 
     let nextTitle = w.title;
     if (typeof patch.title === 'string') {
@@ -811,6 +888,8 @@ export function updateDashboardWidget(config, widgetId, patch = {}) {
       activityFilter: typeof patch.activityFilter === 'string' && patch.activityFilter.trim()
         ? patch.activityFilter.trim()
         : (w.activityFilter || 'global'),
+      timeFilter: nextTimeFilter,
+      timeToleranceMins: nextTimeToleranceMins,
       width: DASHBOARD_WIDGET_WIDTHS.includes(patch.width) ? patch.width : w.width,
       visible: typeof patch.visible === 'boolean' ? patch.visible : w.visible,
     };

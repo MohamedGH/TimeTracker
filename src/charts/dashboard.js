@@ -30,6 +30,8 @@ export async function renderCharts({
   customRange = null,
   globalCategoryFilter = 'all',
   globalActivityFilter = 'all',
+  globalTimeFilter = 'all',
+  globalTimeToleranceMins = 30,
   categories: suppliedCategories = null,
   activities: suppliedActivities = null,
   activeTimer = null,
@@ -68,6 +70,12 @@ export async function renderCharts({
       const resolvedActivityFilter = widget.activityFilter && widget.activityFilter !== 'global'
         ? widget.activityFilter
         : globalActivityFilter;
+      const resolvedTimeFilter = widget.timeFilter && widget.timeFilter !== 'global'
+        ? widget.timeFilter
+        : globalTimeFilter;
+      const resolvedTimeToleranceMins = widget.timeFilter && widget.timeFilter !== 'global'
+        ? (widget.timeToleranceMins ?? 30)
+        : globalTimeToleranceMins;
       const resolvedPeriod = widget.period && widget.period !== 'global'
         ? widget.period
         : period;
@@ -84,6 +92,8 @@ export async function renderCharts({
           customRange: resolvedRange,
           categoryFilter: resolvedFilter,
           activityFilter: resolvedActivityFilter,
+          timeFilter: resolvedTimeFilter,
+          timeToleranceMins: resolvedTimeToleranceMins,
           metric: widget.metric,
           activeTimer,
           activeAsyncTimers,
@@ -108,6 +118,8 @@ export async function renderCharts({
         customRange: resolvedRange,
         categoryFilter: resolvedFilter,
         activityFilter: resolvedActivityFilter,
+        timeFilter: resolvedTimeFilter,
+        timeToleranceMins: resolvedTimeToleranceMins,
         timeGrain: widget.timeGrain || 'day',
       });
       renderCustomChart(item.container, dataset, widget.chartType);

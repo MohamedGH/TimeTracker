@@ -46,6 +46,8 @@ export const DEFAULT_UI_STATE = Object.freeze({
   categoryColorFilter: null,
   dashboardCategoryFilter: 'all',
   dashboardActivityFilter: 'all',
+  dashboardTimeFilter: 'all',
+  dashboardTimeToleranceMins: 30,
   timerDelaySecs: 0,
   dashboardConfig: createDefaultDashboardConfig(),
   exportFormat: 'json',
@@ -149,6 +151,13 @@ export function normalizeUiState(raw = null) {
   const dashboardActivityFilter = typeof src.dashboardActivityFilter === 'string' && src.dashboardActivityFilter.trim()
     ? src.dashboardActivityFilter.trim()
     : DEFAULT_UI_STATE.dashboardActivityFilter;
+  const dashboardTimeFilter = typeof src.dashboardTimeFilter === 'string' && src.dashboardTimeFilter.trim()
+    ? src.dashboardTimeFilter.trim()
+    : DEFAULT_UI_STATE.dashboardTimeFilter;
+  const rawTol = Number(src.dashboardTimeToleranceMins);
+  const dashboardTimeToleranceMins = Number.isFinite(rawTol) && src.dashboardTimeToleranceMins !== null && src.dashboardTimeToleranceMins !== ''
+    ? Math.max(0, Math.min(360, Math.round(rawTol)))
+    : DEFAULT_UI_STATE.dashboardTimeToleranceMins;
   const rawDelay = Number(src.timerDelaySecs);
   const timerDelaySecs = Number.isFinite(rawDelay)
     ? Math.max(0, Math.min(43200, Math.round(rawDelay)))
@@ -188,6 +197,8 @@ export function normalizeUiState(raw = null) {
     categoryColorFilter,
     dashboardCategoryFilter,
     dashboardActivityFilter,
+    dashboardTimeFilter,
+    dashboardTimeToleranceMins,
     timerDelaySecs,
     dashboardConfig,
     exportFormat,

@@ -86,6 +86,8 @@ import {
   filterEntriesByPeriod,
   filterEntriesByCategorySubtree,
   filterEntriesByActivity,
+  filterEntriesByTimeFilter,
+  formatTimeFilterLabel,
   collectAvailableActivities,
   formatDuration,
 } from './core/statistics.js';
@@ -93,6 +95,8 @@ import {
   DASHBOARD_WIDGET_KINDS,
   DASHBOARD_DATA_SOURCE_DEFS,
   DASHBOARD_TIME_GRAIN_DEFS,
+  DASHBOARD_TIME_FILTER_PRESETS,
+  DASHBOARD_TIME_TOLERANCE_OPTIONS,
   DASHBOARD_WIDGET_PERIOD_DEFS,
   DASHBOARD_PRESETS,
   QUICK_CHART_TEMPLATES,
@@ -8157,6 +8161,113 @@ export function createUI({
     return state.uiState?.dashboardActivityFilter || 'all';
   }
 
+  function getDashboardTimeFilter() {
+    return state.uiState?.dashboardTimeFilter || 'all';
+  }
+
+  function getDashboardTimeToleranceMins() {
+    const raw = state.uiState?.dashboardTimeToleranceMins;
+    const n = Number(raw);
+    return Number.isFinite(n) && raw !== null && raw !== '' ? Math.max(0, Math.min(360, Math.round(n))) : 30;
+  }
+
+  function buildDashboardTimeFilterControl({
+    value = 'all',
+    toleranceMins = 30,
+    includeGlobalOption = false,
+    selectClass = 'dashboard-inline-select',
+    selectTarget = 'dashboard-time-filter',
+    exactTarget = 'dashboard-time-exact',
+    toleranceTarget = 'dashboard-time-tolerance',
+    ariaLabel = 'Filtrer par heure de la journée',
+    onChange = null,
+  } = {}) {
+    const wrap = node('div', 'dashboard-time-filter-group');
+
+    const presetSelect = document.createElement('select');
+    presetSelect.className = selectClass;
+    presetSelect.dataset.behaviorTarget = selectTarget;
+    presetSelect.setAttribute('aria-label', ariaLabel);
+
+    if (includeGlobalOption) {
+      const globalOpt = document.createElement('option');
+      globalOpt.value = 'global';
+      globalOpt.textContent = 'Heure globale (tableau de bord)';
+      presetSelect.appendChild(globalOpt);
+    }
+
+    for (const optDef of DASHBOARD_TIME_FILTER_PRESETS) {
+      const opt = document.createElement('option');
+      opt.value = optDef.id;
+      opt.textContent = optDef.label;
+      presetSelect.appendChild(opt);
+    }
+
+    const isExact = typeof value === 'string' && value.startsWith('exact:');
+    const exactHm = isExact ? value.slice(6) : '08:00';
+    presetSelect.value = isExact ? 'exact' : (value || (includeGlobalOption ? 'global' : 'all'));
+
+    const exactRow = node('div', 'dashboard-time-exact-inputs');
+    exactRow.hidden = !isExact;
+
+    const timeInput = document.createElement('input');
+    timeInput.type = 'time';
+    timeInput.className = 'dashboard-inline-time-input';
+    timeInput.value = exactHm;
+    timeInput.dataset.behaviorTarget = exactTarget;
+    timeInput.setAttribute('aria-label', 'Heure précise');
+
+    const tolSelect = document.createElement('select');
+    tolSelect.className = 'dashboard-inline-select dashboard-inline-tol-select';
+    tolSelect.dataset.behaviorTarget = toleranceTarget;
+    tolSelect.setAttribute('aria-label', 'Marge horaire');
+    for (const tOpt of DASHBOARD_TIME_TOLERANCE_OPTIONS) {
+      const opt = document.createElement('option');
+      opt.value = String(tOpt.mins);
+      opt.textContent = tOpt.label;
+      opt.selected = Number(toleranceMins ?? 30) === tOpt.mins;
+      tolSelect.appendChild(opt);
+    }
+    if (![...tolSelect.options].some(o => Number(o.value) === Number(toleranceMins ?? 30))) {
+      const extraTol = document.createElement('option');
+      extraTol.value = String(toleranceMins ?? 30);
+      extraTol.textContent = `±${toleranceMins ?? 30} min`;
+      extraTol.selected = true;
+      tolSelect.appendChild(extraTol);
+    }
+
+    const emitChange = () => {
+      const sel = presetSelect.value;
+      const nextTimeFilter = sel === 'exact'
+        ? `exact:${timeInput.value || '08:00'}`
+        : sel;
+      const nextTol = Number(tolSelect.value);
+      exactRow.hidden = sel !== 'exact';
+      onChange?.({
+        timeFilter: nextTimeFilter,
+        timeToleranceMins: Number.isFinite(nextTol) ? nextTol : 30,
+      });
+    };
+
+    presetSelect.onchange = emitChange;
+    timeInput.onchange = emitChange;
+    tolSelect.onchange = emitChange;
+
+    exactRow.append(timeInput, tolSelect);
+    wrap.append(presetSelect, exactRow);
+
+    return {
+      wrap,
+      presetSelect,
+      timeInput,
+      tolSelect,
+      getValue: () => ({
+        timeFilter: presetSelect.value === 'exact' ? `exact:${timeInput.value || '08:00'}` : presetSelect.value,
+        timeToleranceMins: Number.isFinite(Number(tolSelect.value)) ? Number(tolSelect.value) : 30,
+      }),
+    };
+  }
+
   function buildDashboardCategoryOptions(selectEl, includeGlobalOption = false) {
     if (includeGlobalOption) {
       const globalOpt = document.createElement('option');
@@ -8265,11 +8376,15 @@ export function createUI({
     const filterAct = widget.activityFilter && widget.activityFilter !== 'global' && widget.activityFilter !== 'all'
       ? widget.activityFilter
       : null;
+    const filterTimeText = widget.timeFilter && widget.timeFilter !== 'global' && widget.timeFilter !== 'all'
+      ? formatTimeFilterLabel(widget.timeFilter, widget.timeToleranceMins ?? 30)
+      : '';
     const metaParts = [srcDef.label, chartDef.label, metricDef.label];
     if (periodDef) metaParts.push(periodDef.label);
     if (grainDef) metaParts.push(grainDef.label);
     if (filterCat) metaParts.push(filterCat);
     if (filterAct) metaParts.push(`Activité : ${filterAct}`);
+    if (filterTimeText) metaParts.push(filterTimeText);
     const subtitle = node('div', 'dashboard-chart-meta', metaParts.join(' · '));
     titleWrap.append(title, subtitle);
 
@@ -8418,10 +8533,30 @@ export function createUI({
     };
     actField.appendChild(widgetActSelect);
 
+    const timeControl = buildDashboardTimeFilterControl({
+      value: widget.timeFilter || 'global',
+      toleranceMins: widget.timeToleranceMins ?? 30,
+      includeGlobalOption: true,
+      selectClass: 'dashboard-inline-select',
+      selectTarget: `widget-time-filter-${widget.id}`,
+      exactTarget: `widget-time-exact-${widget.id}`,
+      toleranceTarget: `widget-time-tolerance-${widget.id}`,
+      ariaLabel: `Filtre horaire pour ${widget.title}`,
+      onChange: ({ timeFilter, timeToleranceMins }) => {
+        setDashboardConfig(updateDashboardWidget(config, widget.id, { timeFilter, timeToleranceMins }));
+        rerender();
+      },
+    });
+    const timeField = node('div', 'dashboard-quick-field dashboard-quick-field--time');
+    timeField.appendChild(node('span', 'dashboard-quick-label', 'Heure :'));
+    timeField.appendChild(timeControl.wrap);
+
     quickControls.append(srcField, chartField, periodField, metricField, catField, actField);
 
-    // 7. Pas d'agrégation si évolution temporelle
+    let evolutionBar = null;
+    // 7. Pas d'agrégation & filtre horaire directement visibles sur les graphiques d'évolution temporelle
     if (widget.dataSource === 'daily') {
+      evolutionBar = node('div', 'dashboard-evolution-inline-bar');
       const grainField = node('div', 'dashboard-quick-field');
       grainField.appendChild(node('span', 'dashboard-quick-label', 'Agrégation :'));
       const grainSelect = document.createElement('select');
@@ -8440,7 +8575,9 @@ export function createUI({
         rerender();
       };
       grainField.appendChild(grainSelect);
-      quickControls.appendChild(grainField);
+      evolutionBar.append(grainField, timeField);
+    } else {
+      quickControls.appendChild(timeField);
     }
 
     const { details: quickControlsDetails, body: quickControlsBody } = createCollapsibleSubpanel({
@@ -8451,6 +8588,10 @@ export function createUI({
     });
     quickControlsBody.appendChild(quickControls);
     c.appendChild(quickControlsDetails);
+
+    if (evolutionBar) {
+      c.appendChild(evolutionBar);
+    }
 
     const customizeStrip = renderWidgetCustomizeStrip(widget, config, widget.title);
     if (customizeStrip) c.appendChild(customizeStrip);
@@ -8464,7 +8605,7 @@ export function createUI({
 
   /**
    * Tableau de bord personnalisable avec multiples graphiques et sources de données :
-   * - Période + période personnalisée + filtre catégorie global
+   * - Période + période personnalisée + filtre catégorie/activité/heure global
    * - Presets de mise en page, ajout/édition de graphiques, réorganisation et persistance
    */
   function dashboardPage() {
@@ -8473,6 +8614,8 @@ export function createUI({
     const customRange = getDashboardCustomRange();
     const globalCategoryFilter = getDashboardCategoryFilter();
     const globalActivityFilter = getDashboardActivityFilter();
+    const globalTimeFilter = getDashboardTimeFilter();
+    const globalTimeToleranceMins = getDashboardTimeToleranceMins();
 
     // Period selectors
     const periods = node('div', 'period-tabs period-tabs--6');
@@ -8594,7 +8737,26 @@ export function createUI({
       rerender();
     };
 
-    filterGroup.append(catFilterSelect, actFilterSelect, presetSelect);
+    const globalTimeControl = buildDashboardTimeFilterControl({
+      value: globalTimeFilter,
+      toleranceMins: globalTimeToleranceMins,
+      includeGlobalOption: false,
+      selectClass: 'dashboard-toolbar-select',
+      selectTarget: 'dashboard-time-filter',
+      exactTarget: 'dashboard-time-exact',
+      toleranceTarget: 'dashboard-time-tolerance',
+      ariaLabel: 'Filtrer le tableau de bord par heure de début',
+      onChange: ({ timeFilter, timeToleranceMins }) => {
+        updateUiState({
+          dashboardTimeFilter: timeFilter || 'all',
+          dashboardTimeToleranceMins: timeToleranceMins,
+        });
+        rerender();
+      },
+    });
+    globalTimeControl.wrap.classList.add('dashboard-toolbar-time-wrap');
+
+    filterGroup.append(catFilterSelect, actFilterSelect, globalTimeControl.wrap, presetSelect);
 
     const actionGroup = node('div', 'dashboard-toolbar-actions');
     const customizeBtn = button(
@@ -8618,7 +8780,10 @@ export function createUI({
     toolbar.append(filterGroup, actionGroup);
     f.appendChild(toolbar);
 
-    if (globalCategoryFilter !== 'all' || globalActivityFilter !== 'all') {
+    const activeTimeFilterLabel = globalTimeFilter !== 'all'
+      ? formatTimeFilterLabel(globalTimeFilter, globalTimeToleranceMins)
+      : '';
+    if (globalCategoryFilter !== 'all' || globalActivityFilter !== 'all' || activeTimeFilterLabel) {
       const activeBar = node('div', 'dashboard-active-filters-bar');
       activeBar.dataset.dashboardActiveFilters = 'true';
       const activeLabel = node('div', 'dashboard-active-filters-list');
@@ -8632,9 +8797,17 @@ export function createUI({
       if (globalActivityFilter !== 'all') {
         activeLabel.appendChild(node('span', 'dashboard-active-filter-tag', `Activité · ${globalActivityFilter}`));
       }
+      if (activeTimeFilterLabel) {
+        activeLabel.appendChild(node('span', 'dashboard-active-filter-tag', `Heure · ${activeTimeFilterLabel}`));
+      }
       const clearFiltersBtn = button('Réinitialiser les filtres', 'small secondary', 'dashboard-clear-filters');
       clearFiltersBtn.onclick = () => {
-        updateUiState({ dashboardCategoryFilter: 'all', dashboardActivityFilter: 'all' });
+        updateUiState({
+          dashboardCategoryFilter: 'all',
+          dashboardActivityFilter: 'all',
+          dashboardTimeFilter: 'all',
+          dashboardTimeToleranceMins: 30,
+        });
         rerender();
       };
       activeBar.append(activeLabel, clearFiltersBtn);
@@ -8684,7 +8857,13 @@ export function createUI({
       state.categories,
       state.period,
       today(),
-      { customRange, categoryFilter: globalCategoryFilter, activityFilter: globalActivityFilter }
+      {
+        customRange,
+        categoryFilter: globalCategoryFilter,
+        activityFilter: globalActivityFilter,
+        timeFilter: globalTimeFilter,
+        timeToleranceMins: globalTimeToleranceMins,
+      }
     );
 
     const grid = node('div', 'dashboard-widgets-grid');
@@ -10091,8 +10270,12 @@ export function createUI({
               dataSource: tpl.dataSource,
               chartType: tpl.chartType,
               metric: tpl.metric,
+              period: tpl.period || 'global',
+              timeGrain: tpl.timeGrain || 'day',
               width: tpl.width,
               categoryFilter: 'global',
+              activityFilter: 'global',
+              timeFilter: 'global',
             }));
             state.modal = null;
             rerender();
@@ -10239,6 +10422,20 @@ export function createUI({
       actSelect.value = existingActFilter;
       actWrap.appendChild(actSelect);
 
+      const timeWrap = node('div', 'field');
+      timeWrap.appendChild(label('Filtre horaire (heure précise / créneau)'));
+      const modalTimeControl = buildDashboardTimeFilterControl({
+        value: existing?.timeFilter || 'global',
+        toleranceMins: existing?.timeToleranceMins ?? 30,
+        includeGlobalOption: true,
+        selectClass: 'dashboard-inline-select',
+        selectTarget: 'widget-editor-time-filter',
+        exactTarget: 'widget-editor-time-exact',
+        toleranceTarget: 'widget-editor-time-tolerance',
+        ariaLabel: 'Filtre horaire du graphique',
+      });
+      timeWrap.appendChild(modalTimeControl.wrap);
+
       const widthWrap = node('div', 'field');
       widthWrap.appendChild(label('Largeur sur grand écran'));
       const widthSelect = document.createElement('select');
@@ -10259,9 +10456,10 @@ export function createUI({
       );
       submitBtn.type = 'submit';
 
-      form.append(titleField.wrap, sourceWrap, chartWrap, periodWrap, grainWrap, metricWrap, catWrap, actWrap, widthWrap, submitBtn);
+      form.append(titleField.wrap, sourceWrap, chartWrap, periodWrap, grainWrap, metricWrap, catWrap, actWrap, timeWrap, widthWrap, submitBtn);
       form.onsubmit = (e) => {
         e.preventDefault();
+        const { timeFilter, timeToleranceMins } = modalTimeControl.getValue();
         const payload = {
           title: titleField.input.value.trim(),
           dataSource: sourceSelect.value,
@@ -10271,6 +10469,8 @@ export function createUI({
           timeGrain: grainSelect.value,
           categoryFilter: catSelect.value,
           activityFilter: actSelect.value,
+          timeFilter,
+          timeToleranceMins,
           width: widthSelect.value,
         };
         if (isEdit) {
@@ -12807,14 +13007,20 @@ export function createUI({
     const customRange = getDashboardCustomRange();
     const globalCategoryFilter = getDashboardCategoryFilter();
     const globalActivityFilter = getDashboardActivityFilter();
-    return filterEntriesByPeriod(
-      filterEntriesByActivity(
-        filterEntriesByCategorySubtree(state.entries, state.categories, globalCategoryFilter),
-        globalActivityFilter
+    const globalTimeFilter = getDashboardTimeFilter();
+    const globalTimeToleranceMins = getDashboardTimeToleranceMins();
+    return filterEntriesByTimeFilter(
+      filterEntriesByPeriod(
+        filterEntriesByActivity(
+          filterEntriesByCategorySubtree(state.entries, state.categories, globalCategoryFilter),
+          globalActivityFilter
+        ),
+        state.period,
+        today(),
+        customRange
       ),
-      state.period,
-      today(),
-      customRange
+      globalTimeFilter,
+      globalTimeToleranceMins
     );
   }
 
@@ -12843,6 +13049,8 @@ export function createUI({
         customRange: getDashboardCustomRange(),
         globalCategoryFilter: getDashboardCategoryFilter(),
         globalActivityFilter: getDashboardActivityFilter(),
+        globalTimeFilter: getDashboardTimeFilter(),
+        globalTimeToleranceMins: getDashboardTimeToleranceMins(),
         categories: state.categories,
         activities: state.activities,
         activeTimer: state.activeTimer,
