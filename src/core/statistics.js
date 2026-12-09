@@ -7,6 +7,7 @@ import { addDays, formatTime, MINUTES_PER_DAY, parseTime, splitEntryByDay, today
 import { getDescendants } from './category-tree.js';
 import { normalizeSearchText } from './ui-state.js';
 import { isAppObservationEntry, partitionEntriesByKind } from './entry-provenance.js';
+import { computePauseSummary } from './timer.js';
 
 
 export const PERIODS = Object.freeze({
@@ -1638,6 +1639,94 @@ function localDateYmd(dateObj) {
   return `${y}-${m}-${d}`;
 }
 
+function buildPauseSegmentsForDate(
+  pauseHistory = [],
+  {
+    pausedMs = null,
+    dateStr = '',
+    windowStartMin = 0,
+    windowEndMin = MINUTES_PER_DAY,
+    isOngoingPaused = false,
+    nowTs = Date.now(),
+    pausedAt = null,
+  } = {}
+) {
+  const safeNow = isOngoingPaused ? (Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now()) : null;
+  const safePausedAt = isOngoingPaused && Number.isFinite(Number(pausedAt)) && Number(pausedAt) > 0
+    ? Number(pausedAt)
+    : null;
+  const pauseSummary = computePauseSummary(pauseHistory, {
+    pausedMs,
+    nowTs: safeNow,
+    pausedAt: safePausedAt,
+  });
+
+  const segments = [];
+  if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dayStartMs = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+    const dayEndMs = dayStartMs + 86_400_000;
+
+    for (const iv of pauseSummary.intervals) {
+      const ivEndTs = Number.isFinite(iv.endTs) ? iv.endTs : iv.startTs;
+      const clippedStart = Math.max(dayStartMs, iv.startTs);
+      const clippedEnd = Math.min(dayEndMs, ivEndTs);
+      if (clippedEnd <= clippedStart) continue;
+      const rawStartMin = (clippedStart - dayStartMs) / 60000;
+      const rawEndMin = (clippedEnd - dayStartMs) / 60000;
+      const startMinutes = Math.max(windowStartMin, rawStartMin);
+      const endMinutes = Math.min(windowEndMin, rawEndMin);
+      if (endMinutes <= startMinutes) continue;
+      segments.push({
+        startMinutes,
+        endMinutes,
+        start: iv.startTime,
+        end: iv.endTime,
+        durationMs: iv.durationMs,
+        durationMins: iv.durationMins,
+        durationSecs: iv.durationSecs,
+        isOngoing: iv.isOngoing,
+      });
+    }
+
+    // Fallback when timer is paused without an explicit pauseHistory record
+    if (segments.length === 0 && isOngoingPaused && safePausedAt && safeNow && safeNow > safePausedAt) {
+      const clippedStart = Math.max(dayStartMs, safePausedAt);
+      const clippedEnd = Math.min(dayEndMs, safeNow);
+      if (clippedEnd > clippedStart) {
+        const startMinutes = Math.max(windowStartMin, (clippedStart - dayStartMs) / 60000);
+        const endMinutes = Math.min(windowEndMin, (clippedEnd - dayStartMs) / 60000);
+        if (endMinutes > startMinutes) {
+          const durationMs = clippedEnd - clippedStart;
+          segments.push({
+            startMinutes,
+            endMinutes,
+            start: formatTime(Math.floor(startMinutes)),
+            end: formatTime(Math.floor(endMinutes)),
+            durationMs,
+            durationMins: Math.floor(durationMs / 60000),
+            durationSecs: Math.max(1, Math.floor(durationMs / 1000)),
+            isOngoing: true,
+          });
+        }
+      }
+    }
+  }
+
+  const formattedPauseDuration = pauseSummary.totalPausedMs > 0
+    ? formatDuration(pauseSummary.totalPausedMins, { durationSecs: pauseSummary.totalPausedSecs })
+    : '';
+
+  return {
+    totalPausedMs: pauseSummary.totalPausedMs,
+    totalPausedMins: pauseSummary.totalPausedMins,
+    totalPausedSecs: pauseSummary.totalPausedSecs,
+    pauseCount: pauseSummary.pauseCount,
+    formattedPauseDuration,
+    segments,
+  };
+}
+
 /**
  * Builds an hourly day-agenda dataset for visualizing recordings like a calendar schedule.
  */
@@ -1654,6 +1743,7 @@ export function buildDailyAgendaDataset({
   metric = 'minutes',
   activeTimer = null,
   activeAsyncTimers = [],
+  pausedTimers = [],
   refDate = today(),
   nowTs = Date.now(),
   fullDay = false,
@@ -1680,7 +1770,7 @@ export function buildDailyAgendaDataset({
   const liveRawItems = [];
   const seenLiveIds = new Set();
 
-  const pushLiveTimer = (timer, isAsync) => {
+  const pushLiveTimer = (timer, isAsync, { isPaused = false } = {}) => {
     if (!timer || !timer.activity) return;
     const candidate = {
       activity: String(timer.activity || '').trim() || 'Activité',
@@ -1688,7 +1778,7 @@ export function buildDailyAgendaDataset({
     };
     const liveKey = timer.id
       ? `id:${timer.id}`
-      : `anon:${candidate.activity.toLowerCase()}::${timer.date || ''}::${timer.startTime || ''}::${Number(timer.startTs) || ''}`;
+      : `anon:${isPaused ? 'paused' : 'live'}:${candidate.activity.toLowerCase()}::${timer.date || ''}::${timer.startTime || ''}::${Number(timer.startTs) || ''}`;
     if (seenLiveIds.has(liveKey)) return;
     seenLiveIds.add(liveKey);
 
@@ -1715,8 +1805,18 @@ export function buildDailyAgendaDataset({
 
     const effectiveEndDate = initialDate <= refDate ? refDate : initialDate;
     const catMeta = resolveAgendaCategoryMeta(candidate.categoryId, categoryMap);
-    const totalElapsedMins = Number.isFinite(startTsNum) && startTsNum > 0
-      ? Math.max(1, Math.floor((safeNowTs - startTsNum - Math.max(0, Number(timer.pausedMs) || 0)) / 60000))
+    const pausedAtNum = Number(timer.pausedAt);
+    const activeBoundTs = isPaused && Number.isFinite(pausedAtNum) && pausedAtNum > 0
+      ? Math.min(safeNowTs, pausedAtNum)
+      : safeNowTs;
+    const totalActiveMs = Number.isFinite(startTsNum) && startTsNum > 0
+      ? Math.max(0, activeBoundTs - startTsNum - Math.max(0, Number(timer.pausedMs) || 0))
+      : null;
+    const totalElapsedMins = totalActiveMs !== null
+      ? Math.max(0, Math.floor(totalActiveMs / 60000))
+      : null;
+    const totalElapsedSecs = totalActiveMs !== null && totalActiveMs > 0
+      ? Math.max(1, Math.floor(totalActiveMs / 1000))
       : null;
 
     let cursorDate = initialDate;
@@ -1730,14 +1830,27 @@ export function buildDailyAgendaDataset({
       const sliceMins = cursorDate === initialDate && cursorDate === refDate && totalElapsedMins !== null
         ? totalElapsedMins
         : Math.max(1, sliceEnd - sliceStart);
+      const sliceSecs = cursorDate === initialDate && cursorDate === refDate && totalElapsedSecs !== null
+        ? totalElapsedSecs
+        : null;
 
       const withinRange = !dateRange
         || ((!dateRange.min || cursorDate >= dateRange.min) && (!dateRange.max || cursorDate <= dateRange.max));
 
-      const baseId = timer.id || `live-${isAsync ? 'async' : 'main'}-${initialDate}-${initialStartMins}`;
+      const baseId = timer.id || `${isPaused ? 'paused' : 'live'}-${isAsync ? 'async' : 'main'}-${initialDate}-${initialStartMins}`;
       const alreadyRecordedOnSlice = timer.id && recordedKeySet.has(`${timer.id}::${cursorDate}`);
 
       if (withinRange && !alreadyRecordedOnSlice) {
+        const clampedEnd = Math.min(MINUTES_PER_DAY, sliceEnd);
+        const pauseInfo = buildPauseSegmentsForDate(timer.pauseHistory, {
+          pausedMs: timer.pausedMs,
+          dateStr: cursorDate,
+          windowStartMin: sliceStart,
+          windowEndMin: clampedEnd,
+          isOngoingPaused: isPaused,
+          nowTs: safeNowTs,
+          pausedAt: isPaused ? (pausedAtNum || safeNowTs) : null,
+        });
         liveRawItems.push({
           id: cursorDate === initialDate ? baseId : `${baseId}::${cursorDate}`,
           baseTimerId: baseId,
@@ -1749,13 +1862,20 @@ export function buildDailyAgendaDataset({
           start: cursorDate === initialDate ? (timer.startTime || formatTime(sliceStart)) : '00:00',
           end: sliceEnd >= MINUTES_PER_DAY ? '00:00' : formatTime(sliceEnd),
           startMinutes: sliceStart,
-          endMinutes: Math.min(MINUTES_PER_DAY, sliceEnd),
+          endMinutes: clampedEnd,
           mins: sliceMins,
-          formattedDuration: formatDuration(sliceMins),
+          ...(sliceSecs !== null ? { durationSecs: sliceSecs } : {}),
+          formattedDuration: formatDuration(sliceMins, { durationSecs: sliceSecs }),
+          pausedMs: pauseInfo.totalPausedMs,
+          pauseCount: pauseInfo.pauseCount,
+          formattedPauseDuration: pauseInfo.formattedPauseDuration,
+          pauseSegments: pauseInfo.segments,
           isAsync: Boolean(isAsync || timer.isAsync),
           appUsage: false,
           isAppObservation: false,
-          isLive: true,
+          isLive: !isPaused,
+          isPaused: Boolean(isPaused),
+          isUncommitted: true,
           notes: typeof timer.content === 'string' ? timer.content.trim() : '',
         });
       }
@@ -1766,11 +1886,16 @@ export function buildDailyAgendaDataset({
   };
 
   if (activeTimer) {
-    pushLiveTimer(activeTimer, false);
+    pushLiveTimer(activeTimer, false, { isPaused: Boolean(activeTimer.pausedAt) });
+  }
+  if (Array.isArray(pausedTimers)) {
+    for (const pausedT of pausedTimers) {
+      pushLiveTimer(pausedT, Boolean(pausedT?.isAsync), { isPaused: true });
+    }
   }
   if (Array.isArray(activeAsyncTimers)) {
     for (const asyncT of activeAsyncTimers) {
-      pushLiveTimer(asyncT, true);
+      pushLiveTimer(asyncT, true, { isPaused: false });
     }
   }
 
@@ -1824,9 +1949,18 @@ export function buildDailyAgendaDataset({
             const startMins = Number.isFinite(seg.startMinutes) ? seg.startMinutes : parseTime(seg.start);
             const endMins = Number.isFinite(seg.endMinutes) ? seg.endMinutes : parseTime(seg.end);
             if (startMins === null || endMins === null) return null;
-            const mins = Math.max(0, Number(seg.mins) || (endMins - startMins));
+            const resolvedEndMins = endMins >= startMins ? endMins : MINUTES_PER_DAY;
+            const rawMinsVal = Number(seg.mins);
+            const mins = Math.max(0, Number.isFinite(rawMinsVal) ? rawMinsVal : (resolvedEndMins - startMins));
+            const segSecs = getEntryDurationSeconds(seg);
             const catMeta = resolveAgendaCategoryMeta(seg.categoryId ?? seg.cat ?? null, categoryMap);
             const isObs = isAppObservationEntry(seg);
+            const pauseInfo = buildPauseSegmentsForDate(seg.pauseHistory, {
+              pausedMs: seg.pausedMs,
+              dateStr,
+              windowStartMin: startMins,
+              windowEndMin: resolvedEndMins,
+            });
             return {
               id: seg.id || `${dateStr}-${startMins}-${seg.activity || 'act'}`,
               date: dateStr,
@@ -1837,13 +1971,20 @@ export function buildDailyAgendaDataset({
               start: seg.start || formatTime(startMins),
               end: seg.end || formatTime(endMins === MINUTES_PER_DAY ? 0 : endMins),
               startMinutes: startMins,
-              endMinutes: endMins >= startMins ? endMins : MINUTES_PER_DAY,
+              endMinutes: resolvedEndMins,
               mins,
-              formattedDuration: formatDuration(mins),
+              durationSecs: segSecs,
+              formattedDuration: formatDuration(mins, { durationSecs: segSecs }),
+              pausedMs: pauseInfo.totalPausedMs,
+              pauseCount: pauseInfo.pauseCount,
+              formattedPauseDuration: pauseInfo.formattedPauseDuration,
+              pauseSegments: pauseInfo.segments,
               isAsync: Boolean(seg.isAsync),
               appUsage: Boolean(seg.appUsage),
               isAppObservation: isObs,
               isLive: false,
+              isPaused: false,
+              isUncommitted: false,
               notes: typeof seg.notes === 'string' ? seg.notes.trim() : '',
             };
           })
@@ -1919,7 +2060,7 @@ export function buildDailyAgendaDataset({
   const nowMinutes = selectedDate === refDate ? liveNowMinutes : null;
 
   const seriesItems = items
-    .filter(item => !item.isLive && !item.isAppObservation)
+    .filter(item => !item.isLive && !item.isPaused && !item.isUncommitted && !item.isAppObservation)
     .map(item => ({
       key: item.id,
       label: `${item.start}–${item.end} · ${item.activity}`,
@@ -1946,9 +2087,10 @@ export function buildDailyAgendaDataset({
     totalMinutes,
     periodTotalMinutes,
     formattedPeriodTotal: formatDuration(periodTotalMinutes),
-    sessionCount: items.filter(i => !i.isLive && !i.isAppObservation).length,
+    sessionCount: items.filter(i => !i.isLive && !i.isPaused && !i.isUncommitted && !i.isAppObservation).length,
     periodSessionCount: periodEntries.filter(seg => !isAppObservationEntry(seg)).length,
     liveCount: items.filter(i => i.isLive).length,
+    pausedCount: items.filter(i => i.isPaused).length,
     items,
     ...finalizeSeries(seriesItems, metric),
     empty: periodEntries.length === 0 && liveRawItems.length === 0,
@@ -1984,4 +2126,270 @@ export function formatDuration(totalMinutes = 0, options = null) {
   if (hours === 0) return `${remainingMins} min`;
   if (remainingMins === 0) return `${hours} h`;
   return `${hours} h ${String(remainingMins).padStart(2, '0')}`;
+}
+
+function formatClockShiftLabel(deltaMins, kind = 'clock') {
+  const rounded = Math.round(Number(deltaMins) || 0);
+  if (rounded === 0) {
+    return kind === 'duration' ? 'Identique' : 'Même heure';
+  }
+  const absFormatted = formatDuration(Math.abs(rounded));
+  if (kind === 'duration') {
+    return rounded > 0 ? `+${absFormatted}` : `-${absFormatted}`;
+  }
+  return rounded > 0 ? `${absFormatted} plus tard` : `${absFormatted} plus tôt`;
+}
+
+function normalizeEntryForComparison(entry, categoryMap) {
+  if (!entry || typeof entry !== 'object') return null;
+  const startMinutes = parseTime(entry.start);
+  const endMinutes = parseTime(entry.end);
+  if (startMinutes === null || endMinutes === null || !entry.date) return null;
+  const unwrappedEndMinutes = endMinutes >= startMinutes ? endMinutes : endMinutes + MINUTES_PER_DAY;
+  const mins = Math.max(0, Number(entry.mins) || 0);
+  const durationSecs = getEntryDurationSeconds(entry);
+  const pauseSummary = computePauseSummary(entry.pauseHistory, { pausedMs: entry.pausedMs });
+  const cat = entry.categoryId ? categoryMap.get(entry.categoryId) : null;
+  return {
+    id: entry.id || `${entry.date}-${entry.start}-${entry.activity || ''}`,
+    activity: String(entry.activity || '').trim() || 'Activité',
+    categoryId: entry.categoryId ?? null,
+    categoryLabel: cat?.label || 'Sans catégorie',
+    categoryColor: cat?.color || '#3F7068',
+    date: entry.date,
+    start: entry.start,
+    end: entry.end,
+    startMinutes,
+    endMinutes,
+    unwrappedEndMinutes,
+    mins,
+    durationSecs,
+    formattedDuration: formatDuration(mins, { durationSecs }),
+    pausedMs: pauseSummary.totalPausedMs,
+    formattedPauseDuration: pauseSummary.totalPausedMs > 0
+      ? formatDuration(pauseSummary.totalPausedMins, { durationSecs: pauseSummary.totalPausedSecs })
+      : '',
+  };
+}
+
+/**
+ * Compares a target session (or latest occurrence of an activity) against:
+ * - 'yesterday': the closest occurrence of the same activity yesterday near the same hour
+ * - 'periodAvg': average start time, end time, and active duration over a selected period
+ * Pure function.
+ */
+export function compareWithSimilarSessions({
+  entries = [],
+  categories = [],
+  targetEntry = null,
+  targetEntryId = null,
+  activity = null,
+  mode = 'yesterday',
+  period = PERIODS.DAYS_30,
+  customRange = null,
+  refDate = today(),
+  timeToleranceMins = 60,
+  matchTimeWindow = true,
+} = {}) {
+  const categoryList = Array.isArray(categories) ? categories : [];
+  const categoryMap = new Map(categoryList.map(c => [c.id, c]));
+  const primaryEntries = partitionEntriesByKind(Array.isArray(entries) ? entries : []).primaryEntries;
+
+  const normalizedAll = primaryEntries
+    .map(e => normalizeEntryForComparison(e, categoryMap))
+    .filter(Boolean)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.startMinutes - a.startMinutes);
+
+  const availableActivities = [...new Set(normalizedAll.map(e => e.activity))].sort((a, b) => a.localeCompare(b, 'fr'));
+
+  let resolvedTarget = null;
+  if (targetEntry && typeof targetEntry === 'object') {
+    resolvedTarget = normalizeEntryForComparison(targetEntry, categoryMap);
+  } else if (targetEntryId) {
+    resolvedTarget = normalizedAll.find(e => e.id === targetEntryId) || null;
+  }
+
+  const desiredActivityKey = activity && activity !== 'all'
+    ? String(activity).trim().toLowerCase()
+    : (resolvedTarget ? resolvedTarget.activity.toLowerCase() : null);
+
+  const matchingActivityEntries = desiredActivityKey
+    ? normalizedAll.filter(e => e.activity.toLowerCase() === desiredActivityKey)
+    : normalizedAll;
+
+  if (!resolvedTarget) {
+    resolvedTarget = matchingActivityEntries.find(e => e.date === refDate)
+      || matchingActivityEntries[0]
+      || normalizedAll.find(e => e.date === refDate)
+      || normalizedAll[0]
+      || null;
+  }
+
+  const resolvedActivity = resolvedTarget?.activity || (activity && activity !== 'all' ? String(activity).trim() : null);
+  const resolvedActivityKey = resolvedActivity ? resolvedActivity.toLowerCase() : null;
+  const candidateEntries = resolvedActivityKey
+    ? normalizedAll.filter(e => e.activity.toLowerCase() === resolvedActivityKey).slice(0, 30)
+    : [];
+
+  if (!resolvedTarget) {
+    return {
+      hasTarget: false,
+      hasBaseline: false,
+      mode: mode === 'periodAvg' ? 'periodAvg' : 'yesterday',
+      activity: resolvedActivity,
+      availableActivities,
+      candidateEntries: [],
+      target: null,
+      baseline: null,
+      deltas: null,
+      summaryText: 'Enregistrez au moins une session pour comparer avec hier ou la moyenne.',
+    };
+  }
+
+  const sameActivityPool = normalizedAll.filter(
+    e => e.activity.toLowerCase() === resolvedTarget.activity.toLowerCase() && e.id !== resolvedTarget.id
+  );
+
+  const tolNum = timeToleranceMins === null || timeToleranceMins === undefined || timeToleranceMins === 'all'
+    ? null
+    : Math.max(0, Math.round(Number(timeToleranceMins) || 0));
+
+  let baseline = null;
+  let allHoursSampleCount = 0;
+
+  if (mode === 'periodAvg') {
+    const dateRange = getDateRangeForPeriod(period, refDate, customRange);
+    const inPeriod = sameActivityPool.filter(e => {
+      if (!dateRange) return true;
+      if (dateRange.min && e.date < dateRange.min) return false;
+      if (dateRange.max && e.date > dateRange.max) return false;
+      return true;
+    });
+    allHoursSampleCount = inPeriod.length;
+
+    const windowed = (matchTimeWindow && tolNum !== null)
+      ? inPeriod.filter(e => Math.abs(e.startMinutes - resolvedTarget.startMinutes) <= tolNum)
+      : inPeriod;
+    const sample = windowed.length > 0 ? windowed : inPeriod;
+
+    if (sample.length > 0) {
+      const avgStartMins = Math.round(sample.reduce((s, e) => s + e.startMinutes, 0) / sample.length);
+      const avgUnwrappedEndMins = Math.round(sample.reduce((s, e) => s + e.unwrappedEndMinutes, 0) / sample.length);
+      const avgDurationSecs = Math.round(sample.reduce((s, e) => s + e.durationSecs, 0) / sample.length);
+      const avgMins = Math.round(avgDurationSecs / 60);
+      const avgPausedMs = Math.round(sample.reduce((s, e) => s + e.pausedMs, 0) / sample.length);
+      const minSecs = Math.min(...sample.map(e => e.durationSecs));
+      const maxSecs = Math.max(...sample.map(e => e.durationSecs));
+      baseline = {
+        kind: 'periodAvg',
+        label: windowed.length > 0 && matchTimeWindow && tolNum !== null
+          ? `Moyenne (${sample.length} sess. ±${tolNum} min)`
+          : `Moyenne période (${sample.length} session${sample.length > 1 ? 's' : ''})`,
+        sampleCount: sample.length,
+        withinTimeWindow: windowed.length > 0 || !matchTimeWindow || tolNum === null,
+        start: formatTime(avgStartMins),
+        end: formatTime(avgUnwrappedEndMins),
+        startMinutes: avgStartMins,
+        unwrappedEndMinutes: avgUnwrappedEndMins,
+        mins: avgMins,
+        durationSecs: avgDurationSecs,
+        formattedDuration: formatDuration(avgMins, { durationSecs: avgDurationSecs }),
+        formattedMinDuration: formatDuration(Math.round(minSecs / 60), { durationSecs: minSecs }),
+        formattedMaxDuration: formatDuration(Math.round(maxSecs / 60), { durationSecs: maxSecs }),
+        pausedMs: avgPausedMs,
+        formattedPauseDuration: avgPausedMs > 0
+          ? formatDuration(Math.floor(avgPausedMs / 60000), { durationSecs: Math.max(1, Math.floor(avgPausedMs / 1000)) })
+          : '',
+      };
+    }
+  } else {
+    const yesterdayStr = addDays(resolvedTarget.date, -1);
+    const yesterdayMatches = sameActivityPool
+      .filter(e => e.date === yesterdayStr)
+      .sort((a, b) =>
+        Math.abs(a.startMinutes - resolvedTarget.startMinutes) - Math.abs(b.startMinutes - resolvedTarget.startMinutes)
+      );
+    allHoursSampleCount = yesterdayMatches.length;
+
+    if (yesterdayMatches.length > 0) {
+      const best = yesterdayMatches[0];
+      const distMins = Math.abs(best.startMinutes - resolvedTarget.startMinutes);
+      const withinTimeWindow = tolNum === null || distMins <= tolNum;
+      baseline = {
+        kind: 'yesterday',
+        label: withinTimeWindow ? `Hier (${best.date})` : `Hier (${best.date} · autre heure)`,
+        date: best.date,
+        entryId: best.id,
+        sampleCount: 1,
+        withinTimeWindow,
+        distanceFromTargetStartMins: distMins,
+        start: best.start,
+        end: best.end,
+        startMinutes: best.startMinutes,
+        unwrappedEndMinutes: best.unwrappedEndMinutes,
+        mins: best.mins,
+        durationSecs: best.durationSecs,
+        formattedDuration: best.formattedDuration,
+        pausedMs: best.pausedMs,
+        formattedPauseDuration: best.formattedPauseDuration,
+      };
+    }
+  }
+
+  if (!baseline) {
+    return {
+      hasTarget: true,
+      hasBaseline: false,
+      mode: mode === 'periodAvg' ? 'periodAvg' : 'yesterday',
+      activity: resolvedTarget.activity,
+      availableActivities,
+      candidateEntries,
+      allHoursSampleCount,
+      target: resolvedTarget,
+      baseline: null,
+      deltas: null,
+      summaryText: mode === 'yesterday'
+        ? `Aucune session « ${resolvedTarget.activity} » enregistrée hier (${addDays(resolvedTarget.date, -1)}).`
+        : `Aucune autre session « ${resolvedTarget.activity} » trouvée sur cette période.`,
+    };
+  }
+
+  const startDeltaMins = resolvedTarget.startMinutes - baseline.startMinutes;
+  const endDeltaMins = resolvedTarget.unwrappedEndMinutes - baseline.unwrappedEndMinutes;
+  const durationDeltaSecs = resolvedTarget.durationSecs - baseline.durationSecs;
+  const durationDeltaMins = Math.round(durationDeltaSecs / 60);
+  const durationDeltaPct = baseline.durationSecs > 0
+    ? Math.round((durationDeltaSecs / baseline.durationSecs) * 100)
+    : null;
+  const pauseDeltaMs = resolvedTarget.pausedMs - baseline.pausedMs;
+
+  const deltas = {
+    startDeltaMins,
+    startLabel: formatClockShiftLabel(startDeltaMins, 'clock'),
+    endDeltaMins,
+    endLabel: formatClockShiftLabel(endDeltaMins, 'clock'),
+    durationDeltaSecs,
+    durationDeltaMins,
+    durationDeltaPct,
+    durationLabel: durationDeltaSecs === 0
+      ? 'Identique'
+      : `${durationDeltaSecs > 0 ? '+' : '-'}${formatDuration(Math.abs(durationDeltaMins), { durationSecs: Math.abs(durationDeltaSecs) })}${durationDeltaPct !== null ? ` (${durationDeltaSecs > 0 ? '+' : ''}${durationDeltaPct} %)` : ''}`,
+    pauseDeltaMs,
+  };
+
+  const summaryText = `${resolvedTarget.activity} (${resolvedTarget.date} · ${resolvedTarget.start}–${resolvedTarget.end}) vs ${baseline.label} : début ${deltas.startLabel.toLowerCase()}, fin ${deltas.endLabel.toLowerCase()}, durée ${deltas.durationLabel}.`;
+
+  return {
+    hasTarget: true,
+    hasBaseline: true,
+    mode: mode === 'periodAvg' ? 'periodAvg' : 'yesterday',
+    activity: resolvedTarget.activity,
+    availableActivities,
+    candidateEntries,
+    allHoursSampleCount,
+    target: resolvedTarget,
+    baseline,
+    deltas,
+    summaryText,
+  };
 }

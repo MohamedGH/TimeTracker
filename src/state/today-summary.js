@@ -1,7 +1,7 @@
 import { filterEntriesByPeriod, formatDuration, getEntryDurationSeconds } from '../core/statistics.js';
 import { partitionEntriesByKind, isAppObservationEntry } from '../core/entry-provenance.js';
 import { today } from '../core/time.js';
-import { elapsedSeconds } from '../core/timer.js';
+import { elapsedSeconds, computePauseSummary } from '../core/timer.js';
 import { normalizeAsyncTimersList, computeAsyncTimerProgress } from './async-timer-actions.js';
 import {
   computeActivityRollups,
@@ -89,6 +89,7 @@ export function buildTodaySummary({
       label: rawName,
       categoryId: catInfo.id,
     });
+    const segPauseSummary = computePauseSummary(seg.pauseHistory, { pausedMs: seg.pausedMs });
     if (!byActivity.has(actKey)) {
       const parentAct = savedMatch?.parentId ? activityById.get(savedMatch.parentId) : null;
       byActivity.set(actKey, {
@@ -100,6 +101,8 @@ export function buildTodaySummary({
         parentName: parentAct ? String(parentAct.label || parentAct.activity || '').trim() : null,
         mins: 0,
         secs: 0,
+        pausedMs: 0,
+        pauseCount: 0,
         count: 0,
         firstStart: seg.start || '',
         latestEnd: seg.end || '',
@@ -114,6 +117,8 @@ export function buildTodaySummary({
     const actBucket = byActivity.get(actKey);
     actBucket.mins += mins;
     actBucket.secs += secs;
+    actBucket.pausedMs += segPauseSummary.totalPausedMs;
+    actBucket.pauseCount += segPauseSummary.pauseCount;
     actBucket.count += 1;
     if (!actBucket.content && seg.content) actBucket.content = String(seg.content).trim();
     if (!actBucket.startContent && seg.startContent) actBucket.startContent = String(seg.startContent).trim();
@@ -195,14 +200,21 @@ export function buildTodaySummary({
 
   const activityGroups = [...byActivity.values()]
     .sort((a, b) => b.secs - a.secs || b.mins - a.mins || b.latestStartMinutes - a.latestStartMinutes)
-    .map(item => ({
-      ...item,
-      sharePct: recordedSecs > 0
-        ? Math.round((item.secs / recordedSecs) * 1000) / 10
-        : (recordedMins > 0 ? Math.round((item.mins / recordedMins) * 1000) / 10 : 0),
-      formattedDuration: formatDuration(item.mins, { durationSecs: item.secs }),
-      isLive: liveActivityKeys.has(item.name.toLowerCase()),
-    }));
+    .map(item => {
+      const pauseSecs = item.pausedMs > 0 ? Math.max(1, Math.floor(item.pausedMs / 1000)) : 0;
+      const pauseMins = Math.floor(item.pausedMs / 60000);
+      return {
+        ...item,
+        formattedPauseDuration: item.pausedMs > 0
+          ? formatDuration(pauseMins, { durationSecs: pauseSecs })
+          : '',
+        sharePct: recordedSecs > 0
+          ? Math.round((item.secs / recordedSecs) * 1000) / 10
+          : (recordedMins > 0 ? Math.round((item.mins / recordedMins) * 1000) / 10 : 0),
+        formattedDuration: formatDuration(item.mins, { durationSecs: item.secs }),
+        isLive: liveActivityKeys.has(item.name.toLowerCase()),
+      };
+    });
 
   const todayRollups = activityList.length > 0
     ? computeActivityRollups({ activities: activityList, entries: todayPrimarySegments })
@@ -256,6 +268,7 @@ export function buildTodaySummary({
         categoryId: catInfo.id,
       });
       const segSecs = getEntryDurationSeconds(seg);
+      const pauseSum = computePauseSummary(seg.pauseHistory, { pausedMs: seg.pausedMs });
       return {
         id: seg.id,
         activity: seg.activity,
@@ -267,6 +280,12 @@ export function buildTodaySummary({
         mins: Math.max(0, Number(seg.mins) || 0),
         durationSecs: segSecs,
         formattedDuration: formatDuration(seg.mins, { durationSecs: segSecs }),
+        pausedMs: pauseSum.totalPausedMs,
+        pauseCount: pauseSum.pauseCount,
+        pauseHistory: seg.pauseHistory,
+        formattedPauseDuration: pauseSum.totalPausedMs > 0
+          ? formatDuration(pauseSum.totalPausedMins, { durationSecs: pauseSum.totalPausedSecs })
+          : '',
         isAsync: Boolean(seg.isAsync),
         parallelWith: seg.parallelWith ? String(seg.parallelWith).trim() : '',
         appUsage: Boolean(seg.appUsage),

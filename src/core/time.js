@@ -48,9 +48,14 @@ export function splitEntryByDay(entry) {
 
   if (end >= start) {
     const rawMins = end - start;
-    const mins = rawMins > 0
-      ? rawMins
-      : (Number.isFinite(Number(entry.mins)) ? Math.max(0, Number(entry.mins)) : 0);
+    const hasPauseData = (Number(entry.pausedMs) || 0) > 0
+      || (Array.isArray(entry.pauseHistory) && entry.pauseHistory.length > 0);
+    const hasExplicitMins = entry.mins !== undefined && entry.mins !== null && Number.isFinite(Number(entry.mins));
+    const mins = (hasPauseData && hasExplicitMins)
+      ? Math.max(0, Math.min(rawMins, Number(entry.mins)))
+      : (rawMins > 0
+          ? rawMins
+          : (hasExplicitMins ? Math.max(0, Number(entry.mins)) : 0));
     return [{
       ...entry,
       date: entry.date,

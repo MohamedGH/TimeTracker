@@ -337,6 +337,13 @@ describe('UI Chrono Opt-in, Non-blocking Start & Stop Capture, Deletion & Dashbo
     // Never mounts Google Maps before Dashboard map view is opened
     expect(mountMapFn).not.toHaveBeenCalled();
 
+    // The automatic GPS opt-in checkbox is absent from #entry and lives in dedicated pages (#data / map tool)
+    expect(root.querySelector('[data-behavior-target="timer-geo-toggle"]')).toBeNull();
+
+    root.querySelector('#nav-data').click();
+    await flushAsync();
+    expect(state.tab).toBe('data');
+
     const geoCheckbox = root.querySelector('[data-behavior-target="timer-geo-toggle"]');
     expect(geoCheckbox).toBeTruthy();
     expect(geoCheckbox.checked).toBe(false);
@@ -352,7 +359,9 @@ describe('UI Chrono Opt-in, Non-blocking Start & Stop Capture, Deletion & Dashbo
     expect(state.geoTrackingEnabled).toBe(true);
     expect(root.querySelector('.geo-perm-status')?.textContent).toContain('Permission GPS accordée');
 
-    // Start chrono via Quick Start shortcut chip
+    // Return to #entry to start chrono via Quick Start shortcut chip
+    root.querySelector('#nav-entry').click();
+    await flushAsync();
     const quickChip = root.querySelector('.quick-chip');
     expect(quickChip).toBeTruthy();
     quickChip.click();
@@ -440,6 +449,8 @@ describe('UI Chrono Opt-in, Non-blocking Start & Stop Capture, Deletion & Dashbo
       ),
     };
     const { root: root2, ui: ui2 } = mountUI({ geoTrackingEnabled: false }, { geolocation: policyGeo });
+    root2.querySelector('#nav-data').click();
+    await flushAsync();
     const cb2 = root2.querySelector('[data-behavior-target="timer-geo-toggle"]');
     cb2.checked = true;
     cb2.dispatchEvent(new Event('change', { bubbles: true }));

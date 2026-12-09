@@ -4,6 +4,10 @@ import {
   createActiveTimer,
   createDelayedStartFields,
   shiftActiveTimerStart,
+  shiftActiveTimerEnd,
+  setActiveTimerEndTime,
+  resolveAdjustedTimerEnd,
+  computePauseSummary,
   formatDelayLabel,
   elapsedSeconds,
   elapsedMinutes,
@@ -11,6 +15,7 @@ import {
   resumeTimerState,
   getTimerActiveMs,
 } from './core/timer.js';
+import { normalizeSavedActivitySteps } from './core/saved-activities.js';
 import { today } from './core/time.js';
 import {
   buildExportPayload,
@@ -89,6 +94,7 @@ import {
   filterEntriesByTimeFilter,
   formatTimeFilterLabel,
   collectAvailableActivities,
+  compareWithSimilarSessions,
   formatDuration,
 } from './core/statistics.js';
 import {
@@ -146,6 +152,7 @@ import {
   deleteSavedActivityState,
   collectAllActivitiesDirectory,
   filterActivitiesDirectory,
+  activityToTemplate,
 } from './state/activity-actions.js';
 import {
   splitTimeEntryState,
@@ -483,6 +490,12 @@ export function createUI({
   let todayAgendaFullDay = false;
   let dashboardAgendaDate = null;
   let dashboardAgendaFullDay = false;
+  let compareActivityFilter = 'all';
+  let compareTargetEntryId = null;
+  let compareMode = 'yesterday'; // 'yesterday' | 'periodAvg'
+  let comparePeriod = '30';
+  let compareToleranceMins = 60;
+  let compareMatchTimeWindow = true;
   let entriesDateFilter = 'all'; // 'all' | 'today' | '7d'
   let entriesCategoryFilter = 'all';
   let entriesActivityFilter = 'all';
@@ -1312,6 +1325,119 @@ export function createUI({
     };
   }
 
+  function findProcessActivityCandidate({ activityId = null, label = '', categoryId = null } = {}) {
+    const matched = findSavedActivityMatch(state.activities, { activityId, label, categoryId });
+    if (!matched || !Array.isArray(matched.steps) || matched.steps.length === 0) return null;
+    return matched;
+  }
+
+  async function startActivityProcessRun(activityRecord, options = {}) {
+    const tpl = activityToTemplate(activityRecord, state.categories);
+    if (!tpl || !Array.isArray(tpl.steps) || !tpl.steps.length) return false;
+    try {
+      const preview = startTemplateRun(tpl, {
+        startedAt: new Date().toISOString(),
+        allTemplates: state.activityTemplates || [],
+      });
+      const previewCatId = preview.firstStep?.categoryId;
+      if (!state.categories || !state.categories.length) {
+        errorManager.handleError(new Error('Impossible de lancer ce processus : aucune catégorie disponible.'), 'template');
+        rerender();
+        return false;
+      }
+      if (!previewCatId || !state.categories.some(c => c.id === previewCatId)) {
+        state.modal = {
+          type: 'select-category-for-timer',
+          pendingLaunch: {
+            kind: 'activity-process',
+            activityId: activityRecord.id,
+            activity: preview.firstStep?.activity || tpl.name,
+            options,
+          },
+        };
+        rerender();
+        return false;
+      }
+      if (state.activeTimer && !options?.pauseCurrent && !options?.stopCurrent && !options?.confirmedAbandon) {
+        state.modal = {
+          type: 'timer-transition-conflict',
+          confirmAbandonStep: false,
+          nextRequest: {
+            kind: 'activity-process',
+            activityId: activityRecord.id,
+            activity: tpl.name,
+            options,
+          },
+        };
+        rerender();
+        return false;
+      }
+
+      recordUndoCheckpoint(`Lancement processus « ${tpl.name} »`);
+      const nowTs = Date.now();
+      const clockNow = nowTime();
+      const currentDay = today();
+      let closedEntryId = null;
+      if (state.activeTimer) {
+        if (options?.pauseCurrent) {
+          pushActiveTimerToPausedStack(nowTs);
+        } else if (options?.stopCurrent) {
+          const closed = recordRunningTimerIntoEntries(nowTs, clockNow);
+          closedEntryId = closed?.entry?.id || null;
+        }
+      }
+
+      const { run, firstStep } = startTemplateRun(tpl, {
+        startedAt: new Date(nowTs).toISOString(),
+        allTemplates: state.activityTemplates || [],
+      });
+      const contents = resolveActivityContentPair(firstStep.activity, firstStep.categoryId);
+      state.activeTimer = createActiveTimer({
+        activity: firstStep.activity,
+        categoryId: firstStep.categoryId,
+        date: currentDay,
+        startTime: clockNow,
+        startTs: nowTs,
+        content: contents.content,
+        startContent: contents.startContent,
+        endContent: contents.endContent,
+      });
+      lastCompletedEndPrompt = null;
+      state.timerUpdatedAt = nowTs;
+      state.activeTemplateRun = run;
+      state.error = null;
+      options?.onStarted?.();
+
+      if (state.geoTrackingEnabled) {
+        if (closedEntryId) captureEntryEndLocationAsync(closedEntryId);
+        captureTimerLocationAsync(nowTs);
+      }
+      const saved = await persistSafelyForAction('template');
+      if (!saved) return false;
+      if (!options?.keepTodayOpen) {
+        entryExpandedKey = 'entry-timer';
+      }
+      pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
+      trackEvent(
+        ANALYTICS_EVENTS.TEMPLATE_STARTED,
+        templateEventPayload({ stepCount: run.steps.length })
+      );
+      trackEvent('timer_started', timerStartedPayload({
+        hasCategory: Boolean(firstStep.categoryId),
+        hasLocation: Boolean(state.geoTrackingEnabled),
+      }));
+      errorManager.notifySuccess(
+        `Processus « ${tpl.name} » lancé — Étape 1/${run.steps.length} : ${firstStep.activity}`
+      );
+      rerender();
+      return true;
+    } catch (err) {
+      errorManager.handleError(err, 'template');
+      rerender();
+      return false;
+    }
+  }
+
   function openActivityCreateModal(categoryId = null, parentId = null) {
     const parentAct = parentId ? state.activities.find(a => a.id === parentId) : null;
     state.modal = {
@@ -1324,6 +1450,7 @@ export function createUI({
       endContent: '',
       isAsync: false,
       defaultTargetMins: '',
+      steps: [],
     };
     state.error = null;
     rerender();
@@ -1386,6 +1513,7 @@ export function createUI({
       endContent: saved?.endContent || matchingEntry?.endContent || '',
       isAsync: Boolean(saved?.isAsync),
       defaultTargetMins: saved?.defaultTargetMins ? String(saved.defaultTargetMins) : '',
+      steps: normalizeSavedActivitySteps(saved?.steps, state.categories),
     };
     state.error = null;
     rerender();
@@ -2028,9 +2156,14 @@ export function createUI({
   function recordRunningTimerIntoEntries(nowTs = Date.now(), end = nowTime()) {
     const t = state.activeTimer;
     if (!t) return null;
-    const endDate = t.date === today() ? t.date : today();
-    const activeMs = getTimerActiveMs(t, nowTs);
-    const durationMinutes = elapsedMinutes(t, nowTs);
+    const hasStoredEndAdjustment = Number.isFinite(Number(t.adjustedEndTs)) && Number(t.adjustedEndTs) > 0;
+    const adjusted = resolveAdjustedTimerEnd(t, nowTs);
+    const resolvedEnd = hasStoredEndAdjustment ? adjusted.endTime : (end || adjusted.endTime);
+    const endDate = hasStoredEndAdjustment
+      ? adjusted.endDate
+      : (t.date === today() ? t.date : today());
+    const activeMs = hasStoredEndAdjustment ? adjusted.activeMs : getTimerActiveMs(t, nowTs);
+    const durationMinutes = hasStoredEndAdjustment ? adjusted.durationMinutes : elapsedMinutes(t, nowTs);
     const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
     const startLocation = normalizeLocation(t.startLocation ?? t.location);
     const resolvedContents = resolveActivityContentPair(t.activity, t.categoryId ?? t.cat);
@@ -2049,12 +2182,13 @@ export function createUI({
       categoryId: t.categoryId ?? t.cat,
       date: t.date,
       start: t.startTime,
-      end,
+      end: resolvedEnd,
       endDate,
       mins: durationMinutes,
       durationSecs,
       viaTimer: true,
       startLocation,
+      ...(Number(t.pausedMs) > 0 ? { pausedMs: Math.round(Number(t.pausedMs)) } : {}),
       ...(Array.isArray(t.pauseHistory) && t.pauseHistory.length > 0 ? { pauseHistory: t.pauseHistory } : {}),
       content,
       startContent,
@@ -3600,10 +3734,18 @@ export function createUI({
       }
 
       const elapsedClock = clock(elapsedSeconds(p));
+      const pSummary = computePauseSummary(p.pauseHistory, {
+        pausedMs: p.pausedMs,
+        nowTs: Date.now(),
+        pausedAt: p.pausedAt,
+      });
+      const pauseLabel = pSummary.totalPausedMs > 0
+        ? ` · En pause : ${formatDuration(pSummary.totalPausedMins, { durationSecs: pSummary.totalPausedSecs })}`
+        : '';
       const meta = node(
         'div',
         'paused-timer-meta',
-        `Début ${p.startTime} · Temps actif cumulé : ${elapsedClock}`
+        `Début ${p.startTime} · Temps actif cumulé : ${elapsedClock}${pauseLabel}`
       );
       info.append(titleLine, meta);
 
@@ -3763,8 +3905,7 @@ export function createUI({
       });
       idleCard.dataset.timerCard = 'true';
       idleBody.append(
-        node('p', 'muted', 'Aucun chronomètre actif. Utilisez « Lancer un chrono par recherche » ci-dessus.'),
-        renderGeoOptInControl()
+        node('p', 'muted', 'Aucun chronomètre actif. Utilisez « Lancer un chrono par recherche » ci-dessus.')
       );
       return idleCard;
     }
@@ -3905,14 +4046,12 @@ export function createUI({
         cardBody.appendChild(readyBox);
         if (pausedSection) cardBody.appendChild(pausedSection);
         if (asyncSection) cardBody.appendChild(asyncSection);
-        cardBody.appendChild(renderGeoOptInControl());
         return c;
       }
 
       cardBody.appendChild(node('p', 'muted', 'Aucun chronomètre actif. Utilisez « Lancer un chrono par recherche » ci-dessus.'));
       if (pausedSection) cardBody.appendChild(pausedSection);
       if (asyncSection) cardBody.appendChild(asyncSection);
-      cardBody.appendChild(renderGeoOptInControl());
       return c;
     }
 
@@ -4009,16 +4148,29 @@ export function createUI({
     const clockNode = node('div', 't-clock', clock(elapsedSeconds(t)));
     clockNode.dataset.timerClock = '1';
 
-    const pausedMinsSoFar = Math.round((Number(t.pausedMs) || 0) / 1000);
-    const startMetaText = `Début : ${t.startTime}${t.date && t.date !== today() ? ` (${t.date})` : ''}${pausedMinsSoFar > 0 ? ` · ${formatDelayLabel(pausedMinsSoFar)} en pause` : ''}`;
-    const startMetaEl = node('div', 'timer-start-meta', startMetaText);
+    const nowTsForView = Date.now();
+    const pausedSummary = computePauseSummary(t.pauseHistory, {
+      pausedMs: t.pausedMs,
+      nowTs: nowTsForView,
+      pausedAt: t.pausedAt,
+    });
+    const adjustedEndInfo = resolveAdjustedTimerEnd(t, nowTsForView);
+    const hasAdjustedEnd = Boolean(Number.isFinite(Number(t.adjustedEndTs)) && Number(t.adjustedEndTs) > 0);
+    const startMetaParts = [
+      `Début : ${t.startTime}${t.date && t.date !== today() ? ` (${t.date})` : ''}`,
+      pausedSummary.totalPausedMs > 0
+        ? `Pause : ${formatDuration(pausedSummary.totalPausedMins, { durationSecs: pausedSummary.totalPausedSecs })}`
+        : null,
+      hasAdjustedEnd ? `Fin ajustée : ${adjustedEndInfo.endTime}` : null,
+    ].filter(Boolean);
+    const startMetaEl = node('div', 'timer-start-meta', startMetaParts.join(' · '));
     startMetaEl.dataset.timerStartMeta = 'true';
 
     const shiftRow = node('div', 'timer-adjust-row');
     shiftRow.dataset.timerAdjustRow = 'true';
     const shiftTitle = node('span', 'timer-adjust-label', 'Ajuster le début :');
     shiftRow.appendChild(shiftTitle);
-    const currentElapsed = elapsedSeconds(t);
+    const currentElapsed = elapsedSeconds(t, nowTsForView);
     for (const shiftOpt of [
       { secs: -300, label: '-5 min' },
       { secs: -60, label: '-1 min' },
@@ -4038,20 +4190,66 @@ export function createUI({
       shiftRow.appendChild(sBtn);
     }
 
-    const geoRow = node('div', 'timer-geo-row');
-    const captureStatus = geoCaptureState.startTs === t.startTs ? geoCaptureState.status : 'idle';
-    const geoStatusEl = node('span', 'timer-geo-status', formatTimerGeoStatusText(t, captureStatus));
-    geoStatusEl.dataset.timerGeoStatus = 'true';
-    const hasStartLoc = Boolean(t.startLocation || t.location);
-    const geoActionBtn = button(
-      hasStartLoc ? 'Actualiser GPS' : 'Localiser maintenant',
-      'small secondary',
-      'timer-geo-capture'
-    );
-    geoActionBtn.onclick = () => captureTimerLocationAsync(t.startTs, { force: true });
-    geoRow.append(geoStatusEl, geoActionBtn);
+    const endShiftRow = node('div', 'timer-adjust-row timer-end-adjust-row');
+    endShiftRow.dataset.timerEndAdjustRow = 'true';
+    endShiftRow.appendChild(node('span', 'timer-adjust-label', 'Ajuster la fin :'));
+    for (const endOpt of [
+      { secs: -300, label: '-5 min' },
+      { secs: -60, label: '-1 min' },
+      { secs: -30, label: '-30 s' },
+      { secs: 30, label: '+30 s' },
+      { secs: null, label: 'Maintenant' },
+    ]) {
+      const isNowBtn = endOpt.secs === null;
+      const eBtn = button(
+        endOpt.label,
+        `small ${isNowBtn && !hasAdjustedEnd ? 'primary' : 'secondary'} timer-adjust-btn`,
+        'timer-end-shift'
+      );
+      if (endOpt.secs !== null) {
+        eBtn.dataset.endShiftSecs = String(endOpt.secs);
+      } else {
+        eBtn.dataset.endResetNow = 'true';
+      }
+      if (isNowBtn && !hasAdjustedEnd) {
+        eBtn.disabled = true;
+      } else if (endOpt.secs !== null && endOpt.secs > 0 && !hasAdjustedEnd) {
+        eBtn.disabled = true;
+      } else if (endOpt.secs !== null && endOpt.secs < 0 && currentElapsed <= 0) {
+        eBtn.disabled = true;
+      }
+      eBtn.onclick = () => adjustActiveTimerEnd(endOpt.secs);
+      endShiftRow.appendChild(eBtn);
+    }
 
-    box.append(metaRow, clockNode, startMetaEl, shiftRow);
+    const endTimeInput = document.createElement('input');
+    endTimeInput.type = 'time';
+    endTimeInput.className = 'timer-end-time-input';
+    endTimeInput.value = adjustedEndInfo.endTime;
+    endTimeInput.dataset.behaviorTarget = 'timer-end-time-input';
+    endTimeInput.setAttribute('aria-label', 'Heure de fin exacte');
+    endTimeInput.onchange = () => {
+      if (endTimeInput.value) adjustActiveTimerEndClock(endTimeInput.value);
+    };
+    endShiftRow.appendChild(endTimeInput);
+
+    const hasStartLoc = Boolean(t.startLocation || t.location);
+    let geoRow = null;
+    if (state.geoTrackingEnabled || hasStartLoc) {
+      geoRow = node('div', 'timer-geo-row');
+      const captureStatus = geoCaptureState.startTs === t.startTs ? geoCaptureState.status : 'idle';
+      const geoStatusEl = node('span', 'timer-geo-status', formatTimerGeoStatusText(t, captureStatus));
+      geoStatusEl.dataset.timerGeoStatus = 'true';
+      const geoActionBtn = button(
+        hasStartLoc ? 'Actualiser GPS' : 'Localiser maintenant',
+        'small secondary',
+        'timer-geo-capture'
+      );
+      geoActionBtn.onclick = () => captureTimerLocationAsync(t.startTs, { force: true });
+      geoRow.append(geoStatusEl, geoActionBtn);
+    }
+
+    box.append(metaRow, clockNode, startMetaEl, shiftRow, endShiftRow);
 
     const alwaysBlock = renderTimerContentBlock('Contenu de l’activité', activeContent, 'always');
     if (alwaysBlock) box.appendChild(alwaysBlock);
@@ -4074,7 +4272,13 @@ export function createUI({
     editContentRow.appendChild(editContentBtn);
     box.appendChild(editContentRow);
 
-    box.appendChild(geoRow);
+    if (geoRow) {
+      box.appendChild(geoRow);
+    }
+
+    const stopLabel = hasAdjustedEnd
+      ? `Arrêter à ${adjustedEndInfo.endTime}`
+      : (runProgress ? 'Arrêter le chrono' : 'Arrêter le chronomètre');
 
     if (runProgress) {
       const runnerActions = node('div', 'template-runner-actions');
@@ -4095,7 +4299,7 @@ export function createUI({
       pauseRunBtn.onclick = () => pauseActiveTimer();
       secondaryRow.append(skipBtn, pauseRunBtn);
 
-      const stop = button('Arrêter le chrono', 'small danger', 'timer-stop');
+      const stop = button(stopLabel, 'small danger', 'timer-stop');
       stop.onclick = () => stopTimer();
       secondaryRow.appendChild(stop);
 
@@ -4108,7 +4312,7 @@ export function createUI({
       box.appendChild(runnerActions);
     } else {
       const mainTimerActions = node('div', 'timer-main-actions');
-      const stop = button('Arrêter le chronomètre', 'danger', 'timer-stop');
+      const stop = button(stopLabel, 'danger', 'timer-stop');
       stop.onclick = () => stopTimer();
       mainTimerActions.appendChild(stop);
 
@@ -4130,7 +4334,6 @@ export function createUI({
     cardBody.appendChild(box);
     if (pausedSection) cardBody.appendChild(pausedSection);
     if (asyncSection) cardBody.appendChild(asyncSection);
-    cardBody.appendChild(renderGeoOptInControl());
     return c;
   }
 
@@ -4376,6 +4579,7 @@ export function createUI({
             group.categoryLabel,
             group.parentName ? `Sous-activité de ${group.parentName}` : null,
             group.hasAsync ? (group.parallelWith ? `En parallèle (${group.parallelWith})` : 'En parallèle') : null,
+            group.formattedPauseDuration ? `⏸ Pause : ${group.formattedPauseDuration}` : null,
             `${group.count} session${group.count > 1 ? 's' : ''}`,
             group.firstStart && group.latestEnd ? `${group.firstStart}–${group.latestEnd}` : null,
           ].filter(Boolean);
@@ -4472,6 +4676,7 @@ export function createUI({
           period: 'today',
           activeTimer: state.activeTimer,
           activeAsyncTimers: state.activeAsyncTimers,
+          pausedTimers: state.pausedTimers,
           refDate: todayStr,
           nowTs: Date.now(),
           fullDay: todayAgendaFullDay,
@@ -4510,6 +4715,7 @@ export function createUI({
           const detailParts = [
             item.categoryLabel,
             item.isAsync ? (item.parallelWith ? `En parallèle avec « ${item.parallelWith} »` : 'En parallèle') : null,
+            item.formattedPauseDuration ? `⏸ Pause : ${item.formattedPauseDuration}` : null,
             item.appUsage ? 'Temps actif app' : null,
           ].filter(Boolean);
           infoCol.append(nameLine, node('div', 'today-activity-meta', detailParts.join(' · ')));
@@ -6686,6 +6892,12 @@ export function createUI({
         startLocation: resolvedStartLoc,
         endLocation: resolvedEndLoc,
         ...(resolvedLocations.length > 0 ? { locations: resolvedLocations } : {}),
+        ...(Number.isFinite(Number(old?.pausedMs)) && Number(old.pausedMs) > 0
+          ? { pausedMs: Math.round(Number(old.pausedMs)) }
+          : {}),
+        ...(Array.isArray(old?.pauseHistory) && old.pauseHistory.length > 0
+          ? { pauseHistory: old.pauseHistory }
+          : {}),
         content: typedAlways,
         startContent: typedStart,
         endContent: typedEnd,
@@ -7089,6 +7301,11 @@ export function createUI({
 
         headerRow.appendChild(node('strong', null, a.label || a.activity || ''));
         headerRow.appendChild(createCategoryBadge(a.categoryId, state.categories, { showPath: true, size: 'small' }));
+        if (Array.isArray(a.steps) && a.steps.length > 0) {
+          headerRow.appendChild(
+            node('span', 'activity-process-badge', `📋 Processus · ${a.steps.length} étape${a.steps.length > 1 ? 's' : ''}`)
+          );
+        }
 
         const timeLabel = rollup.hasChildren
           ? `Total : ${formatDuration(rollup.totalMins)}`
@@ -7103,6 +7320,9 @@ export function createUI({
         if (showHierarchyBreadcrumb && a.parentId) {
           const fullPath = formatActivityHierarchyPath(state.activities, a.id);
           if (fullPath) summaryMeta.push(fullPath);
+        }
+        if (Array.isArray(a.steps) && a.steps.length > 0) {
+          summaryMeta.push(`Étapes : ${a.steps.map(s => s.activity).join(' → ')}`);
         }
         if (rollup.hasChildren) {
           summaryMeta.push(`${rollup.childrenCount} sous-activité${rollup.childrenCount > 1 ? 's' : ''}`);
@@ -7792,19 +8012,25 @@ export function createUI({
         }
         info.appendChild(meta);
 
-        if (Array.isArray(e.pauseHistory) && e.pauseHistory.length > 0) {
+        const entryPauseSummary = computePauseSummary(e.pauseHistory, { pausedMs: e.pausedMs });
+        if (entryPauseSummary.totalPausedMs > 0 || (Array.isArray(e.pauseHistory) && e.pauseHistory.length > 0)) {
           const pauseNote = node('div', 'entry-meta entry-pause-history-note');
-          const pauseStrs = e.pauseHistory.map(p => {
-            const startD = new Date(p.startTs);
-            const startStr = `${String(startD.getHours()).padStart(2, '0')}:${String(startD.getMinutes()).padStart(2, '0')}`;
-            if (p.endTs) {
-              const endD = new Date(p.endTs);
-              const endStr = `${String(endD.getHours()).padStart(2, '0')}:${String(endD.getMinutes()).padStart(2, '0')}`;
-              return `${startStr}→${endStr}`;
-            }
-            return `${startStr}→...`;
-          });
-          pauseNote.appendChild(document.createTextNode(`⏸ Pauses (${e.pauseHistory.length}) : ${pauseStrs.join(', ')}`));
+          pauseNote.dataset.entryPauseNote = 'true';
+          const parts = [];
+          if (entryPauseSummary.totalPausedMs > 0) {
+            parts.push(
+              `⏸ Pause : ${formatDuration(entryPauseSummary.totalPausedMins, { durationSecs: entryPauseSummary.totalPausedSecs })}`
+            );
+          }
+          if (entryPauseSummary.intervals.length > 0) {
+            const intervalLabels = entryPauseSummary.intervals.map(iv => `${iv.startTime}→${iv.endTime}`);
+            parts.push(
+              entryPauseSummary.totalPausedMs > 0
+                ? `(${intervalLabels.join(', ')})`
+                : `⏸ Pauses (${entryPauseSummary.intervals.length}) : ${intervalLabels.join(', ')}`
+            );
+          }
+          pauseNote.appendChild(document.createTextNode(parts.join(' ')));
           info.appendChild(pauseNote);
         }
 
@@ -7863,6 +8089,20 @@ export function createUI({
         splitBtn.disabled = !canSplit;
         splitBtn.onclick = () => openEntrySplitModal(e.id);
 
+        const compareBtn = iconActionButton({
+          svgMarkup: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
+          ariaLabel: 'Comparer',
+          title: 'Comparer avec hier à la même heure ou la moyenne',
+          kind: 'small secondary',
+          behaviorTarget: 'entry-compare',
+        });
+        compareBtn.onclick = () => {
+          compareActivityFilter = e.activity;
+          compareTargetEntryId = e.id;
+          routeManager.navigate('dashboard');
+          rerender();
+        };
+
         const edit = iconActionButton({
           svgMarkup: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
           ariaLabel: 'Modifier',
@@ -7908,7 +8148,7 @@ export function createUI({
           rerender();
         };
 
-        rowActions.append(splitBtn, edit, del);
+        rowActions.append(splitBtn, compareBtn, edit, del);
         r.append(rowLead, rowActions);
         listHost.appendChild(r);
       }
@@ -8954,6 +9194,11 @@ export function createUI({
         continue;
       }
 
+      if (widget.kind === DASHBOARD_WIDGET_KINDS.COMPARE) {
+        grid.appendChild(renderCompareSessionsCard(widget, config));
+        continue;
+      }
+
       if (widget.kind === DASHBOARD_WIDGET_KINDS.CHART) {
         grid.appendChild(renderCustomChartWidgetCard(widget, config));
         continue;
@@ -9211,6 +9456,226 @@ export function createUI({
 
     f.appendChild(grid);
     return f;
+  }
+
+  function renderCompareSessionsCard(widget, config) {
+    const slot = node('section', `card compare-widget-card${widget.width === 'full' ? ' is-full' : ''}`);
+    slot.dataset.dashboardWidgetId = widget.id;
+    slot.dataset.widgetKind = widget.kind;
+    slot.dataset.compareWidget = 'true';
+
+    const headerRow = node('div', 'compare-widget-header');
+    headerRow.appendChild(node('h2', 'card-title', BUILTIN_WIDGET_LABELS.compare || 'Comparer avec des données similaires'));
+    const customizeStrip = renderWidgetCustomizeStrip(widget, config, BUILTIN_WIDGET_LABELS.compare);
+    if (customizeStrip) headerRow.appendChild(customizeStrip);
+    slot.appendChild(headerRow);
+
+    const activeGlobalAct = getDashboardActivityFilter();
+    const resolvedAct = compareActivityFilter !== 'all'
+      ? compareActivityFilter
+      : (activeGlobalAct !== 'all' ? activeGlobalAct : null);
+
+    const result = compareWithSimilarSessions({
+      entries: state.entries,
+      categories: state.categories,
+      targetEntryId: compareTargetEntryId,
+      activity: resolvedAct,
+      mode: compareMode,
+      period: comparePeriod,
+      refDate: today(),
+      timeToleranceMins: compareToleranceMins === 'all' ? null : Number(compareToleranceMins),
+      matchTimeWindow: compareMatchTimeWindow,
+    });
+
+    const controls = node('div', 'compare-controls-grid');
+
+    const actField = node('label', 'compare-control-field');
+    actField.appendChild(node('span', 'compare-control-label', 'Activité'));
+    const actSelect = document.createElement('select');
+    actSelect.dataset.behaviorField = 'compare-activity';
+    const autoOpt = document.createElement('option');
+    autoOpt.value = 'all';
+    autoOpt.textContent = result.activity ? `Dernière (${result.activity})` : 'Dernière session';
+    autoOpt.selected = compareActivityFilter === 'all';
+    actSelect.appendChild(autoOpt);
+    for (const actName of result.availableActivities) {
+      const opt = document.createElement('option');
+      opt.value = actName;
+      opt.textContent = actName;
+      opt.selected = compareActivityFilter === actName;
+      actSelect.appendChild(opt);
+    }
+    actSelect.onchange = () => {
+      compareActivityFilter = actSelect.value || 'all';
+      compareTargetEntryId = null;
+      rerender();
+    };
+    actField.appendChild(actSelect);
+    controls.appendChild(actField);
+
+    if (result.candidateEntries.length > 1) {
+      const entryField = node('label', 'compare-control-field');
+      entryField.appendChild(node('span', 'compare-control-label', 'Session de référence'));
+      const entrySelect = document.createElement('select');
+      entrySelect.dataset.behaviorField = 'compare-entry';
+      for (const cand of result.candidateEntries) {
+        const opt = document.createElement('option');
+        opt.value = cand.id;
+        opt.textContent = `${cand.date} · ${cand.start}–${cand.end} (${cand.formattedDuration})`;
+        opt.selected = result.target?.id === cand.id;
+        entrySelect.appendChild(opt);
+      }
+      entrySelect.onchange = () => {
+        compareTargetEntryId = entrySelect.value || null;
+        rerender();
+      };
+      entryField.appendChild(entrySelect);
+      controls.appendChild(entryField);
+    }
+
+    const modeField = node('div', 'compare-control-field');
+    modeField.appendChild(node('span', 'compare-control-label', 'Comparer avec'));
+    const modeBtns = node('div', 'entry-mode-toggle compare-mode-toggle');
+    const yestBtn = document.createElement('button');
+    yestBtn.type = 'button';
+    yestBtn.className = `mode-toggle-btn${result.mode === 'yesterday' ? ' active' : ''}`;
+    yestBtn.dataset.behaviorTarget = 'compare-mode-yesterday';
+    yestBtn.textContent = 'Hier (même heure)';
+    yestBtn.onclick = () => {
+      compareMode = 'yesterday';
+      rerender();
+    };
+
+    const avgBtn = document.createElement('button');
+    avgBtn.type = 'button';
+    avgBtn.className = `mode-toggle-btn${result.mode === 'periodAvg' ? ' active' : ''}`;
+    avgBtn.dataset.behaviorTarget = 'compare-mode-periodAvg';
+    avgBtn.textContent = 'Moyenne période';
+    avgBtn.onclick = () => {
+      compareMode = 'periodAvg';
+      rerender();
+    };
+    modeBtns.append(yestBtn, avgBtn);
+    modeField.appendChild(modeBtns);
+    controls.appendChild(modeField);
+
+    if (result.mode === 'periodAvg') {
+      const perField = node('label', 'compare-control-field');
+      perField.appendChild(node('span', 'compare-control-label', 'Période'));
+      const perSelect = document.createElement('select');
+      perSelect.dataset.behaviorField = 'compare-period';
+      for (const [val, text] of [
+        ['7', '7 derniers jours'],
+        ['30', '30 derniers jours'],
+        ['month', 'Mois en cours'],
+        ['90', '90 derniers jours'],
+        ['all', 'Tout l’historique'],
+      ]) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = text;
+        opt.selected = comparePeriod === val;
+        perSelect.appendChild(opt);
+      }
+      perSelect.onchange = () => {
+        comparePeriod = perSelect.value || '30';
+        rerender();
+      };
+      perField.appendChild(perSelect);
+      controls.appendChild(perField);
+    }
+
+    const tolField = node('label', 'compare-control-field');
+    tolField.appendChild(node('span', 'compare-control-label', 'Créneau horaire'));
+    const tolSelect = document.createElement('select');
+    tolSelect.dataset.behaviorField = 'compare-tolerance';
+    for (const [val, text] of [
+      ['15', '±15 min'],
+      ['30', '±30 min'],
+      ['60', '±1 heure'],
+      ['120', '±2 heures'],
+      ['all', 'Toute la journée'],
+    ]) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = text;
+      opt.selected = String(compareToleranceMins) === val;
+      tolSelect.appendChild(opt);
+    }
+    tolSelect.onchange = () => {
+      compareToleranceMins = tolSelect.value === 'all' ? 'all' : Number(tolSelect.value);
+      compareMatchTimeWindow = compareToleranceMins !== 'all';
+      rerender();
+    };
+    tolField.appendChild(tolSelect);
+    controls.appendChild(tolField);
+
+    slot.appendChild(controls);
+
+    if (!result.hasTarget) {
+      slot.appendChild(node('p', 'muted compare-empty-note', result.summaryText));
+      return slot;
+    }
+
+    const targetBanner = node('div', 'compare-target-banner');
+    targetBanner.appendChild(node('strong', 'compare-target-name', `${result.target.activity} · ${result.target.date}`));
+    targetBanner.appendChild(
+      node(
+        'span',
+        'muted compare-target-meta',
+        `${result.target.start}–${result.target.end} · ${result.target.formattedDuration}${result.target.formattedPauseDuration ? ` · ⏸ Pause ${result.target.formattedPauseDuration}` : ''}`
+      )
+    );
+    slot.appendChild(targetBanner);
+
+    if (!result.hasBaseline) {
+      slot.appendChild(node('p', 'muted compare-empty-note', result.summaryText));
+      return slot;
+    }
+
+    const metricsGrid = node('div', 'compare-metrics-grid');
+    const buildMetricBox = (key, titleText, targetVal, baselineVal, deltaText, tone = 'neutral', extraNote = '') => {
+      const box = node('div', 'compare-metric-card');
+      box.dataset.compareMetric = key;
+      const top = node('div', 'compare-metric-head');
+      top.appendChild(node('span', 'compare-metric-label', titleText));
+      top.appendChild(node('span', `kpi-delta is-${tone}`, deltaText));
+      const vals = node('div', 'compare-metric-values');
+      vals.append(
+        node('strong', 'compare-metric-target', targetVal),
+        node('span', 'compare-metric-vs muted', `vs ${baselineVal}`)
+      );
+      box.append(top, vals);
+      if (extraNote) {
+        box.appendChild(node('span', 'compare-metric-sub muted', extraNote));
+      }
+      return box;
+    };
+
+    const startTone = result.deltas.startDeltaMins === 0 ? 'neutral' : (result.deltas.startDeltaMins > 0 ? 'down' : 'up');
+    const endTone = result.deltas.endDeltaMins === 0 ? 'neutral' : (result.deltas.endDeltaMins > 0 ? 'down' : 'up');
+    const durTone = result.deltas.durationDeltaSecs === 0 ? 'neutral' : (result.deltas.durationDeltaSecs > 0 ? 'up' : 'down');
+
+    metricsGrid.append(
+      buildMetricBox('start', 'Début', result.target.start, result.baseline.start, result.deltas.startLabel, startTone, result.baseline.label),
+      buildMetricBox('end', 'Fin', result.target.end, result.baseline.end, result.deltas.endLabel, endTone, result.baseline.label),
+      buildMetricBox(
+        'duration',
+        'Durée active',
+        result.target.formattedDuration,
+        result.baseline.formattedDuration,
+        result.deltas.durationLabel,
+        durTone,
+        result.baseline.formattedMinDuration && result.baseline.formattedMaxDuration
+          ? `Min ${result.baseline.formattedMinDuration} · Max ${result.baseline.formattedMaxDuration}`
+          : (result.target.formattedPauseDuration || result.baseline.formattedPauseDuration
+              ? `Pause : ${result.target.formattedPauseDuration || '0 min'} vs ${result.baseline.formattedPauseDuration || '0 min'}`
+              : result.baseline.label)
+      )
+    );
+    slot.appendChild(metricsGrid);
+    slot.appendChild(node('p', 'compare-summary-note muted', result.summaryText));
+    return slot;
   }
 
   function kpiCard(title, value, subtext, optionsOrHighlight = false) {
@@ -9792,6 +10257,16 @@ export function createUI({
 
       const dispatchNext = (modeOpts = {}) => {
         state.modal = null;
+        if (req.kind === 'activity-process') {
+          const procAct = (state.activities || []).find(item => item.id === req.activityId);
+          if (procAct) {
+            startActivityProcessRun(procAct, {
+              ...(req.options || {}),
+              ...modeOpts,
+            });
+          }
+          return;
+        }
         if (req.kind === 'template-options') {
           handleStartTemplateRunWithOptions(req.templateId, req.startIndex, req.customSteps, {
             ...(req.options || {}),
@@ -9915,6 +10390,18 @@ export function createUI({
         state.modal = null;
         if (pending.kind === 'async') {
           handleStartAsyncTimer(pending.activity, chosenCat, pending.options || {});
+          return;
+        }
+        if (pending.kind === 'activity-process') {
+          const procAct = (state.activities || []).find(item => item.id === pending.activityId);
+          if (procAct) {
+            const nextSteps = (procAct.steps || []).map((s, idx) =>
+              idx === 0 ? { ...s, categoryId: chosenCat } : s
+            );
+            const updatedAct = { ...procAct, categoryId: procAct.categoryId || chosenCat, steps: nextSteps };
+            state.activities = state.activities.map(item => (item.id === procAct.id ? updatedAct : item));
+            startActivityProcessRun(updatedAct, pending.options || {});
+          }
           return;
         }
         if (pending.kind === 'template-options' || pending.kind === 'template') {
@@ -10576,6 +11063,96 @@ export function createUI({
       document.createTextNode('Activité habituellement en parallèle (asynchrone)')
     );
 
+    if (!Array.isArray(m.steps)) m.steps = [];
+    const stepsEditor = node('div', 'activity-steps-editor');
+    stepsEditor.dataset.activityStepsEditor = 'true';
+    const stepsHeader = node('div', 'activity-steps-header');
+    stepsHeader.append(
+      node('strong', 'activity-steps-title', 'Étapes du processus (gabarit optionnel)'),
+      node('span', 'muted activity-steps-hint', 'Si rempli, démarrer cette activité lancera ces étapes séquentiellement.')
+    );
+    const stepsListEl = node('div', 'activity-steps-list');
+    const renderStepsEditorList = () => {
+      stepsListEl.replaceChildren();
+      m.steps.forEach((step, idx) => {
+        const sRow = node('div', 'activity-step-row');
+        sRow.dataset.activityStepIndex = String(idx);
+
+        const idxBadge = node('span', 'activity-step-num', `${idx + 1}.`);
+        const nameInp = document.createElement('input');
+        nameInp.type = 'text';
+        nameInp.required = true;
+        nameInp.placeholder = `Nom de l’étape ${idx + 1}…`;
+        nameInp.value = step.activity || '';
+        nameInp.dataset.behaviorField = 'activity-step-name';
+        nameInp.oninput = () => { step.activity = nameInp.value; };
+
+        const catSel = document.createElement('select');
+        catSel.dataset.behaviorField = 'activity-step-category';
+        for (const cat of state.categories) {
+          const opt = document.createElement('option');
+          opt.value = cat.id;
+          opt.textContent = formatCategoryPath(state.categories, cat.id);
+          opt.selected = (step.categoryId || c.select.value || state.categories[0]?.id) === cat.id;
+          catSel.appendChild(opt);
+        }
+        catSel.onchange = () => { step.categoryId = catSel.value; };
+
+        const minsInp = document.createElement('input');
+        minsInp.type = 'number';
+        minsInp.min = '1';
+        minsInp.max = '720';
+        minsInp.placeholder = 'min';
+        minsInp.className = 'activity-step-mins';
+        minsInp.value = step.targetMins ? String(step.targetMins) : '';
+        minsInp.dataset.behaviorField = 'activity-step-mins';
+        minsInp.oninput = () => {
+          const n = parseInt(minsInp.value, 10);
+          step.targetMins = Number.isFinite(n) && n > 0 ? n : null;
+        };
+
+        const actBtns = node('div', 'activity-step-actions');
+        const upBtn = button('↑', 'small secondary', 'activity-step-up');
+        upBtn.disabled = idx === 0;
+        upBtn.onclick = () => {
+          if (idx <= 0) return;
+          const [moved] = m.steps.splice(idx, 1);
+          m.steps.splice(idx - 1, 0, moved);
+          renderStepsEditorList();
+        };
+        const downBtn = button('↓', 'small secondary', 'activity-step-down');
+        downBtn.disabled = idx >= m.steps.length - 1;
+        downBtn.onclick = () => {
+          if (idx >= m.steps.length - 1) return;
+          const [moved] = m.steps.splice(idx, 1);
+          m.steps.splice(idx + 1, 0, moved);
+          renderStepsEditorList();
+        };
+        const delStepBtn = button('×', 'small danger', 'activity-step-remove');
+        delStepBtn.onclick = () => {
+          m.steps.splice(idx, 1);
+          renderStepsEditorList();
+        };
+        actBtns.append(upBtn, downBtn, delStepBtn);
+
+        sRow.append(idxBadge, nameInp, catSel, minsInp, actBtns);
+        stepsListEl.appendChild(sRow);
+      });
+    };
+    renderStepsEditorList();
+
+    const addStepBtn = button('+ Ajouter une étape au processus', 'small secondary', 'activity-add-step');
+    addStepBtn.onclick = () => {
+      m.steps.push({
+        id: crypto.randomUUID(),
+        activity: '',
+        categoryId: c.select.value || state.categories[0]?.id || null,
+        targetMins: null,
+      });
+      renderStepsEditorList();
+    };
+    stepsEditor.append(stepsHeader, stepsListEl, addStepBtn);
+
     const save = button(isEditActivity ? 'Enregistrer les modifications' : 'Enregistrer', undefined, 'activity-save');
     save.type = 'submit';
 
@@ -10588,6 +11165,7 @@ export function createUI({
       endContentField.wrap,
       defaultTargetInput.wrap,
       isAsyncRow,
+      stepsEditor,
       save
     );
     form.onsubmit = async e => {
@@ -10605,6 +11183,7 @@ export function createUI({
       const endContentVal = endContentField.textarea.value.trim();
       const targetMinsVal = normalizeTargetMins(defaultTargetInput.input.value);
       const isAsyncVal = Boolean(isAsyncCheckbox.checked);
+      const normalizedSteps = normalizeSavedActivitySteps(m.steps, state.categories);
 
       if (isEditActivity) {
         let nextSlice;
@@ -10625,6 +11204,7 @@ export function createUI({
               content: alwaysContentVal,
               startContent: startContentVal,
               endContent: endContentVal,
+              steps: normalizedSteps,
             }
           );
         } catch (err) {
@@ -10634,8 +11214,8 @@ export function createUI({
         recordUndoCheckpoint(`Modification « ${labelVal} »`);
         let updatedActivities = nextSlice.activities;
         let updatedActiveTimer = nextSlice.activeTimer;
-        // If edited activity was entry-only (not yet in saved activities) and has metadata or parentId, save it
-        if (!m.activityId && (selectedParentId || alwaysContentVal || startContentVal || endContentVal || isAsyncVal || targetMinsVal)) {
+        // If edited activity was entry-only (not yet in saved activities) and has metadata or parentId or steps, save it
+        if (!m.activityId && (selectedParentId || alwaysContentVal || startContentVal || endContentVal || isAsyncVal || targetMinsVal || normalizedSteps.length > 0)) {
           const upserted = upsertActivityContent(
             {
               activities: updatedActivities,
@@ -10665,6 +11245,8 @@ export function createUI({
           else delete next.isAsync;
           if (targetMinsVal) next.defaultTargetMins = targetMinsVal;
           else delete next.defaultTargetMins;
+          if (normalizedSteps.length > 0) next.steps = normalizedSteps;
+          else delete next.steps;
           return next;
         });
         state.activities = updatedActivities;
@@ -10697,6 +11279,7 @@ export function createUI({
           ...(alwaysContentVal ? { content: alwaysContentVal } : {}),
           ...(startContentVal ? { startContent: startContentVal } : {}),
           ...(endContentVal ? { endContent: endContentVal } : {}),
+          ...(normalizedSteps.length > 0 ? { steps: normalizedSteps } : {}),
         },
       ];
       state.modal = null;
@@ -12320,6 +12903,18 @@ export function createUI({
       const nowTs = Date.now();
       const end = nowTime();
       const endDate = target.date === today() ? target.date : today();
+      const closedPauseHistory = Array.isArray(target.pauseHistory)
+        ? target.pauseHistory.map((p, idx) =>
+            idx === target.pauseHistory.length - 1 && !p.endTs
+              ? { ...p, endTs: nowTs }
+              : p
+          )
+        : [];
+      const finalPauseSummary = computePauseSummary(closedPauseHistory, {
+        pausedMs: target.pausedMs,
+        nowTs,
+        pausedAt: target.pausedAt,
+      });
       const activeMs = getTimerActiveMs(target, nowTs);
       const durationMinutes = elapsedMinutes(target, nowTs);
       const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
@@ -12337,7 +12932,8 @@ export function createUI({
         durationSecs,
         viaTimer: true,
         startLocation,
-        ...(Array.isArray(target.pauseHistory) && target.pauseHistory.length > 0 ? { pauseHistory: target.pauseHistory } : {}),
+        ...(finalPauseSummary.totalPausedMs > 0 ? { pausedMs: finalPauseSummary.totalPausedMs } : {}),
+        ...(closedPauseHistory.length > 0 ? { pauseHistory: closedPauseHistory } : {}),
         content: (typeof target.content === 'string' && target.content.trim()) ? target.content.trim() : resolvedContents.content,
         startContent: (typeof target.startContent === 'string' && target.startContent.trim()) ? target.startContent.trim() : resolvedContents.startContent,
         endContent: (typeof target.endContent === 'string' && target.endContent.trim()) ? target.endContent.trim() : resolvedContents.endContent,
@@ -12418,6 +13014,17 @@ export function createUI({
       errorManager.handleError(new Error('Impossible de démarrer : nom d’activité manquant.'), 'timer');
       rerender();
       return false;
+    }
+
+    if (!options?.skipProcessSteps) {
+      const processActivity = findProcessActivityCandidate({
+        activityId: options?.activityId || null,
+        label: cleanActivity,
+        categoryId,
+      });
+      if (processActivity) {
+        return startActivityProcessRun(processActivity, options);
+      }
     }
 
     if (!state.categories || !state.categories.length) {
@@ -12629,6 +13236,47 @@ export function createUI({
     if (!saved) return false;
     pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
     errorManager.notifyInfo(`Début ajusté à ${shifted.startTime} (${clock(elapsedSeconds(shifted, nowTs))}).`);
+    rerender();
+    return true;
+  }
+
+  async function adjustActiveTimerEnd(deltaSecs) {
+    if (!state.activeTimer) return false;
+    const nowTs = Date.now();
+    const shifted = shiftActiveTimerEnd(state.activeTimer, deltaSecs, nowTs);
+    if (!shifted) return false;
+    recordUndoCheckpoint(`Ajustement fin « ${state.activeTimer.activity} »`);
+    state.activeTimer = shifted;
+    state.timerUpdatedAt = nowTs;
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
+    pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
+    const resolved = resolveAdjustedTimerEnd(shifted, nowTs);
+    errorManager.notifyInfo(
+      shifted.adjustedEndTs
+        ? `Fin ajustée à ${resolved.endTime} (${clock(elapsedSeconds(shifted, nowTs))}).`
+        : 'Fin réinitialisée sur Maintenant.'
+    );
+    rerender();
+    return true;
+  }
+
+  async function adjustActiveTimerEndClock(hhmm) {
+    if (!state.activeTimer) return false;
+    const nowTs = Date.now();
+    const shifted = setActiveTimerEndTime(state.activeTimer, hhmm, nowTs);
+    if (!shifted) {
+      errorManager.handleError(new Error('Heure de fin invalide.'), 'timer');
+      return false;
+    }
+    recordUndoCheckpoint(`Ajustement fin « ${state.activeTimer.activity} »`);
+    state.activeTimer = shifted;
+    state.timerUpdatedAt = nowTs;
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
+    pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
+    const resolved = resolveAdjustedTimerEnd(shifted, nowTs);
+    errorManager.notifyInfo(`Fin ajustée à ${resolved.endTime} (${clock(elapsedSeconds(shifted, nowTs))}).`);
     rerender();
     return true;
   }
@@ -13055,6 +13703,7 @@ export function createUI({
         activities: state.activities,
         activeTimer: state.activeTimer,
         activeAsyncTimers: state.activeAsyncTimers,
+        pausedTimers: state.pausedTimers,
         agendaDate: dashboardAgendaDate,
         agendaFullDay: dashboardAgendaFullDay,
         onAgendaDateChange: (nextDate) => {

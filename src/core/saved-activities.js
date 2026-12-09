@@ -4,6 +4,31 @@ export function normalizeContentText(value) {
   return value.trim();
 }
 
+export function normalizeSavedActivitySteps(rawSteps = [], categories = []) {
+  if (!Array.isArray(rawSteps)) return [];
+  const hasCategories = Array.isArray(categories) && categories.length > 0;
+  const catIds = hasCategories ? new Set(categories.map(c => c?.id).filter(Boolean)) : null;
+  return rawSteps
+    .map((step) => {
+      if (!step || typeof step !== 'object') return null;
+      const activity = String(step.activity ?? step.label ?? step.name ?? '').trim();
+      if (!activity) return null;
+      const rawCat = step.categoryId ?? step.cat ?? null;
+      const categoryId = rawCat && (!catIds || catIds.has(rawCat)) ? String(rawCat) : null;
+      const parsedMins = Number(step.targetMins ?? step.mins);
+      const targetMins = Number.isFinite(parsedMins) && parsedMins > 0 ? Math.round(parsedMins) : null;
+      const notes = typeof step.notes === 'string' ? step.notes.trim() : '';
+      return {
+        id: typeof step.id === 'string' && step.id.trim() ? step.id.trim() : crypto.randomUUID(),
+        activity,
+        categoryId,
+        targetMins,
+        ...(notes ? { notes } : {}),
+      };
+    })
+    .filter(Boolean);
+}
+
 export function normalizeSavedActivity(activity, categories = []) {
   if (!activity || typeof activity !== 'object') return null;
   const categoryId = activity.categoryId ?? null;
@@ -16,15 +41,18 @@ export function normalizeSavedActivity(activity, categories = []) {
     ? Math.round(Number(rawTarget))
     : NaN;
   const defaultTargetMins = Number.isFinite(parsedTarget) && parsedTarget > 0 ? parsedTarget : null;
+  const steps = normalizeSavedActivitySteps(activity.steps, categories);
   return {
     id: String(activity.id ?? crypto.randomUUID()),
     label: String(activity.label ?? activity.activity ?? '').trim(),
     categoryId,
+    ...(activity.parentId ? { parentId: String(activity.parentId) } : {}),
     ...(content ? { content } : {}),
     ...(startContent ? { startContent } : {}),
     ...(endContent ? { endContent } : {}),
     ...(activity.isAsync ? { isAsync: true } : {}),
     ...(defaultTargetMins ? { defaultTargetMins } : {}),
+    ...(steps.length > 0 ? { steps } : {}),
   };
 }
 

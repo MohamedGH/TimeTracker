@@ -63,6 +63,7 @@ export function createTimeEntry({
   location,
   locations,
   pauseHistory,
+  pausedMs,
   content,
   startContent,
   endContent,
@@ -84,6 +85,16 @@ export function createTimeEntry({
         ...(Number.isFinite(Number(p.endTs)) ? { endTs: Number(p.endTs) } : {}),
       })).filter(p => Number.isFinite(p.startTs))
     : [];
+  const closedPauseSumMs = resolvedPauseHistory.reduce((sum, p) => {
+    if (Number.isFinite(p.endTs) && p.endTs > p.startTs) {
+      return sum + (p.endTs - p.startTs);
+    }
+    return sum;
+  }, 0);
+  const rawPausedMs = Number(pausedMs);
+  const resolvedPausedMs = Number.isFinite(rawPausedMs) && rawPausedMs > 0
+    ? Math.max(Math.round(rawPausedMs), Math.round(closedPauseSumMs))
+    : (closedPauseSumMs > 0 ? Math.round(closedPauseSumMs) : 0);
   const resolvedContent = typeof content === 'string' ? content.trim() : '';
   const resolvedStartContent = typeof startContent === 'string' ? startContent.trim() : '';
   const resolvedEndContent = typeof endContent === 'string' ? endContent.trim() : '';
@@ -126,6 +137,7 @@ export function createTimeEntry({
     ...(resolvedEndLoc ? { endLocation: resolvedEndLoc } : {}),
     ...(resolvedLocations.length > 0 ? { locations: resolvedLocations } : {}),
     ...(resolvedPauseHistory.length > 0 ? { pauseHistory: resolvedPauseHistory } : {}),
+    ...(resolvedPausedMs > 0 ? { pausedMs: resolvedPausedMs } : {}),
     ...(resolvedContent ? { content: resolvedContent } : {}),
     ...(resolvedStartContent ? { startContent: resolvedStartContent } : {}),
     ...(resolvedEndContent ? { endContent: resolvedEndContent } : {}),
@@ -166,6 +178,7 @@ export function isTimeEntry(value) {
     (value.location === undefined || value.location === null || isValidCoordinates(value.location)) &&
     (value.locations === undefined || value.locations === null || (Array.isArray(value.locations) && value.locations.every(isValidCoordinates))) &&
     (value.pauseHistory === undefined || value.pauseHistory === null || (Array.isArray(value.pauseHistory) && value.pauseHistory.every(p => p && Number.isFinite(p.startTs)))) &&
+    (value.pausedMs === undefined || value.pausedMs === null || (Number.isFinite(Number(value.pausedMs)) && Number(value.pausedMs) >= 0)) &&
     (value.content === undefined || value.content === null || typeof value.content === 'string') &&
     (value.startContent === undefined || value.startContent === null || typeof value.startContent === 'string') &&
     (value.endContent === undefined || value.endContent === null || typeof value.endContent === 'string'),

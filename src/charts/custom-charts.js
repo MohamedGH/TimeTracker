@@ -837,6 +837,7 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
     sessionCount = 0,
     periodSessionCount = sessionCount,
     liveCount = 0,
+    pausedCount = 0,
     items = [],
   } = dataset || {};
 
@@ -939,6 +940,9 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
       ];
   if (liveCount > 0) {
     summaryTextParts.push(`${liveCount} en cours`);
+  }
+  if (pausedCount > 0) {
+    summaryTextParts.push(`${pausedCount} en pause`);
   }
   const summaryEl = document.createElement('span');
   summaryEl.className = 'agenda-day-summary';
@@ -1113,19 +1117,37 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
       const leftPct = (laneIndex / laneCount) * 100;
       const widthPct = (1 / laneCount) * 100;
 
-      const block = document.createElement(item.isLive || !options.onSelectEntry ? 'div' : 'button');
+      const spanMins = Math.max(1, clampedEnd - clampedStart);
+      const isNonSelectable = Boolean(item.isLive || item.isPaused || item.isUncommitted || !options.onSelectEntry);
+      const block = document.createElement(isNonSelectable ? 'div' : 'button');
       if (block.tagName === 'BUTTON') {
         block.type = 'button';
       }
-      block.className = `agenda-event-block${item.isLive ? ' is-live' : ''}${item.isAsync ? ' is-async' : ''}${item.isAppObservation ? ' is-app-observation' : ''}${heightPx < 32 ? ' is-compact-block' : ''}`;
+      block.className = `agenda-event-block${item.isLive ? ' is-live' : ''}${item.isPaused ? ' is-paused' : ''}${item.pausedMs > 0 ? ' has-pauses' : ''}${item.isAsync ? ' is-async' : ''}${item.isAppObservation ? ' is-app-observation' : ''}${heightPx < 32 ? ' is-compact-block' : ''}`;
       block.dataset.agendaEventId = item.id;
       block.dataset.agendaActivity = item.activity;
+      if (item.isPaused) block.dataset.agendaPaused = 'true';
       block.style.top = `${Math.round(topPx * 10) / 10}px`;
       block.style.height = `${Math.round(heightPx * 10) / 10}px`;
       block.style.left = `calc(${leftPct}% + 2px)`;
       block.style.width = `calc(${widthPct}% - 4px)`;
-      block.style.backgroundColor = hexToRgba(item.categoryColor, item.isLive ? 0.24 : 0.16);
+      block.style.backgroundColor = hexToRgba(item.categoryColor, item.isLive ? 0.24 : (item.isPaused ? 0.12 : 0.16));
       block.style.borderColor = hexToRgba(item.categoryColor, item.isLive ? 0.9 : 0.65);
+
+      if (Array.isArray(item.pauseSegments) && item.pauseSegments.length > 0) {
+        for (const pSeg of item.pauseSegments) {
+          const pStart = Math.max(clampedStart, pSeg.startMinutes);
+          const pEnd = Math.min(clampedEnd, pSeg.endMinutes);
+          if (pEnd <= pStart) continue;
+          const gapEl = document.createElement('div');
+          gapEl.className = `agenda-event-pause-gap${pSeg.isOngoing ? ' is-ongoing' : ''}`;
+          gapEl.dataset.agendaPauseSegment = 'true';
+          gapEl.style.top = `${Math.max(0, Math.min(100, ((pStart - clampedStart) / spanMins) * 100))}%`;
+          gapEl.style.height = `${Math.max(4, Math.min(100, ((pEnd - pStart) / spanMins) * 100))}%`;
+          gapEl.title = `Pause ${pSeg.start}–${pSeg.end}`;
+          block.appendChild(gapEl);
+        }
+      }
 
       const swatch = document.createElement('span');
       swatch.className = 'agenda-event-swatch';
@@ -1143,11 +1165,12 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
       titleLine.append(swatch, titleEl);
 
       const timeRangeText = `${item.start}–${item.end}`;
+      const pauseShort = item.formattedPauseDuration ? `⏸ ${item.formattedPauseDuration}` : (item.isPaused ? '⏸ Pause' : '');
 
       if (heightPx < 32) {
         const inlineDur = document.createElement('span');
         inlineDur.className = 'agenda-event-inline-dur';
-        inlineDur.textContent = item.formattedDuration;
+        inlineDur.textContent = pauseShort ? `${item.formattedDuration} · ${pauseShort}` : item.formattedDuration;
 
         const inlineMeta = document.createElement('span');
         inlineMeta.className = 'agenda-event-inline-meta';
@@ -1168,7 +1191,9 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
         const subAlways = document.createElement('span');
         subAlways.className = 'agenda-event-cat-label';
         const subParts = [item.categoryLabel];
-        if (item.isLive) subParts.push('En cours');
+        if (item.isPaused) subParts.push('En pause');
+        else if (item.isLive) subParts.push('En cours');
+        if (item.formattedPauseDuration) subParts.push(`⏸ ${item.formattedPauseDuration}`);
         if (item.isAsync) subParts.push('Parallèle');
         subAlways.textContent = subParts.filter(Boolean).join(' · ');
 
@@ -1193,7 +1218,9 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
         `${item.activity} (${item.categoryLabel})`,
         `${item.start}–${item.end} · ${item.formattedDuration}`,
       ];
-      if (item.isLive) tipParts.push('En cours');
+      if (item.isPaused) tipParts.push('En pause');
+      else if (item.isLive) tipParts.push('En cours');
+      if (item.formattedPauseDuration) tipParts.push(`Pause : ${item.formattedPauseDuration}`);
       if (item.isAsync) tipParts.push('En parallèle');
       if (item.notes) tipParts.push(item.notes);
       const tipText = tipParts.join(' · ');
@@ -1205,6 +1232,8 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
           `${item.activity} (${item.categoryLabel})`,
           `${item.start}–${item.end} · ${item.formattedDuration}`,
         ];
+        if (item.isPaused) hoverParts.push('En pause');
+        if (item.formattedPauseDuration) hoverParts.push(`⏸ Pause : ${item.formattedPauseDuration}`);
         if (item.notes) hoverParts.push(truncateText(item.notes, 80));
         tooltip.show(hoverParts.join(' · '), event);
       });
@@ -1220,7 +1249,7 @@ function renderAgenda(container, dataset, tooltip, options = {}) {
           block.classList.add('is-expanded');
           return;
         }
-        if (!item.isLive && typeof options.onSelectEntry === 'function') {
+        if (!item.isLive && !item.isPaused && !item.isUncommitted && typeof options.onSelectEntry === 'function') {
           options.onSelectEntry(item.id);
         }
       };
@@ -1319,6 +1348,7 @@ function renderGantt(container, dataset, tooltip, options = {}) {
     sessionCount = 0,
     periodSessionCount = sessionCount,
     liveCount = 0,
+    pausedCount = 0,
     items = [],
   } = dataset || {};
 
@@ -1417,6 +1447,9 @@ function renderGantt(container, dataset, tooltip, options = {}) {
     if (liveCount > 0) {
       summaryParts.push(`${liveCount} en cours`);
     }
+    if (pausedCount > 0) {
+      summaryParts.push(`${pausedCount} en pause`);
+    }
     const summaryEl = document.createElement('span');
     summaryEl.className = 'agenda-day-summary';
     summaryEl.dataset.ganttSummary = 'true';
@@ -1480,13 +1513,17 @@ function renderGantt(container, dataset, tooltip, options = {}) {
             categoryLabel: item.categoryLabel,
             categoryColor: item.categoryColor || '#3F7068',
             totalMins: 0,
+            totalPausedMs: 0,
             sessionCount: 0,
+            hasPausedItem: false,
             firstTimelineMin: dayIdx * 1440 + item.startMinutes,
             byDay: new Map(),
           });
         }
         const row = rowsMap.get(key);
         row.totalMins += Math.max(0, Number(item.mins) || 0);
+        row.totalPausedMs += Math.max(0, Number(item.pausedMs) || 0);
+        if (item.isPaused) row.hasPausedItem = true;
         row.sessionCount += 1;
         row.firstTimelineMin = Math.min(row.firstTimelineMin, dayIdx * 1440 + item.startMinutes);
         if (!row.byDay.has(dayIdx)) row.byDay.set(dayIdx, []);
@@ -1609,7 +1646,14 @@ function renderGantt(container, dataset, tooltip, options = {}) {
 
       const subEl = document.createElement('span');
       subEl.className = 'gantt-row-meta';
-      subEl.textContent = `${formatDuration(row.totalMins)} · ${row.sessionCount}`;
+      const rowMetaParts = [formatDuration(row.totalMins), String(row.sessionCount)];
+      if (row.totalPausedMs > 0) {
+        const pSecs = Math.max(1, Math.floor(row.totalPausedMs / 1000));
+        rowMetaParts.push(`⏸ ${formatDuration(Math.floor(row.totalPausedMs / 60000), { durationSecs: pSecs })}`);
+      } else if (row.hasPausedItem) {
+        rowMetaParts.push('En pause');
+      }
+      subEl.textContent = rowMetaParts.join(' · ');
 
       labelTextWrap.append(nameEl, subEl);
       labelCell.append(swatch, labelTextWrap);
@@ -1660,23 +1704,41 @@ function renderGantt(container, dataset, tooltip, options = {}) {
           const leftPct = (absStart / totalSpanMinutes) * 100;
           const widthPct = (durationMin / totalSpanMinutes) * 100;
 
-          const bar = document.createElement(item.isLive || !options.onSelectEntry ? 'div' : 'button');
+          const isNonSelectable = Boolean(item.isLive || item.isPaused || item.isUncommitted || !options.onSelectEntry);
+          const bar = document.createElement(isNonSelectable ? 'div' : 'button');
           if (bar.tagName === 'BUTTON') {
             bar.type = 'button';
           }
-          bar.className = `gantt-bar${item.isLive ? ' is-live' : ''}${item.isAsync ? ' is-async' : ''}`;
+          bar.className = `gantt-bar${item.isLive ? ' is-live' : ''}${item.isPaused ? ' is-paused' : ''}${item.pausedMs > 0 ? ' has-pauses' : ''}${item.isAsync ? ' is-async' : ''}`;
           bar.dataset.ganttBarId = item.id;
           bar.dataset.ganttActivity = item.activity;
+          if (item.isPaused) bar.dataset.ganttPaused = 'true';
           bar.style.left = `${leftPct}%`;
           bar.style.width = `max(${widthPct}%, 8px)`;
           bar.style.top = `${rowPaddingY + (item.laneIndex || 0) * laneHeight}px`;
           bar.style.height = `${laneHeight - 4}px`;
-          bar.style.backgroundColor = hexToRgba(item.categoryColor, item.isLive ? 0.28 : 0.2);
+          bar.style.backgroundColor = hexToRgba(item.categoryColor, item.isLive ? 0.28 : (item.isPaused ? 0.14 : 0.2));
           bar.style.borderColor = item.categoryColor || '#3F7068';
+
+          if (Array.isArray(item.pauseSegments) && item.pauseSegments.length > 0) {
+            for (const pSeg of item.pauseSegments) {
+              const pStart = Math.max(clampedStart, pSeg.startMinutes);
+              const pEnd = Math.min(clampedEnd, pSeg.endMinutes);
+              if (pEnd <= pStart) continue;
+              const gapEl = document.createElement('span');
+              gapEl.className = `gantt-bar-pause-gap${pSeg.isOngoing ? ' is-ongoing' : ''}`;
+              gapEl.dataset.ganttPauseSegment = 'true';
+              gapEl.style.left = `${Math.max(0, Math.min(100, ((pStart - clampedStart) / durationMin) * 100))}%`;
+              gapEl.style.width = `${Math.max(4, Math.min(100, ((pEnd - pStart) / durationMin) * 100))}%`;
+              bar.appendChild(gapEl);
+            }
+          }
 
           const barLabel = document.createElement('span');
           barLabel.className = 'gantt-bar-label';
-          barLabel.textContent = item.formattedDuration;
+          barLabel.textContent = item.isPaused
+            ? `⏸ ${item.formattedDuration}${item.formattedPauseDuration ? ` (+${item.formattedPauseDuration})` : ''}`
+            : (item.formattedPauseDuration ? `${item.formattedDuration} · ⏸ ${item.formattedPauseDuration}` : item.formattedDuration);
 
           const barHoverTime = document.createElement('span');
           barHoverTime.className = 'gantt-bar-hover-time';
@@ -1690,7 +1752,9 @@ function renderGantt(container, dataset, tooltip, options = {}) {
             `${item.start}–${item.end}`,
             item.formattedDuration,
           ];
-          if (item.isLive) tipParts.push('En cours');
+          if (item.isPaused) tipParts.push('En pause');
+          else if (item.isLive) tipParts.push('En cours');
+          if (item.formattedPauseDuration) tipParts.push(`Pause : ${item.formattedPauseDuration}`);
           if (item.isAsync) tipParts.push('Parallèle');
           if (item.notes) tipParts.push(item.notes);
           const tipText = tipParts.join(' · ');
@@ -1712,7 +1776,7 @@ function renderGantt(container, dataset, tooltip, options = {}) {
               bar.classList.add('is-expanded');
               return;
             }
-            if (!item.isLive && typeof options.onSelectEntry === 'function') {
+            if (!item.isLive && !item.isPaused && !item.isUncommitted && typeof options.onSelectEntry === 'function') {
               options.onSelectEntry(item.id);
             }
           };

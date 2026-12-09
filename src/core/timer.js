@@ -20,6 +20,9 @@ export function createTimerState(timer = null) {
   const pausedAt = Number.isFinite(Number(timer.pausedAt)) && Number(timer.pausedAt) > 0
     ? Number(timer.pausedAt)
     : null;
+  const adjustedEndTs = Number.isFinite(Number(timer.adjustedEndTs)) && Number(timer.adjustedEndTs) > 0
+    ? Number(timer.adjustedEndTs)
+    : null;
   const pauseHistory = Array.isArray(timer.pauseHistory)
     ? timer.pauseHistory.map(p => ({
         startTs: Number(p.startTs),
@@ -37,6 +40,7 @@ export function createTimerState(timer = null) {
     endContent: _ec,
     pausedMs: _pm,
     pausedAt: _pa,
+    adjustedEndTs: _ae,
     pausedTemplateRun: _ptr,
     pauseHistory: _ph,
     id: _id,
@@ -48,6 +52,7 @@ export function createTimerState(timer = null) {
     categoryId: timer.categoryId ?? timer.cat ?? null,
     ...(pausedMs > 0 ? { pausedMs } : {}),
     ...(pausedAt ? { pausedAt } : {}),
+    ...(adjustedEndTs ? { adjustedEndTs } : {}),
     ...(pauseHistory.length > 0 ? { pauseHistory } : {}),
     ...(pausedTemplateRun ? { pausedTemplateRun } : {}),
     ...(startLocation ? { startLocation } : {}),
@@ -67,6 +72,7 @@ export function createActiveTimer({
   date,
   pausedMs = 0,
   pausedAt = null,
+  adjustedEndTs = null,
   pauseHistory = [],
   startLocation = null,
   location = null,
@@ -88,6 +94,9 @@ export function createActiveTimer({
   const safePausedAt = Number.isFinite(Number(pausedAt)) && Number(pausedAt) > 0
     ? Number(pausedAt)
     : null;
+  const safeAdjustedEndTs = Number.isFinite(Number(adjustedEndTs)) && Number(adjustedEndTs) > 0
+    ? Number(adjustedEndTs)
+    : null;
   const resolvedPauseHistory = Array.isArray(pauseHistory)
     ? pauseHistory.map(p => ({
         startTs: Number(p.startTs),
@@ -105,6 +114,7 @@ export function createActiveTimer({
     date,
     ...(safePausedMs > 0 ? { pausedMs: safePausedMs } : {}),
     ...(safePausedAt ? { pausedAt: safePausedAt } : {}),
+    ...(safeAdjustedEndTs ? { adjustedEndTs: safeAdjustedEndTs } : {}),
     ...(resolvedPauseHistory.length > 0 ? { pauseHistory: resolvedPauseHistory } : {}),
     ...(normalizedStart ? { startLocation: normalizedStart } : {}),
     ...(cleanPermanentContent ? { content: cleanPermanentContent } : {}),
@@ -117,9 +127,13 @@ export function getTimerActiveMs(timer, now = Date.now()) {
   if (!timer || !Number.isFinite(Number(timer.startTs))) return 0;
   const safeNow = Number.isFinite(Number(now)) ? Number(now) : Date.now();
   const pausedAt = Number(timer.pausedAt);
-  const effectiveEnd = Number.isFinite(pausedAt) && pausedAt > 0
-    ? Math.min(safeNow, pausedAt)
-    : safeNow;
+  const adjustedEndTs = Number(timer.adjustedEndTs);
+  let effectiveEnd = safeNow;
+  if (Number.isFinite(pausedAt) && pausedAt > 0) {
+    effectiveEnd = Math.min(safeNow, pausedAt);
+  } else if (Number.isFinite(adjustedEndTs) && adjustedEndTs > 0) {
+    effectiveEnd = Math.min(safeNow, adjustedEndTs);
+  }
   const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
   return Math.max(0, effectiveEnd - Number(timer.startTs) - pausedMs);
 }
@@ -148,8 +162,9 @@ export function pauseTimerState(timer, nowTs = Date.now()) {
     ? existingHistory
     : [...existingHistory, { startTs: pausedAt }];
 
+  const { adjustedEndTs: _ae, ...restTimer } = timer;
   return createTimerState({
-    ...timer,
+    ...restTimer,
     id: typeof timer.id === 'string' && timer.id.trim() ? timer.id.trim() : crypto.randomUUID(),
     pausedAt,
     pauseHistory,
@@ -173,7 +188,7 @@ export function resumeTimerState(timer, nowTs = Date.now()) {
     return p;
   });
 
-  const { pausedAt: _pa, pausedTemplateRun: _ptr, ...rest } = timer;
+  const { pausedAt: _pa, pausedTemplateRun: _ptr, adjustedEndTs: _ae, ...rest } = timer;
   return createTimerState({
     ...rest,
     id: typeof timer.id === 'string' && timer.id.trim() ? timer.id.trim() : crypto.randomUUID(),
@@ -230,9 +245,13 @@ export function shiftActiveTimerStart(timer, deltaSecs = 0, nowTs = Date.now()) 
   const shiftMs = Math.round(Number(deltaSecs) || 0) * 1000;
   if (shiftMs === 0) return createTimerState(timer);
   const pausedAt = Number(timer.pausedAt);
-  const effectiveEnd = Number.isFinite(pausedAt) && pausedAt > 0
-    ? Math.min(safeNow, pausedAt)
-    : safeNow;
+  const adjustedEndTs = Number(timer.adjustedEndTs);
+  let effectiveEnd = safeNow;
+  if (Number.isFinite(pausedAt) && pausedAt > 0) {
+    effectiveEnd = Math.min(safeNow, pausedAt);
+  } else if (Number.isFinite(adjustedEndTs) && adjustedEndTs > 0) {
+    effectiveEnd = Math.min(safeNow, adjustedEndTs);
+  }
   const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
   const maxStartTs = effectiveEnd - pausedMs;
   // deltaSecs < 0 moves start earlier (more elapsed); deltaSecs > 0 moves start later (capped at effectiveEnd - pausedMs)
@@ -246,27 +265,214 @@ export function shiftActiveTimerStart(timer, deltaSecs = 0, nowTs = Date.now()) 
   });
 }
 
-export function timerToEntry(timer, endTime, endDate, id = crypto.randomUUID(), endLocation = null, nowTs = Date.now()) {
+export function resolveAdjustedTimerEnd(timer, nowTs = Date.now(), explicitEndTs = null) {
+  const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
+  if (!timer || !Number.isFinite(Number(timer.startTs))) {
+    const clockInfo = formatLocalDateAndClock(safeNow);
+    return {
+      endTs: safeNow,
+      endTime: clockInfo.startTime,
+      endDate: clockInfo.date,
+      activeMs: 0,
+      durationMinutes: 0,
+      durationSecs: 0,
+      isAdjusted: false,
+    };
+  }
+  const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
+  const pausedAt = Number(timer.pausedAt);
+  const minEndTs = Number(timer.startTs) + pausedMs;
+  const hasExplicit = explicitEndTs !== null && explicitEndTs !== undefined && Number.isFinite(Number(explicitEndTs));
+  const hasStored = Number.isFinite(Number(timer.adjustedEndTs)) && Number(timer.adjustedEndTs) > 0;
+  const rawEndTs = hasExplicit
+    ? Number(explicitEndTs)
+    : (hasStored ? Number(timer.adjustedEndTs) : safeNow);
+  const clampedEndTs = Math.max(minEndTs, Math.min(safeNow, rawEndTs));
+  const effectiveActiveBound = Number.isFinite(pausedAt) && pausedAt > 0
+    ? Math.min(clampedEndTs, pausedAt)
+    : clampedEndTs;
+  const activeMs = Math.max(0, effectiveActiveBound - Number(timer.startTs) - pausedMs);
+  const durationMinutes = Math.max(0, Math.floor(activeMs / 60000));
+  const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
+  const { date: endDate, startTime: endTime } = formatLocalDateAndClock(clampedEndTs);
+  return {
+    endTs: clampedEndTs,
+    endTime,
+    endDate,
+    activeMs,
+    durationMinutes,
+    durationSecs,
+    isAdjusted: hasExplicit || hasStored,
+  };
+}
+
+export function shiftActiveTimerEnd(timer, deltaSecs = 0, nowTs = Date.now()) {
+  if (!timer || !Number.isFinite(Number(timer.startTs))) return null;
+  const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
+  if (deltaSecs === null) {
+    const { adjustedEndTs: _removed, ...rest } = timer;
+    return createTimerState(rest);
+  }
+  const shiftMs = Math.round(Number(deltaSecs) || 0) * 1000;
+  const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
+  const pausedAt = Number(timer.pausedAt);
+  const minEndTs = Number.isFinite(pausedAt) && pausedAt > 0
+    ? pausedAt
+    : Number(timer.startTs) + pausedMs;
+  const baseEndTs = Number.isFinite(Number(timer.adjustedEndTs)) && Number(timer.adjustedEndTs) > 0
+    ? Math.min(safeNow, Number(timer.adjustedEndTs))
+    : safeNow;
+  const nextEndTs = Math.max(minEndTs, Math.min(safeNow, baseEndTs + shiftMs));
+  // If shifting forward back to within 5 seconds of live now, snap cleanly to live ("Maintenant")
+  if (shiftMs > 0 && safeNow - nextEndTs < 5000) {
+    const { adjustedEndTs: _removed, ...rest } = timer;
+    return createTimerState(rest);
+  }
+  return createTimerState({
+    ...timer,
+    adjustedEndTs: nextEndTs,
+  });
+}
+
+export function setActiveTimerEndTime(timer, hhmm, nowTs = Date.now()) {
+  if (!timer || !Number.isFinite(Number(timer.startTs))) return null;
+  const match = String(hhmm || '').trim().match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return null;
+  const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
+  const hours = Number(match[1]);
+  const mins = Number(match[2]);
+  const refDateObj = new Date(safeNow);
+  refDateObj.setHours(hours, mins, 0, 0);
+  let targetTs = refDateObj.getTime();
+  // If user enters a clock time earlier than startTs on a previous day rollover, leave bounded cleanly
+  if (targetTs > safeNow) {
+    targetTs = safeNow;
+  }
+  const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
+  const minEndTs = Number(timer.startTs) + pausedMs;
+  if (targetTs < minEndTs) {
+    targetTs = minEndTs;
+  }
+  if (safeNow - targetTs < 5000) {
+    const { adjustedEndTs: _removed, ...rest } = timer;
+    return createTimerState(rest);
+  }
+  return createTimerState({
+    ...timer,
+    adjustedEndTs: targetTs,
+  });
+}
+
+export function computePauseSummary(
+  pauseHistory = [],
+  { pausedMs = null, nowTs = null, pausedAt = null } = {}
+) {
+  const safeList = Array.isArray(pauseHistory) ? pauseHistory : [];
+  const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : null;
+  const safePausedAt = Number.isFinite(Number(pausedAt)) && Number(pausedAt) > 0
+    ? Number(pausedAt)
+    : null;
+
+  const intervals = [];
+  let sumFromHistoryMs = 0;
+
+  for (const item of safeList) {
+    const startTs = Number(item?.startTs);
+    if (!Number.isFinite(startTs) || startTs <= 0) continue;
+    const rawEndTs = Number(item?.endTs);
+    const isOngoing = !(Number.isFinite(rawEndTs) && rawEndTs > 0);
+    const effectiveEndTs = !isOngoing
+      ? Math.max(startTs, rawEndTs)
+      : (safeNow !== null ? Math.max(startTs, safeNow) : startTs);
+    const durationMs = Math.max(0, effectiveEndTs - startTs);
+    sumFromHistoryMs += durationMs;
+    const sClock = formatLocalDateAndClock(startTs).startTime;
+    const eClock = isOngoing && safeNow === null
+      ? '...'
+      : formatLocalDateAndClock(effectiveEndTs).startTime;
+    intervals.push({
+      startTs,
+      endTs: isOngoing ? (safeNow ?? null) : effectiveEndTs,
+      startTime: sClock,
+      endTime: eClock,
+      isOngoing,
+      durationMs,
+      durationSecs: durationMs > 0 ? Math.max(1, Math.floor(durationMs / 1000)) : 0,
+      durationMins: Math.floor(durationMs / 60000),
+    });
+  }
+
+  let totalPausedMs = Number.isFinite(Number(pausedMs)) && Number(pausedMs) > 0
+    ? Math.round(Number(pausedMs))
+    : 0;
+
+  if (safePausedAt !== null && safeNow !== null && safeNow > safePausedAt) {
+    const ongoingMs = Math.max(0, safeNow - safePausedAt);
+    totalPausedMs += ongoingMs;
+  }
+  if (totalPausedMs <= 0 && sumFromHistoryMs > 0) {
+    totalPausedMs = Math.round(sumFromHistoryMs);
+  }
+  if (sumFromHistoryMs > totalPausedMs) {
+    totalPausedMs = Math.round(sumFromHistoryMs);
+  }
+
+  const totalPausedSecs = totalPausedMs > 0 ? Math.max(1, Math.floor(totalPausedMs / 1000)) : 0;
+  const totalPausedMins = Math.floor(totalPausedMs / 60000);
+
+  return {
+    intervals,
+    pauseCount: intervals.length || (totalPausedMs > 0 ? 1 : 0),
+    totalPausedMs,
+    totalPausedSecs,
+    totalPausedMins,
+  };
+}
+
+export function timerToEntry(timer, endTime = null, endDate = null, id = crypto.randomUUID(), endLocation = null, nowTs = Date.now()) {
   if (!timer) throw new Error('Aucun timer actif.');
+  const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
+  const adjusted = resolveAdjustedTimerEnd(timer, safeNow);
+  const finalEndTime = endTime || adjusted.endTime;
+  const finalEndDate = endDate || adjusted.endDate;
+  const effectiveNow = adjusted.isAdjusted ? adjusted.endTs : safeNow;
   const startLocation = normalizeLocation(timer.startLocation ?? timer.location);
   const normalizedEnd = normalizeLocation(endLocation);
   const content = cleanContent(timer.content);
   const startContent = cleanContent(timer.startContent);
   const endContent = cleanContent(timer.endContent);
-  const activeMs = getTimerActiveMs(timer, nowTs);
+  const activeMs = getTimerActiveMs(timer, effectiveNow);
   const mins = Math.max(0, Math.floor(activeMs / 60000));
   const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
+
+  // Close any open pause if stopping from a paused timer state
+  const rawHistory = Array.isArray(timer.pauseHistory) ? timer.pauseHistory : [];
+  const closedHistory = rawHistory.map((p, idx) => {
+    if (idx === rawHistory.length - 1 && !p.endTs) {
+      return { startTs: Number(p.startTs), endTs: effectiveNow };
+    }
+    return { startTs: Number(p.startTs), ...(Number.isFinite(Number(p.endTs)) ? { endTs: Number(p.endTs) } : {}) };
+  }).filter(p => Number.isFinite(p.startTs));
+
+  const pauseSummary = computePauseSummary(closedHistory, {
+    pausedMs: timer.pausedMs,
+    nowTs: effectiveNow,
+    pausedAt: timer.pausedAt,
+  });
+
   return {
     id,
     activity: timer.activity,
     categoryId: timer.categoryId ?? timer.cat ?? null,
     date: timer.date,
     start: timer.startTime,
-    end: endTime,
-    ...(endDate ? { endDate } : {}),
+    end: finalEndTime,
+    ...(finalEndDate ? { endDate: finalEndDate } : {}),
     mins,
     durationSecs,
     viaTimer: true,
+    ...(closedHistory.length > 0 ? { pauseHistory: closedHistory } : {}),
+    ...(pauseSummary.totalPausedMs > 0 ? { pausedMs: pauseSummary.totalPausedMs } : {}),
     ...(startLocation ? { startLocation } : {}),
     ...(normalizedEnd ? { endLocation: normalizedEnd } : {}),
     ...(content ? { content } : {}),

@@ -5,6 +5,7 @@
 
 export const DASHBOARD_WIDGET_KINDS = Object.freeze({
   KPI: 'kpi',
+  COMPARE: 'compare',
   CHART: 'chart',
   MAP: 'map',
   CATEGORY_TREE: 'categoryTree',
@@ -214,6 +215,7 @@ export const DASHBOARD_WIDGET_WIDTHS = Object.freeze(['half', 'full']);
 
 export const BUILTIN_WIDGET_LABELS = Object.freeze({
   kpi: 'Indicateurs clés',
+  compare: 'Comparaison (hier / moyenne)',
   map: 'Carte des lieux d’activité',
   categoryTree: 'Arborescence Catégories & Activités',
   insights: 'Observations & Suggestions',
@@ -225,6 +227,7 @@ export const DASHBOARD_PRESETS = Object.freeze([
     label: 'Vue équilibrée',
     widgets: [
       { id: 'w-kpi', kind: 'kpi', width: 'full', visible: true },
+      { id: 'w-compare', kind: 'compare', width: 'full', visible: true },
       {
         id: 'w-agenda',
         kind: 'chart',
@@ -303,6 +306,7 @@ export const DASHBOARD_PRESETS = Object.freeze([
     label: 'Analyse approfondie',
     widgets: [
       { id: 'w-kpi', kind: 'kpi', width: 'full', visible: true },
+      { id: 'w-compare', kind: 'compare', width: 'full', visible: true },
       {
         id: 'w-agenda',
         kind: 'chart',
@@ -412,6 +416,7 @@ export const DASHBOARD_PRESETS = Object.freeze([
     label: 'Essentiel & Synthèse',
     widgets: [
       { id: 'w-kpi', kind: 'kpi', width: 'full', visible: true },
+      { id: 'w-compare', kind: 'compare', width: 'full', visible: true },
       {
         id: 'w-categories',
         kind: 'chart',
@@ -739,6 +744,16 @@ export function normalizeDashboardConfig(raw) {
 
   if (!widgets.length) {
     return createDefaultDashboardConfig();
+  }
+
+  if (!widgets.some(w => w.kind === DASHBOARD_WIDGET_KINDS.COMPARE)) {
+    const kpiIdx = widgets.findIndex(w => w.kind === DASHBOARD_WIDGET_KINDS.KPI);
+    widgets.splice(kpiIdx >= 0 ? kpiIdx + 1 : 0, 0, {
+      id: 'w-compare',
+      kind: DASHBOARD_WIDGET_KINDS.COMPARE,
+      width: 'full',
+      visible: true,
+    });
   }
 
   const presetId = typeof raw.presetId === 'string' && raw.presetId.trim()

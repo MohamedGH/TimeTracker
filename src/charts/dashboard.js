@@ -36,6 +36,7 @@ export async function renderCharts({
   activities: suppliedActivities = null,
   activeTimer = null,
   activeAsyncTimers = [],
+  pausedTimers = [],
   agendaDate = null,
   agendaFullDay = false,
   onAgendaDateChange = null,
@@ -97,6 +98,7 @@ export async function renderCharts({
           metric: widget.metric,
           activeTimer,
           activeAsyncTimers,
+          pausedTimers,
           fullDay: agendaFullDay,
         });
         renderCustomChart(item.container, dataset, widget.chartType, {

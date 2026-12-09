@@ -6,6 +6,30 @@
 import { formatCategoryPath, getDescendants, compareFrenchLabels } from '../core/category-tree.js';
 import { getCategoryColor } from '../core/category-palette.js';
 import { normalizeSearchText } from '../core/ui-state.js';
+import { normalizeSavedActivitySteps } from '../core/saved-activities.js';
+
+export function activityToTemplate(activity, categories = []) {
+  if (!activity || typeof activity !== 'object') return null;
+  const fallbackCat = activity.categoryId ?? activity.cat ?? null;
+  const rawSteps = Array.isArray(activity.steps) ? activity.steps : [];
+  const steps = normalizeSavedActivitySteps(
+    rawSteps.map(step => ({
+      ...step,
+      categoryId: step?.categoryId ?? step?.cat ?? fallbackCat,
+    })),
+    categories
+  );
+  if (!steps.length) return null;
+  const name = String(activity.label ?? activity.name ?? activity.activity ?? '').trim();
+  if (!name) return null;
+  const actId = activity.id ? String(activity.id) : name.toLowerCase().replace(/\s+/g, '-');
+  return {
+    id: `activity-tpl:${actId}`,
+    sourceActivityId: activity.id || null,
+    name,
+    steps,
+  };
+}
 
 function normalizeKey(value) {
   return String(value || '').trim().toLowerCase();
@@ -217,6 +241,7 @@ export function updateActivityAndEntries(
     content = undefined,
     startContent = undefined,
     endContent = undefined,
+    steps = undefined,
   } = {}
 ) {
   const trimmedLabel = String(newLabel ?? '').trim();
@@ -230,9 +255,11 @@ export function updateActivityAndEntries(
   const hasContentUpdate = content !== undefined;
   const hasStartContentUpdate = startContent !== undefined;
   const hasEndContentUpdate = endContent !== undefined;
+  const hasStepsUpdate = steps !== undefined;
   const nextContent = hasContentUpdate ? cleanContent(content) : undefined;
   const nextStartContent = hasStartContentUpdate ? cleanContent(startContent) : undefined;
   const nextEndContent = hasEndContentUpdate ? cleanContent(endContent) : undefined;
+  const nextSteps = hasStepsUpdate ? normalizeSavedActivitySteps(steps) : undefined;
 
   const hasParentUpdate = newParentId !== undefined;
   const resolvedParentId = hasParentUpdate
@@ -277,6 +304,10 @@ export function updateActivityAndEntries(
       if (hasEndContentUpdate) {
         if (nextEndContent) updated.endContent = nextEndContent;
         else delete updated.endContent;
+      }
+      if (hasStepsUpdate) {
+        if (nextSteps.length > 0) updated.steps = nextSteps;
+        else delete updated.steps;
       }
       return updated;
     }
@@ -577,6 +608,9 @@ function mergeActivityMetadata(primary, secondary) {
   const content = cleanContent(primary?.content) || cleanContent(secondary?.content);
   const startContent = cleanContent(primary?.startContent) || cleanContent(secondary?.startContent);
   const endContent = cleanContent(primary?.endContent) || cleanContent(secondary?.endContent);
+  const mergedSteps = Array.isArray(primary?.steps) && primary.steps.length
+    ? primary.steps
+    : (Array.isArray(secondary?.steps) && secondary.steps.length ? secondary.steps : []);
 
   return {
     useCount: Math.max(1, countA + countB),
@@ -585,6 +619,7 @@ function mergeActivityMetadata(primary, secondary) {
     ...(content ? { content } : {}),
     ...(startContent ? { startContent } : {}),
     ...(endContent ? { endContent } : {}),
+    ...(mergedSteps.length > 0 ? { steps: mergedSteps } : {}),
   };
 }
 
@@ -1056,6 +1091,7 @@ export function collectAllActivitiesDirectory({
     const lastUsedDate = entryStats?.lastUsedDate
       || (act.lastUsedAt ? String(act.lastUsedAt).slice(0, 10) : '');
 
+    const steps = normalizeSavedActivitySteps(act.steps, safeCategories);
     items.push({
       id: act.id || null,
       key: `saved::${act.id || composite}`,
@@ -1069,6 +1105,9 @@ export function collectAllActivitiesDirectory({
       isAsync: Boolean(act.isAsync || entryStats?.hasAsyncEntry),
       isAsyncDefault: Boolean(act.isAsync),
       defaultTargetMins: Number(act.defaultTargetMins) > 0 ? Math.round(Number(act.defaultTargetMins)) : null,
+      steps,
+      stepCount: steps.length,
+      isProcessTemplate: steps.length > 0,
       useCount: Math.max(Number(act.useCount) || 0, rollup.totalCount || 0),
       entryCount: rollup.totalCount,
       totalMins: rollup.totalMins,
