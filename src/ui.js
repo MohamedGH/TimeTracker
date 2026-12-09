@@ -4258,20 +4258,6 @@ export function createUI({
     const endBlock = renderTimerContentBlock('À la fin de l’activité', activeEndContent, 'end');
     if (endBlock) box.appendChild(endBlock);
 
-    const editContentRow = node('div', 'timer-content-actions');
-    const hasAnyContent = Boolean(activeContent || activeStartContent || activeEndContent);
-    const editContentBtn = button(
-      hasAnyContent ? '✎ Modifier le contenu associé' : '+ Définir un contenu permanent',
-      'small secondary',
-      'timer-edit-content'
-    );
-    editContentBtn.onclick = () => openActivityEditModal({
-      label: t.activity,
-      categoryId: t.categoryId ?? t.cat ?? null,
-    });
-    editContentRow.appendChild(editContentBtn);
-    box.appendChild(editContentRow);
-
     if (geoRow) {
       box.appendChild(geoRow);
     }
@@ -6694,7 +6680,7 @@ export function createUI({
     end.input.addEventListener('input', refreshParallelScheduleCandidates);
     activity.input.addEventListener('input', refreshParallelScheduleCandidates);
 
-    // Optional Permanent / Start & End Content
+    // Optional per-session Start & End Content (permanent content is managed on the Activities page)
     const contentDetails = document.createElement('details');
     contentDetails.className = 'entry-content-details';
     contentDetails.open = expandedPanels.has('entry-content-details');
@@ -6704,42 +6690,24 @@ export function createUI({
     };
     const contentSummary = document.createElement('summary');
     contentSummary.className = 'entry-content-summary';
-    contentSummary.textContent = 'Contenu permanent / début / fin (optionnel)';
-    const alwaysContentField = textareaInput(
-      'Contenu permanent (affiché sur tous les chronos)',
-      old?.content || '',
-      'always-content',
-      'Ex : Rappel, versets, checklist affichés à chaque chrono de cette activité…'
-    );
+    contentSummary.textContent = 'Contenu début / fin de session (optionnel)';
     const startContentField = textareaInput(
-      'Contenu au début de l’activité',
+      'Contenu au début de la session',
       old?.startContent || '',
       'start-content',
       'Ex : Doua à dire au début, intention, préparation…'
     );
     const endContentField = textareaInput(
-      'Contenu à la fin de l’activité',
+      'Contenu à la fin de la session',
       old?.endContent || '',
       'end-content',
       'Ex : Doua à dire à la fin, bilan, note…'
     );
-    const rememberRow = document.createElement('label');
-    rememberRow.className = 'entry-remember-content-label';
-    const rememberCheckbox = document.createElement('input');
-    rememberCheckbox.type = 'checkbox';
-    rememberCheckbox.checked = true;
-    rememberCheckbox.dataset.behaviorField = 'remember-activity-content';
-    rememberRow.append(
-      rememberCheckbox,
-      document.createTextNode('Associer ce contenu à tous les chronos de cette activité')
-    );
 
     contentDetails.append(
       contentSummary,
-      alwaysContentField.wrap,
       startContentField.wrap,
-      endContentField.wrap,
-      rememberRow
+      endContentField.wrap
     );
 
     form.append(activity.wrap, category.wrap, newActivityNotice, associatedHint, contentDetails, manualFieldsWrap);
@@ -6783,19 +6751,12 @@ export function createUI({
         return;
       }
       const catId = category.select.value || state.categories[0]?.id || null;
-      const typedAlways = alwaysContentField.textarea.value.trim();
-      const typedStart = startContentField.textarea.value.trim();
-      const typedEnd = endContentField.textarea.value.trim();
       recordUndoCheckpoint(`Création « ${actName} »`);
       const ensured = ensureSavedActivity(
         { activities: state.activities, entries: state.entries, activeTimer: state.activeTimer },
         {
           label: actName,
           categoryId: catId,
-          content: typedAlways,
-          startContent: typedStart,
-          endContent: typedEnd,
-          rememberContent: rememberCheckbox.checked,
         }
       );
       state.activities = ensured.activities;
@@ -6843,7 +6804,6 @@ export function createUI({
       const resolvedLocations = manualLocationsOverride !== undefined
         ? manualLocationsOverride
         : (Array.isArray(oldGeo.locations) && oldGeo.locations.length > 0 ? oldGeo.locations : [resolvedStartLoc, resolvedEndLoc].filter(Boolean));
-      const typedAlways = alwaysContentField.textarea.value.trim();
       const typedStart = startContentField.textarea.value.trim();
       const typedEnd = endContentField.textarea.value.trim();
       const submitBounds = resolveEntryTimeBounds({
@@ -6898,7 +6858,7 @@ export function createUI({
         ...(Array.isArray(old?.pauseHistory) && old.pauseHistory.length > 0
           ? { pauseHistory: old.pauseHistory }
           : {}),
-        content: typedAlways,
+        content: old?.content || '',
         startContent: typedStart,
         endContent: typedEnd,
       });
@@ -6921,29 +6881,12 @@ export function createUI({
           {
             label: value.activity,
             categoryId: value.categoryId,
-            content: typedAlways,
-            startContent: typedStart,
-            endContent: typedEnd,
-            rememberContent: rememberCheckbox.checked,
             durationMins: value.mins,
           }
         );
         state.activities = ensured.activities;
         state.activeTimer = ensured.activeTimer;
         createdActivity = ensured.created;
-      } else if (rememberCheckbox.checked && (typedAlways || typedStart || typedEnd)) {
-        const synced = upsertActivityContent(
-          { activities: state.activities, entries: state.entries, activeTimer: state.activeTimer },
-          {
-            label: value.activity,
-            categoryId: value.categoryId,
-            ...(typedAlways ? { content: typedAlways } : {}),
-            ...(typedStart ? { startContent: typedStart } : {}),
-            ...(typedEnd ? { endContent: typedEnd } : {}),
-          }
-        );
-        state.activities = synced.activities;
-        state.activeTimer = synced.activeTimer;
       }
       state.entries = old ? state.entries.map(x => x.id === old.id ? value : x) : [value, ...state.entries];
       state.editingEntryId = null;
@@ -11025,12 +10968,15 @@ export function createUI({
     }
     parentFieldWrap.appendChild(parentSelect);
 
-    const alwaysContentField = textareaInput(
-      'Contenu permanent (affiché sur tous les chronos)',
-      m.content || '',
-      'always-content',
-      'Ex : Rappel, versets, checklist affichés à chaque chronomètre de cette activité…'
-    );
+    const isActivitiesPage = state.tab === 'activities';
+    const alwaysContentField = isActivitiesPage
+      ? textareaInput(
+          'Contenu permanent (affiché sur tous les chronos)',
+          m.content || '',
+          'always-content',
+          'Ex : Rappel, versets, checklist affichés à chaque chronomètre de cette activité…'
+        )
+      : null;
     const startContentField = textareaInput(
       'Contenu au début de l’activité (optionnel)',
       m.startContent || '',
@@ -11160,7 +11106,7 @@ export function createUI({
       a.wrap,
       c.wrap,
       parentFieldWrap,
-      alwaysContentField.wrap,
+      ...(alwaysContentField ? [alwaysContentField.wrap] : []),
       startContentField.wrap,
       endContentField.wrap,
       defaultTargetInput.wrap,
@@ -11178,7 +11124,9 @@ export function createUI({
       }
 
       const selectedParentId = parentSelect.value ? parentSelect.value : null;
-      const alwaysContentVal = alwaysContentField.textarea.value.trim();
+      const alwaysContentVal = alwaysContentField
+        ? alwaysContentField.textarea.value.trim()
+        : String(m.content || '').trim();
       const startContentVal = startContentField.textarea.value.trim();
       const endContentVal = endContentField.textarea.value.trim();
       const targetMinsVal = normalizeTargetMins(defaultTargetInput.input.value);

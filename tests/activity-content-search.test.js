@@ -279,7 +279,7 @@ describe('UI activity content, permanent content & launch-from-search workflow',
     root.remove();
   });
 
-  it('defines permanent content once from running chrono and displays it automatically on all future chronos', async () => {
+  it('defines permanent content only from the Activities page and displays it automatically on current and future chronos', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
 
@@ -298,25 +298,41 @@ describe('UI activity content, permanent content & launch-from-search workflow',
 
     await vi.waitFor(() => {
       expect(app.state.activeTimer?.activity).toBe('Lecture Coran');
-      expect(root.querySelector('[data-behavior-target="timer-edit-content"]')).toBeTruthy();
     });
+    // Running chronometer card must NOT expose defining permanent content outside Activities page
+    expect(root.querySelector('[data-behavior-target="timer-edit-content"]')).toBeNull();
     expect(root.querySelector('[data-timer-content-kind="always"]')).toBeNull();
 
-    // Define permanent content once directly from the running chronometer card
-    root.querySelector('[data-behavior-target="timer-edit-content"]').click();
+    // Navigate to Activities page and define permanent content on "Lecture Coran"
+    root.querySelector('#nav-activities').click();
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-behavior-target="activity-edit"]')).toBeTruthy();
+    });
+    const editBtn = [...root.querySelectorAll('.activity-tree-row')]
+      .find(row => row.textContent.includes('Lecture Coran'))
+      ?.querySelector('[data-behavior-target="activity-edit"]');
+    expect(editBtn).toBeTruthy();
+    editBtn.click();
+
     const modalForm = root.querySelector('[data-behavior-form="activity-form"]');
     expect(modalForm).toBeTruthy();
-    modalForm.querySelector('[data-behavior-field="always-content"]').value = 'Lire 2 pages avec tajwid';
+    const alwaysField = modalForm.querySelector('[data-behavior-field="always-content"]');
+    expect(alwaysField).toBeTruthy();
+    alwaysField.value = 'Lire 2 pages avec tajwid';
     modalForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
-    // Current running chronometer immediately displays the permanent content and persists it onto saved activities
+    await vi.waitFor(() => {
+      expect(app.state.activities.some(a => a.label === 'Lecture Coran' && a.content === 'Lire 2 pages avec tajwid')).toBe(true);
+    });
+
+    // Return to Chrono/Entry page -> current running chronometer immediately displays permanent content
+    root.querySelector('#nav-entry').click();
     await vi.waitFor(() => {
       expect(root.querySelector('[data-timer-content-kind="always"]')).toBeTruthy();
       expect(root.querySelector('[data-timer-content-kind="always"]').textContent).toContain('Lire 2 pages avec tajwid');
     });
-    expect(app.state.activities.some(a => a.label === 'Lecture Coran' && a.content === 'Lire 2 pages avec tajwid')).toBe(true);
 
-    // Stop the first chronometer (wait until timer-active disappears after persist + rerender)
+    // Stop the first chronometer
     root.querySelector('[data-behavior-target="timer-stop"]').click();
     await vi.waitFor(() => {
       expect(app.state.activeTimer).toBeNull();
@@ -363,7 +379,7 @@ describe('UI activity content, permanent content & launch-from-search workflow',
     root.remove();
   });
 
-  it('defines permanent content once in entryCard with remember checkbox and reuses it on future chronometers', async () => {
+  it('hides permanent content definition outside Activities page while displaying associated content hints and chronometer blocks', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
 
@@ -374,25 +390,38 @@ describe('UI activity content, permanent content & launch-from-search workflow',
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
+    // Entry form must NOT expose defining permanent content
     const entryForm = root.querySelector('[data-behavior-form="entry-form"]');
-    const actInput = entryForm.querySelector('[data-behavior-field="activity"]');
-    actInput.value = 'Révision';
-    actInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(entryForm.querySelector('[data-behavior-field="always-content"]')).toBeNull();
+    expect(entryForm.querySelector('[data-behavior-field="remember-activity-content"]')).toBeNull();
+    expect(root.querySelector('[data-behavior-target="timer-edit-content"]')).toBeNull();
 
-    const rememberCb = entryForm.querySelector('[data-behavior-field="remember-activity-content"]');
-    expect(rememberCb.checked).toBe(true);
-    entryForm.querySelector('[data-behavior-field="always-content"]').value = 'Relire les fiches clés';
-    entryForm.querySelector('[data-behavior-field="start"]').value = '08:00';
-    entryForm.querySelector('[data-behavior-field="end"]').value = '08:25';
+    // Categories page activity modal must NOT expose permanent content either
+    root.querySelector('#nav-categories')?.click();
+    await vi.waitFor(() => {
+      expect(app.state.tab).toBe('categories');
+    });
 
-    entryForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    // Navigate to Activities page and create "Révision" with permanent content
+    root.querySelector('#nav-activities').click();
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-behavior-target="activity-add-open"]')).toBeTruthy();
+    });
+    root.querySelector('[data-behavior-target="activity-add-open"]').click();
+    const actForm = root.querySelector('[data-behavior-form="activity-form"]');
+    actForm.querySelector('[data-behavior-field="label"]').value = 'Révision';
+    actForm.querySelector('[data-behavior-field="always-content"]').value = 'Relire les fiches clés';
+    actForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
     await vi.waitFor(() => {
       expect(app.state.activities.some(a => a.label === 'Révision' && a.content === 'Relire les fiches clés')).toBe(true);
-      expect(app.state.entries.some(e => e.activity === 'Révision')).toBe(true);
     });
 
-    // Type the activity name again -> hint shows associated content & launching from search displays it on the chrono
+    // Return to Entry page: typing the activity name shows read-only associated content hint and launching shows permanent block
+    root.querySelector('#nav-entry').click();
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-behavior-form="entry-form"]')).toBeTruthy();
+    });
     const nextForm = root.querySelector('[data-behavior-form="entry-form"]');
     const nextActInput = nextForm.querySelector('[data-behavior-field="activity"]');
     nextActInput.value = 'Révision';
