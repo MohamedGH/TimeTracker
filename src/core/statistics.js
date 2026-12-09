@@ -8,6 +8,7 @@ import { getDescendants } from './category-tree.js';
 import { normalizeSearchText } from './ui-state.js';
 import { isAppObservationEntry, partitionEntriesByKind } from './entry-provenance.js';
 import { computePauseSummary, elapsedSeconds, resolveAdjustedTimerEnd } from './timer.js';
+import { computeTagStatistics, filterEntriesByTag, TAG_PHASE_LIST, TAG_PHASE_SHORT_LABELS } from './tags.js';
 
 
 export const PERIODS = Object.freeze({
@@ -706,13 +707,17 @@ export function calculateDashboardStats(
     customRange = null,
     categoryFilter = 'all',
     activityFilter = 'all',
+    tagFilter = 'all',
+    tagPhaseFilter = 'all',
+    tags = [],
     timeFilter = 'all',
     timeToleranceMins = 30,
     includeAppObservations = false,
   } = options || {};
   const catScoped = filterEntriesByCategorySubtree(allEntries, categories, categoryFilter);
   const actScoped = filterEntriesByActivity(catScoped, activityFilter);
-  const scopedEntries = filterEntriesByTimeFilter(actScoped, timeFilter, timeToleranceMins);
+  const tagScoped = filterEntriesByTag(actScoped, tagFilter, tagPhaseFilter);
+  const scopedEntries = filterEntriesByTimeFilter(tagScoped, timeFilter, timeToleranceMins);
   const { primaryEntries: primaryScoped, observationEntries: observationScoped } = includeAppObservations
     ? { primaryEntries: scopedEntries, observationEntries: [] }
     : partitionEntriesByKind(scopedEntries);
@@ -805,6 +810,12 @@ export function calculateDashboardStats(
       return { date, mins, secs, formatted: formatDuration(mins, { durationSecs: secs }) };
     });
 
+  const tagStats = computeTagStatistics({
+    entries: periodEntries,
+    tags,
+    phaseFilter: tagPhaseFilter,
+  });
+
   return {
     period,
     entryCount: periodEntries.length,
@@ -833,6 +844,7 @@ export function calculateDashboardStats(
     rootCategoryBreakdown,
     topCategories: rootCategoryBreakdown.slice(0, 5),
     topActivities,
+    tagStats,
     hourlyDistribution: byHour,
     dailyTrends,
   };
@@ -921,12 +933,15 @@ function finalizeSeries(items = [], metric = 'minutes') {
 export function buildCustomDashboardDataset({
   entries = [],
   categories = [],
+  tags = [],
   dataSource = 'daily',
   metric = 'minutes',
   period = PERIODS.DAYS_7,
   customRange = null,
   categoryFilter = 'global',
   activityFilter = 'global',
+  tagFilter = 'global',
+  tagPhaseFilter = 'global',
   timeFilter = 'all',
   timeToleranceMins = 30,
   timeGrain = 'day',
@@ -937,10 +952,13 @@ export function buildCustomDashboardDataset({
     return buildDailyAgendaDataset({
       entries,
       categories,
+      tags,
       period,
       customRange,
       categoryFilter,
       activityFilter,
+      tagFilter,
+      tagPhaseFilter,
       timeFilter,
       timeToleranceMins,
       metric,
@@ -950,7 +968,8 @@ export function buildCustomDashboardDataset({
 
   const catFiltered = filterEntriesByCategorySubtree(entries, categories, categoryFilter);
   const actFiltered = filterEntriesByActivity(catFiltered, activityFilter);
-  const primaryOnly = includeAppObservations ? actFiltered : partitionEntriesByKind(actFiltered).primaryEntries;
+  const tagFiltered = filterEntriesByTag(actFiltered, tagFilter, tagPhaseFilter);
+  const primaryOnly = includeAppObservations ? tagFiltered : partitionEntriesByKind(tagFiltered).primaryEntries;
   const periodFiltered = filterEntriesByPeriod(
     primaryOnly,
     period,
@@ -1303,6 +1322,45 @@ export function buildCustomDashboardDataset({
     return { dataSource, ...finalizeSeries(items, metric) };
   }
 
+  if (dataSource === 'tags') {
+    const tagStats = computeTagStatistics({
+      entries: periodEntries,
+      tags,
+      phaseFilter: tagPhaseFilter,
+    });
+    const items = tagStats.items.map((item) => {
+      const phaseParts = TAG_PHASE_LIST
+        .filter(p => (item.phases?.[p]?.count || 0) > 0)
+        .map(p => `${TAG_PHASE_SHORT_LABELS[p]} ${item.phases[p].count}`);
+      return {
+        key: item.id,
+        label: item.label,
+        subLabel: phaseParts.join(' · '),
+        color: item.color,
+        minutes: item.totalMins,
+        count: item.count,
+        max: item.maxMins,
+        phases: item.phases,
+        topActivities: item.topActivities,
+        value: selectMetricValue({ minutes: item.totalMins, count: item.count, max: item.maxMins }, metric),
+      };
+    });
+    if (items.length === 0 && tagFilter === '__untagged__' && tagStats.untaggedSessions > 0) {
+      items.push({
+        key: '__untagged__',
+        label: 'Sans étiquette',
+        subLabel: '',
+        color: '#948C7E',
+        minutes: tagStats.untaggedMinutes,
+        count: tagStats.untaggedSessions,
+        max: tagStats.untaggedMinutes,
+        value: selectMetricValue({ minutes: tagStats.untaggedMinutes, count: tagStats.untaggedSessions, max: tagStats.untaggedMinutes }, metric),
+      });
+    }
+    items.sort((a, b) => b.value - a.value);
+    return { dataSource, tagStats, ...finalizeSeries(items, metric) };
+  }
+
   if (dataSource === 'hourly') {
     const buckets = Array.from({ length: 24 }, (_, hour) => ({
       hour,
@@ -1496,10 +1554,13 @@ export function buildCustomDashboardDataset({
     return buildDailyAgendaDataset({
       entries,
       categories,
+      tags,
       period,
       customRange,
       categoryFilter,
       activityFilter,
+      tagFilter,
+      tagPhaseFilter,
       timeFilter,
       timeToleranceMins,
       metric,
@@ -1733,11 +1794,14 @@ function buildPauseSegmentsForDate(
 export function buildDailyAgendaDataset({
   entries = [],
   categories = [],
+  tags = [],
   targetDate = null,
   period = PERIODS.TODAY,
   customRange = null,
   categoryFilter = 'global',
   activityFilter = 'global',
+  tagFilter = 'global',
+  tagPhaseFilter = 'global',
   timeFilter = 'all',
   timeToleranceMins = 30,
   metric = 'minutes',
@@ -1753,7 +1817,8 @@ export function buildDailyAgendaDataset({
 
   const catFiltered = filterEntriesByCategorySubtree(entries, categoryList, categoryFilter);
   const actFiltered = filterEntriesByActivity(catFiltered, activityFilter);
-  const periodFiltered = filterEntriesByPeriod(actFiltered, period, refDate, customRange);
+  const tagFiltered = filterEntriesByTag(actFiltered, tagFilter, tagPhaseFilter);
+  const periodFiltered = filterEntriesByPeriod(tagFiltered, period, refDate, customRange);
   const periodEntries = filterEntriesByTimeFilter(periodFiltered, timeFilter, timeToleranceMins);
   const dateRange = getDateRangeForPeriod(period, refDate, customRange);
 
@@ -1775,6 +1840,7 @@ export function buildDailyAgendaDataset({
     const candidate = {
       activity: String(timer.activity || '').trim() || 'Activité',
       categoryId: timer.categoryId ?? timer.cat ?? null,
+      tags: Array.isArray(timer.tags) ? timer.tags : [],
     };
     const liveKey = timer.id
       ? `id:${timer.id}`
@@ -1782,7 +1848,13 @@ export function buildDailyAgendaDataset({
     if (seenLiveIds.has(liveKey)) return;
     seenLiveIds.add(liveKey);
 
-    if (filterEntriesByActivity(filterEntriesByCategorySubtree([candidate], categoryList, categoryFilter), activityFilter).length === 0) {
+    if (
+      filterEntriesByTag(
+        filterEntriesByActivity(filterEntriesByCategorySubtree([candidate], categoryList, categoryFilter), activityFilter),
+        tagFilter,
+        tagPhaseFilter
+      ).length === 0
+    ) {
       return;
     }
 
@@ -1877,6 +1949,7 @@ export function buildDailyAgendaDataset({
           isPaused: Boolean(isPaused),
           isUncommitted: true,
           notes: typeof timer.content === 'string' ? timer.content.trim() : '',
+          tags: Array.isArray(timer.tags) ? timer.tags : [],
         });
       }
 
@@ -1986,6 +2059,7 @@ export function buildDailyAgendaDataset({
               isPaused: false,
               isUncommitted: false,
               notes: typeof seg.notes === 'string' ? seg.notes.trim() : '',
+              tags: Array.isArray(seg.tags) ? seg.tags : [],
             };
           })
           .filter(Boolean);

@@ -3,6 +3,7 @@
  */
 
 import { normalizeLocation } from './geo/geo-location.js';
+import { normalizeEntryTagRefs, TAG_PHASES } from './tags.js';
 
 function cleanContent(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -33,6 +34,7 @@ export function createTimerState(timer = null) {
   const pausedTemplateRun = timer.pausedTemplateRun && typeof timer.pausedTemplateRun === 'object'
     ? timer.pausedTemplateRun
     : null;
+  const tags = normalizeEntryTagRefs(timer.tags, { defaultPhase: TAG_PHASES.PENDANT });
   const {
     location: _legacyLoc,
     content: _c,
@@ -43,6 +45,7 @@ export function createTimerState(timer = null) {
     adjustedEndTs: _ae,
     pausedTemplateRun: _ptr,
     pauseHistory: _ph,
+    tags: _tags,
     id: _id,
     ...rest
   } = timer;
@@ -59,6 +62,7 @@ export function createTimerState(timer = null) {
     ...(content ? { content } : {}),
     ...(startContent ? { startContent } : {}),
     ...(endContent ? { endContent } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
   };
 }
 
@@ -79,6 +83,7 @@ export function createActiveTimer({
   content = '',
   startContent = '',
   endContent = '',
+  tags = [],
 }) {
   const resolvedCategoryId = categoryId ?? cat;
   if (!activity || !resolvedCategoryId || !Number.isFinite(startTs) || !startTime || !date) {
@@ -88,6 +93,7 @@ export function createActiveTimer({
   const cleanPermanentContent = cleanContent(content);
   const cleanStartContent = cleanContent(startContent);
   const cleanEndContent = cleanContent(endContent);
+  const resolvedTags = normalizeEntryTagRefs(tags, { defaultPhase: TAG_PHASES.AVANT });
   const safePausedMs = Number.isFinite(Number(pausedMs)) && Number(pausedMs) > 0
     ? Math.round(Number(pausedMs))
     : 0;
@@ -120,6 +126,7 @@ export function createActiveTimer({
     ...(cleanPermanentContent ? { content: cleanPermanentContent } : {}),
     ...(cleanStartContent ? { startContent: cleanStartContent } : {}),
     ...(cleanEndContent ? { endContent: cleanEndContent } : {}),
+    ...(resolvedTags.length > 0 ? { tags: resolvedTags } : {}),
   };
 }
 
@@ -441,6 +448,7 @@ export function timerToEntry(timer, endTime = null, endDate = null, id = crypto.
   const content = cleanContent(timer.content);
   const startContent = cleanContent(timer.startContent);
   const endContent = cleanContent(timer.endContent);
+  const resolvedTags = normalizeEntryTagRefs(timer.tags, { defaultPhase: TAG_PHASES.PENDANT });
   const activeMs = getTimerActiveMs(timer, effectiveNow);
   const mins = Math.max(0, Math.floor(activeMs / 60000));
   const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
@@ -478,6 +486,7 @@ export function timerToEntry(timer, endTime = null, endDate = null, id = crypto.
     ...(content ? { content } : {}),
     ...(startContent ? { startContent } : {}),
     ...(endContent ? { endContent } : {}),
+    ...(resolvedTags.length > 0 ? { tags: resolvedTags } : {}),
   };
 }
 

@@ -1,6 +1,7 @@
 import { createTimeEntry } from '../core/time-entry.js';
 import { createTimerState, elapsedMinutes, elapsedSeconds, getTimerActiveMs } from '../core/timer.js';
 import { normalizeLocation } from '../core/geo/geo-location.js';
+import { normalizeEntryTagRefs, TAG_PHASES } from '../core/tags.js';
 
 function cleanText(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -37,6 +38,7 @@ export function normalizeAsyncTimer(raw) {
   const content = cleanText(raw.content);
   const startContent = cleanText(raw.startContent);
   const endContent = cleanText(raw.endContent);
+  const tags = normalizeEntryTagRefs(raw.tags, { defaultPhase: TAG_PHASES.PENDANT });
 
   return {
     id,
@@ -53,6 +55,7 @@ export function normalizeAsyncTimer(raw) {
     ...(content ? { content } : {}),
     ...(startContent ? { startContent } : {}),
     ...(endContent ? { endContent } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
   };
 }
 
@@ -83,6 +86,7 @@ export function createAsyncTimer({
   content = '',
   startContent = '',
   endContent = '',
+  tags = [],
 } = {}) {
   const cleanActivity = cleanText(activity);
   const resolvedCategoryId = categoryId ?? cat ?? null;
@@ -102,6 +106,7 @@ export function createAsyncTimer({
     content,
     startContent,
     endContent,
+    tags,
   });
 }
 
@@ -156,6 +161,7 @@ export function stopAsyncTimerInList(
     content: target.content || '',
     startContent: target.startContent || '',
     endContent: target.endContent || '',
+    tags: normalizeEntryTagRefs(target.tags, { defaultPhase: TAG_PHASES.PENDANT }),
   });
 
   return {
@@ -215,6 +221,7 @@ export function demoteActiveTimerToAsync(activeTimer, activeAsyncTimers = [], { 
     content: activeTimer.content || '',
     startContent: activeTimer.startContent || '',
     endContent: activeTimer.endContent || '',
+    tags: normalizeEntryTagRefs(activeTimer.tags, { defaultPhase: TAG_PHASES.PENDANT }),
   });
 
   return {
@@ -254,6 +261,7 @@ export function promoteAsyncTimerToActive(activeTimer, activeAsyncTimers = [], t
     content: target.content || '',
     startContent: target.startContent || '',
     endContent: target.endContent || '',
+    tags: normalizeEntryTagRefs(target.tags, { defaultPhase: TAG_PHASES.PENDANT }),
   });
 
   return {

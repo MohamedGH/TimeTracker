@@ -7,6 +7,7 @@ export const PRIMARY_ROUTES = Object.freeze(['entry', 'dashboard', 'categories']
 export const WIDGET_ROUTES = Object.freeze([
   'templates',
   'activities',
+  'tags',
   'entries',
   'insights',
   'app-usage',

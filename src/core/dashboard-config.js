@@ -6,6 +6,7 @@
 export const DASHBOARD_WIDGET_KINDS = Object.freeze({
   KPI: 'kpi',
   COMPARE: 'compare',
+  TAGS: 'tags',
   CHART: 'chart',
   MAP: 'map',
   CATEGORY_TREE: 'categoryTree',
@@ -47,6 +48,7 @@ export const DASHBOARD_DATA_SOURCES = Object.freeze({
   CATEGORIES: 'categories',
   SUBCATEGORIES: 'subcategories',
   ACTIVITIES: 'activities',
+  TAGS: 'tags',
   HOURLY: 'hourly',
   AGENDA: 'agenda',
   GANTT: 'gantt',
@@ -87,6 +89,14 @@ export const DASHBOARD_DATA_SOURCE_DEFS = Object.freeze([
     description: 'Classement des activités les plus suivies',
     defaultChartType: 'horizontalBar',
     compatibleCharts: ['horizontalBar', 'bar', 'donut', 'treemap', 'table'],
+    compatibleMetrics: ['minutes', 'count', 'avg', 'max'],
+  },
+  {
+    id: 'tags',
+    label: 'Statistiques par étiquette',
+    description: 'Répartition et temps par étiquette (avant, pendant, après)',
+    defaultChartType: 'horizontalBar',
+    compatibleCharts: ['horizontalBar', 'bar', 'donut', 'treemap', 'radar', 'table'],
     compatibleMetrics: ['minutes', 'count', 'avg', 'max'],
   },
   {
@@ -216,6 +226,7 @@ export const DASHBOARD_WIDGET_WIDTHS = Object.freeze(['half', 'full']);
 export const BUILTIN_WIDGET_LABELS = Object.freeze({
   kpi: 'Indicateurs clés',
   compare: 'Comparaison (hier / moyenne)',
+  tags: 'Statistiques par étiquette',
   map: 'Carte des lieux d’activité',
   categoryTree: 'Arborescence Catégories & Activités',
   insights: 'Observations & Suggestions',
@@ -296,6 +307,7 @@ export const DASHBOARD_PRESETS = Object.freeze([
         width: 'half',
         visible: true,
       },
+      { id: 'w-tags', kind: 'tags', width: 'full', visible: true },
       { id: 'w-map', kind: 'map', width: 'full', visible: true },
       { id: 'w-tree', kind: 'categoryTree', width: 'full', visible: true },
       { id: 'w-insights', kind: 'insights', width: 'full', visible: false },
@@ -408,6 +420,7 @@ export const DASHBOARD_PRESETS = Object.freeze([
         width: 'half',
         visible: true,
       },
+      { id: 'w-tags', kind: 'tags', width: 'full', visible: true },
       { id: 'w-insights', kind: 'insights', width: 'full', visible: false },
     ],
   },
@@ -450,6 +463,7 @@ export const DASHBOARD_PRESETS = Object.freeze([
         width: 'full',
         visible: true,
       },
+      { id: 'w-tags', kind: 'tags', width: 'full', visible: true },
     ],
   },
 ]);
@@ -554,6 +568,22 @@ export const QUICK_CHART_TEMPLATES = Object.freeze([
     id: 'tpl-activities-table',
     label: 'Tableau des activités',
     dataSource: 'activities',
+    chartType: 'table',
+    metric: 'minutes',
+    width: 'full',
+  },
+  {
+    id: 'tpl-tags-bar',
+    label: 'Temps par étiquette (Barres)',
+    dataSource: 'tags',
+    chartType: 'horizontalBar',
+    metric: 'minutes',
+    width: 'half',
+  },
+  {
+    id: 'tpl-tags-table',
+    label: 'Tableau des étiquettes & phases',
+    dataSource: 'tags',
     chartType: 'table',
     metric: 'minutes',
     width: 'full',
@@ -696,6 +726,12 @@ function normalizeWidget(raw, idx) {
   const activityFilter = typeof raw.activityFilter === 'string' && raw.activityFilter.trim()
     ? raw.activityFilter.trim()
     : 'global';
+  const tagFilter = typeof raw.tagFilter === 'string' && raw.tagFilter.trim()
+    ? raw.tagFilter.trim()
+    : 'global';
+  const tagPhaseFilter = typeof raw.tagPhaseFilter === 'string' && raw.tagPhaseFilter.trim()
+    ? raw.tagPhaseFilter.trim()
+    : 'global';
   const timeFilter = normalizeWidgetTimeFilter(raw.timeFilter);
   const timeToleranceMins = normalizeWidgetTimeTolerance(raw.timeToleranceMins);
   const title = typeof raw.title === 'string' && raw.title.trim()
@@ -713,6 +749,8 @@ function normalizeWidget(raw, idx) {
     timeGrain,
     categoryFilter,
     activityFilter,
+    tagFilter,
+    tagPhaseFilter,
     timeFilter,
     timeToleranceMins,
     width,
@@ -751,6 +789,17 @@ export function normalizeDashboardConfig(raw) {
     widgets.splice(kpiIdx >= 0 ? kpiIdx + 1 : 0, 0, {
       id: 'w-compare',
       kind: DASHBOARD_WIDGET_KINDS.COMPARE,
+      width: 'full',
+      visible: true,
+    });
+  }
+
+  if (!widgets.some(w => w.kind === DASHBOARD_WIDGET_KINDS.TAGS)) {
+    const mapIdx = widgets.findIndex(w => w.kind === DASHBOARD_WIDGET_KINDS.MAP);
+    const insertAt = mapIdx >= 0 ? mapIdx : widgets.length;
+    widgets.splice(insertAt, 0, {
+      id: 'w-tags',
+      kind: DASHBOARD_WIDGET_KINDS.TAGS,
       width: 'full',
       visible: true,
     });
@@ -800,6 +849,12 @@ export function addChartWidget(config, widgetInput = {}) {
   const activityFilter = typeof widgetInput.activityFilter === 'string' && widgetInput.activityFilter.trim()
     ? widgetInput.activityFilter.trim()
     : 'global';
+  const tagFilter = typeof widgetInput.tagFilter === 'string' && widgetInput.tagFilter.trim()
+    ? widgetInput.tagFilter.trim()
+    : 'global';
+  const tagPhaseFilter = typeof widgetInput.tagPhaseFilter === 'string' && widgetInput.tagPhaseFilter.trim()
+    ? widgetInput.tagPhaseFilter.trim()
+    : 'global';
   const timeFilter = normalizeWidgetTimeFilter(widgetInput.timeFilter);
   const timeToleranceMins = normalizeWidgetTimeTolerance(widgetInput.timeToleranceMins);
 
@@ -814,6 +869,8 @@ export function addChartWidget(config, widgetInput = {}) {
     timeGrain,
     categoryFilter,
     activityFilter,
+    tagFilter,
+    tagPhaseFilter,
     timeFilter,
     timeToleranceMins,
     width,
@@ -903,6 +960,12 @@ export function updateDashboardWidget(config, widgetId, patch = {}) {
       activityFilter: typeof patch.activityFilter === 'string' && patch.activityFilter.trim()
         ? patch.activityFilter.trim()
         : (w.activityFilter || 'global'),
+      tagFilter: typeof patch.tagFilter === 'string' && patch.tagFilter.trim()
+        ? patch.tagFilter.trim()
+        : (w.tagFilter || 'global'),
+      tagPhaseFilter: typeof patch.tagPhaseFilter === 'string' && patch.tagPhaseFilter.trim()
+        ? patch.tagPhaseFilter.trim()
+        : (w.tagPhaseFilter || 'global'),
       timeFilter: nextTimeFilter,
       timeToleranceMins: nextTimeToleranceMins,
       width: DASHBOARD_WIDGET_WIDTHS.includes(patch.width) ? patch.width : w.width,

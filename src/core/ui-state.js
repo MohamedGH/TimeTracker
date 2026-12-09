@@ -46,6 +46,8 @@ export const DEFAULT_UI_STATE = Object.freeze({
   categoryColorFilter: null,
   dashboardCategoryFilter: 'all',
   dashboardActivityFilter: 'all',
+  dashboardTagFilter: 'all',
+  dashboardTagPhaseFilter: 'all',
   dashboardTimeFilter: 'all',
   dashboardTimeToleranceMins: 30,
   timerDelaySecs: 0,
@@ -151,6 +153,13 @@ export function normalizeUiState(raw = null) {
   const dashboardActivityFilter = typeof src.dashboardActivityFilter === 'string' && src.dashboardActivityFilter.trim()
     ? src.dashboardActivityFilter.trim()
     : DEFAULT_UI_STATE.dashboardActivityFilter;
+  const dashboardTagFilter = typeof src.dashboardTagFilter === 'string' && src.dashboardTagFilter.trim()
+    ? src.dashboardTagFilter.trim()
+    : DEFAULT_UI_STATE.dashboardTagFilter;
+  const rawTagPhase = typeof src.dashboardTagPhaseFilter === 'string' ? src.dashboardTagPhaseFilter.trim().toLowerCase() : 'all';
+  const dashboardTagPhaseFilter = ['all', 'avant', 'pendant', 'apres'].includes(rawTagPhase)
+    ? rawTagPhase
+    : DEFAULT_UI_STATE.dashboardTagPhaseFilter;
   const dashboardTimeFilter = typeof src.dashboardTimeFilter === 'string' && src.dashboardTimeFilter.trim()
     ? src.dashboardTimeFilter.trim()
     : DEFAULT_UI_STATE.dashboardTimeFilter;
@@ -197,6 +206,8 @@ export function normalizeUiState(raw = null) {
     categoryColorFilter,
     dashboardCategoryFilter,
     dashboardActivityFilter,
+    dashboardTagFilter,
+    dashboardTagPhaseFilter,
     dashboardTimeFilter,
     dashboardTimeToleranceMins,
     timerDelaySecs,

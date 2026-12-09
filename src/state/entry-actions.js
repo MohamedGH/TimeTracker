@@ -5,6 +5,11 @@ import { resolveEntryGeoLocations } from '../core/geo/geo-location.js';
 import { formatCategoryPath, getDescendants } from '../core/category-tree.js';
 import { isAppObservationEntry } from '../core/entry-provenance.js';
 import { normalizeSearchText } from '../core/ui-state.js';
+import {
+  entryMatchesTagFilter,
+  formatEntryTagsSummary,
+  normalizeEntryTagRefs,
+} from '../core/tags.js';
 import { ensureSavedActivity, findSavedActivityMatch } from './activity-actions.js';
 
 function generateId() {
@@ -288,6 +293,7 @@ export function splitTimeEntryState(
     ...(target.provenance ? { provenance: target.provenance } : {}),
   };
 
+  const inheritedTags = normalizeEntryTagRefs(target.tags);
   const firstEntry = createTimeEntry({
     id: target.id,
     activity: check.firstActivity,
@@ -306,6 +312,7 @@ export function splitTimeEntryState(
     content: firstActivityChanged ? (savedFirst?.content || '') : target.content,
     startContent: firstActivityChanged ? (savedFirst?.startContent || '') : target.startContent,
     endContent: firstActivityChanged ? (savedFirst?.endContent || '') : target.endContent,
+    tags: inheritedTags,
   });
 
   const secondEntry = createTimeEntry({
@@ -323,6 +330,7 @@ export function splitTimeEntryState(
     content: savedSecond?.content || '',
     startContent: savedSecond?.startContent || '',
     endContent: savedSecond?.endContent || '',
+    tags: inheritedTags,
   });
 
   const nextEntries = [
@@ -485,9 +493,12 @@ export function applyEntryTimeAnchor({
 export function filterEntriesForList({
   entries = [],
   categories = [],
+  tags = [],
   dateFilter = 'all',
   categoryFilter = 'all',
   activityFilter = 'all',
+  tagFilter = 'all',
+  tagPhaseFilter = 'all',
   searchQuery = '',
   todayDate = '',
 } = {}) {
@@ -529,8 +540,13 @@ export function filterEntriesForList({
       if (normalizeSearchText(entry.activity) !== normalizedActivityFilter) return false;
     }
 
+    if (!entryMatchesTagFilter(entry, tagFilter, tagPhaseFilter)) {
+      return false;
+    }
+
     if (normalizedQuery) {
       const catPath = entry.categoryId ? formatCategoryPath(safeCategories, entry.categoryId) : 'sans categorie';
+      const tagsSummary = formatEntryTagsSummary(entry, tags);
       const haystack = normalizeSearchText([
         entry.activity,
         entry.date,
@@ -540,6 +556,7 @@ export function filterEntriesForList({
         entry.startContent,
         entry.endContent,
         catPath,
+        tagsSummary,
       ].filter(Boolean).join(' '));
       if (!haystack.includes(normalizedQuery)) return false;
     }

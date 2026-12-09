@@ -71,6 +71,13 @@ import {
   normalizeUiState,
   mergeUiState,
 } from './ui-state.js';
+import {
+  TAG_PHASES,
+  deleteTagFromList,
+  normalizeEntryTagRefs,
+  normalizeTagsList,
+  upsertTagInList,
+} from './tags.js';
 
 export const ACTION_TYPES = Object.freeze({
   SET_TAB: 'SET_TAB',
@@ -113,6 +120,12 @@ export const ACTION_TYPES = Object.freeze({
   SET_CATEGORIES: 'SET_CATEGORIES',
   MERGE_CATEGORIES: 'MERGE_CATEGORIES',
   MERGE_ACTIVITIES: 'MERGE_ACTIVITIES',
+  SAVE_TAG: 'SAVE_TAG',
+  DELETE_TAG: 'DELETE_TAG',
+  UPDATE_ENTRY_TAGS: 'UPDATE_ENTRY_TAGS',
+  UPDATE_ACTIVE_TIMER_TAGS: 'UPDATE_ACTIVE_TIMER_TAGS',
+  UPDATE_PAUSED_TIMER_TAGS: 'UPDATE_PAUSED_TIMER_TAGS',
+  UPDATE_ASYNC_TIMER_TAGS: 'UPDATE_ASYNC_TIMER_TAGS',
   SAVE_TEMPLATE: 'SAVE_TEMPLATE',
   DELETE_TEMPLATE: 'DELETE_TEMPLATE',
   START_TEMPLATE_RUN: 'START_TEMPLATE_RUN',
@@ -226,6 +239,7 @@ export function appReducer(state, action) {
         content,
         startContent,
         endContent,
+        tags = [],
         pauseCurrent = false,
         stopCurrent = false,
         confirmedAbandon = false,
@@ -271,6 +285,7 @@ export function appReducer(state, action) {
         content: resolvedContent,
         startContent: resolvedStartContent,
         endContent: resolvedEndContent,
+        tags: normalizeEntryTagRefs(tags, { defaultPhase: TAG_PHASES.AVANT }),
       });
 
       let nextEntries = state.entries;
@@ -302,6 +317,7 @@ export function appReducer(state, action) {
           content: prevTimer.content ?? '',
           startContent: prevTimer.startContent ?? '',
           endContent: prevTimer.endContent ?? '',
+          tags: normalizeEntryTagRefs(prevTimer.tags, { defaultPhase: TAG_PHASES.PENDANT }),
         });
         nextEntries = [recordedEntry, ...state.entries];
         nextActivities = updateActivityUsage(
@@ -363,6 +379,7 @@ export function appReducer(state, action) {
         content: action.payload?.content ?? t.content ?? '',
         startContent: action.payload?.startContent ?? t.startContent ?? '',
         endContent: action.payload?.endContent ?? t.endContent ?? '',
+        tags: normalizeEntryTagRefs(action.payload?.tags ?? t.tags, { defaultPhase: TAG_PHASES.PENDANT }),
       });
 
       // Update or record the activity usage metadata
@@ -490,6 +507,7 @@ export function appReducer(state, action) {
         content: target.content || '',
         startContent: target.startContent || '',
         endContent: target.endContent || '',
+        tags: normalizeEntryTagRefs(target.tags, { defaultPhase: TAG_PHASES.PENDANT }),
       });
       const nextActivities = updateActivityUsage(
         state.activities,
@@ -545,6 +563,7 @@ export function appReducer(state, action) {
         content,
         startContent,
         endContent,
+        tags = [],
       } = action.payload || {};
       const savedMatch = findSavedActivityMatch(state.activities, { label: activity, categoryId });
       const resolvedContent = typeof content === 'string'
@@ -572,6 +591,7 @@ export function appReducer(state, action) {
         content: resolvedContent,
         startContent: resolvedStartContent,
         endContent: resolvedEndContent,
+        tags: normalizeEntryTagRefs(tags, { defaultPhase: TAG_PHASES.AVANT }),
       });
 
       return {
@@ -983,6 +1003,118 @@ export function appReducer(state, action) {
       };
     }
 
+    case ACTION_TYPES.SAVE_TAG: {
+      const nextTags = upsertTagInList(state.tags || [], action.payload || {});
+      return {
+        ...state,
+        tags: nextTags,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.DELETE_TAG: {
+      const tagId = action.payload;
+      const target = (state.tags || []).find(t => t?.id === tagId);
+      if (!target) return state;
+
+      const removedEntryTagRefs = {};
+      const nextEntries = (state.entries || []).map((entry) => {
+        const refs = normalizeEntryTagRefs(entry?.tags);
+        const matching = refs.filter(r => r.tagId === tagId);
+        if (!matching.length) return entry;
+        removedEntryTagRefs[entry.id] = matching;
+        const kept = refs.filter(r => r.tagId !== tagId);
+        if (kept.length > 0) return { ...entry, tags: kept };
+        const { tags: _removed, ...rest } = entry;
+        return rest;
+      });
+
+      const stripTimerTag = (t) => {
+        if (!t || !Array.isArray(t.tags)) return t;
+        const kept = normalizeEntryTagRefs(t.tags, { defaultPhase: TAG_PHASES.PENDANT }).filter(r => r.tagId !== tagId);
+        return createTimerState({ ...t, tags: kept });
+      };
+
+      const record = createTrashRecord({
+        kind: TRASH_ITEM_KINDS.TAG,
+        item: target,
+        related: { removedEntryTagRefs },
+      });
+
+      return {
+        ...state,
+        tags: deleteTagFromList(state.tags || [], tagId),
+        entries: nextEntries,
+        activeTimer: state.activeTimer ? stripTimerTag(state.activeTimer) : null,
+        pausedTimers: Array.isArray(state.pausedTimers) ? state.pausedTimers.map(stripTimerTag).filter(Boolean) : [],
+        activeAsyncTimers: Array.isArray(state.activeAsyncTimers)
+          ? state.activeAsyncTimers.map((t) => {
+              if (!t || !Array.isArray(t.tags)) return t;
+              const kept = normalizeEntryTagRefs(t.tags, { defaultPhase: TAG_PHASES.PENDANT }).filter(r => r.tagId !== tagId);
+              if (kept.length > 0) return { ...t, tags: kept };
+              const { tags: _removed, ...rest } = t;
+              return rest;
+            })
+          : [],
+        deletedItems: record ? pushTrashRecord(state.deletedItems, record) : (state.deletedItems || []),
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.UPDATE_ENTRY_TAGS: {
+      const { entryId, tags = [] } = action.payload || {};
+      if (!entryId) return state;
+      const nextTags = normalizeEntryTagRefs(tags, { defaultPhase: TAG_PHASES.APRES });
+      let changed = false;
+      const nextEntries = (state.entries || []).map((entry) => {
+        if (entry?.id !== entryId) return entry;
+        changed = true;
+        return createTimeEntry({ ...entry, tags: nextTags });
+      });
+      return changed ? { ...state, entries: nextEntries, error: null } : state;
+    }
+
+    case ACTION_TYPES.UPDATE_ACTIVE_TIMER_TAGS: {
+      if (!state.activeTimer) return state;
+      const nextTags = normalizeEntryTagRefs(action.payload?.tags ?? action.payload, { defaultPhase: TAG_PHASES.PENDANT });
+      return {
+        ...state,
+        activeTimer: createTimerState({ ...state.activeTimer, tags: nextTags }),
+        timerUpdatedAt: Date.now(),
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.UPDATE_PAUSED_TIMER_TAGS: {
+      const { timerId, tags = [] } = action.payload || {};
+      if (!timerId) return state;
+      const nextTags = normalizeEntryTagRefs(tags, { defaultPhase: TAG_PHASES.PENDANT });
+      const nextPaused = (state.pausedTimers || []).map((t) => (
+        t?.id === timerId ? createTimerState({ ...t, tags: nextTags }) : t
+      ));
+      return {
+        ...state,
+        pausedTimers: nextPaused,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.UPDATE_ASYNC_TIMER_TAGS: {
+      const { timerId, tags = [] } = action.payload || {};
+      if (!timerId) return state;
+      const nextTags = normalizeEntryTagRefs(tags, { defaultPhase: TAG_PHASES.PENDANT });
+      const nextAsync = (state.activeAsyncTimers || []).map((t) => {
+        if (t?.id !== timerId) return t;
+        const { tags: _old, ...rest } = t;
+        return nextTags.length > 0 ? { ...rest, tags: nextTags } : rest;
+      });
+      return {
+        ...state,
+        activeAsyncTimers: nextAsync,
+        error: null,
+      };
+    }
+
     case ACTION_TYPES.SAVE_TEMPLATE: {
       const result = saveActivityTemplate(
         state.activityTemplates || [],
@@ -1079,6 +1211,7 @@ export function appReducer(state, action) {
           content: t.content || '',
           startContent: t.startContent || '',
           endContent: t.endContent || '',
+          tags: normalizeEntryTagRefs(t.tags, { defaultPhase: TAG_PHASES.PENDANT }),
         });
         nextEntries = [entry, ...state.entries];
         nextActivities = updateActivityUsage(state.activities, t.activity, t.categoryId, durationMinutes);
@@ -1321,12 +1454,13 @@ export function appReducer(state, action) {
       };
 
     case ACTION_TYPES.RESTORE_DATA: {
-      const { entries, activities, categories, activityTemplates } = action.payload;
+      const { entries, activities, categories, tags, activityTemplates } = action.payload;
       return {
         ...state,
         entries: Array.isArray(entries) ? entries : state.entries,
         activities: Array.isArray(activities) ? activities : state.activities,
         categories: Array.isArray(categories) ? categories : state.categories,
+        tags: Array.isArray(tags) ? normalizeTagsList(tags) : state.tags,
         activityTemplates: Array.isArray(activityTemplates) ? activityTemplates : state.activityTemplates,
         editingEntryId: null,
         modal: null,
@@ -1340,6 +1474,7 @@ export function appReducer(state, action) {
         entries: [],
         activities: [],
         categories: DEFAULT_CATEGORIES.map(c => ({ ...c })),
+        tags: [],
         activityTemplates: [],
         deletedItems: [],
         activeTemplateRun: null,
@@ -1476,6 +1611,12 @@ const UNDOABLE_ACTION_LABELS = Object.freeze({
   [ACTION_TYPES.SET_CATEGORIES]: 'Modification des catégories',
   [ACTION_TYPES.MERGE_CATEGORIES]: 'Fusion de catégories',
   [ACTION_TYPES.MERGE_ACTIVITIES]: 'Fusion d’activités',
+  [ACTION_TYPES.SAVE_TAG]: 'Enregistrement d’étiquette',
+  [ACTION_TYPES.DELETE_TAG]: 'Suppression d’étiquette',
+  [ACTION_TYPES.UPDATE_ENTRY_TAGS]: 'Étiquettes de session',
+  [ACTION_TYPES.UPDATE_ACTIVE_TIMER_TAGS]: 'Étiquettes du chrono',
+  [ACTION_TYPES.UPDATE_PAUSED_TIMER_TAGS]: 'Étiquettes du chrono en pause',
+  [ACTION_TYPES.UPDATE_ASYNC_TIMER_TAGS]: 'Étiquettes d’activité parallèle',
   [ACTION_TYPES.SAVE_TEMPLATE]: 'Enregistrement de gabarit',
   [ACTION_TYPES.DELETE_TEMPLATE]: 'Suppression de gabarit',
   [ACTION_TYPES.START_TEMPLATE_RUN]: 'Lancement de gabarit',
@@ -1516,6 +1657,7 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
     entries: [],
     activities: [],
     categories: [...DEFAULT_CATEGORIES],
+    tags: [],
     activityTemplates: [],
     deletedItems: [],
     activeTemplateRun: null,
@@ -1562,6 +1704,7 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
       prevState.entries !== nextState.entries ||
       prevState.activities !== nextState.activities ||
       prevState.categories !== nextState.categories ||
+      prevState.tags !== nextState.tags ||
       prevState.activityTemplates !== nextState.activityTemplates ||
       prevState.deletedItems !== nextState.deletedItems ||
       prevState.activeTemplateRun !== nextState.activeTemplateRun ||
@@ -1775,6 +1918,24 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
       },
       mergeActivities({ source, target }) {
         return dispatch({ type: ACTION_TYPES.MERGE_ACTIVITIES, payload: { source, target } });
+      },
+      saveTag(tagPayload) {
+        return dispatch({ type: ACTION_TYPES.SAVE_TAG, payload: tagPayload });
+      },
+      deleteTag(tagId) {
+        return dispatch({ type: ACTION_TYPES.DELETE_TAG, payload: tagId });
+      },
+      updateEntryTags(entryId, tags) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_ENTRY_TAGS, payload: { entryId, tags } });
+      },
+      updateActiveTimerTags(tags) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_ACTIVE_TIMER_TAGS, payload: { tags } });
+      },
+      updatePausedTimerTags(timerId, tags) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_PAUSED_TIMER_TAGS, payload: { timerId, tags } });
+      },
+      updateAsyncTimerTags(timerId, tags) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_ASYNC_TIMER_TAGS, payload: { timerId, tags } });
       },
       saveTemplate(payload) {
         return dispatch({ type: ACTION_TYPES.SAVE_TEMPLATE, payload });

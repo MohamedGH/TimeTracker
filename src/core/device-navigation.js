@@ -43,6 +43,12 @@ export const WIDGET_PAGES = Object.freeze([
     description: 'Toutes les activités (enregistrées et historique) avec filtres, textes et fusion',
   },
   {
+    id: 'tags',
+    label: 'Étiquettes & Phases',
+    shortLabel: 'Étiquettes',
+    description: 'Créer des étiquettes, les associer avant, pendant ou après et suivre leurs statistiques',
+  },
+  {
     id: 'entries',
     label: 'Dernières entrées',
     shortLabel: 'Entrées',

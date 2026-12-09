@@ -3,10 +3,12 @@ import {
   MAX_IMPORT_ITEMS,
   MAX_IMPORT_CATEGORIES,
   MAX_IMPORT_TEMPLATES,
+  MAX_IMPORT_TAGS,
   hasSafeObjectStructure,
   validateImportData,
 } from './validation.js';
 import { migrateBackupToCategoryTree } from './category-migration.js';
+import { formatEntryTagsSummary, normalizeTagsList } from './tags.js';
 
 export const VALID_EXPORT_FORMATS = Object.freeze(['json', 'csv']);
 export const VALID_EXPORT_DESTINATIONS = Object.freeze([
@@ -23,6 +25,7 @@ export function buildExportPayload({
   categories = [],
   customCategories = [],
   subCategories = [],
+  tags = [],
   activityTemplates = [],
 }) {
   const canonicalCategories = categories.length ? categories : [...customCategories, ...subCategories];
@@ -32,6 +35,7 @@ export function buildExportPayload({
     entries: entries.map(({ cat: _cat, sub: _sub, ...entry }) => ({ ...entry, categoryId: entry.categoryId ?? null })),
     savedActivities: savedActivities.map(({ cat: _cat, sub: _sub, subCategoryId: _subCategoryId, ...activity }) => ({ ...activity, categoryId: activity.categoryId ?? null })),
     categories: canonicalCategories,
+    tags: normalizeTagsList(tags),
     activityTemplates: Array.isArray(activityTemplates) ? activityTemplates : [],
   };
 }
@@ -83,6 +87,7 @@ export function parseImportPayload(raw) {
   assertPreMigrationArraySafe(parsed.categories, 'categories', MAX_IMPORT_CATEGORIES);
   assertPreMigrationArraySafe(parsed.customCategories, 'customCategories', MAX_IMPORT_CATEGORIES);
   assertPreMigrationArraySafe(parsed.subCategories, 'subCategories', MAX_IMPORT_CATEGORIES);
+  assertPreMigrationArraySafe(parsed.tags, 'tags', MAX_IMPORT_TAGS);
   assertPreMigrationArraySafe(parsed.entries, 'entries', MAX_IMPORT_ITEMS);
   assertPreMigrationArraySafe(parsed.savedActivities, 'savedActivities', MAX_IMPORT_ITEMS);
   assertPreMigrationArraySafe(parsed.activities, 'activities', MAX_IMPORT_ITEMS);
@@ -98,6 +103,9 @@ export function parseImportPayload(raw) {
       ? { ...parsed, activityTemplates: normalizedTemplatesSource }
       : parsed
   );
+  if (parsed.tags !== undefined && migrated.tags === undefined) {
+    migrated.tags = parsed.tags;
+  }
   return validateImportData(migrated);
 }
 
@@ -129,16 +137,18 @@ export function escapeCsvCell(value) {
   return neutralized;
 }
 
-export function buildExportCsv({ entries = [], categories = [] } = {}) {
+export function buildExportCsv({ entries = [], categories = [], tags = [] } = {}) {
   const catMap = new Map();
   for (const cat of (Array.isArray(categories) ? categories : [])) {
     if (cat?.id) catMap.set(cat.id, cat.label || cat.id);
   }
-  const header = ['Date', 'Début', 'Fin', 'Durée (min)', 'Activité', 'Catégorie', 'En parallèle', 'Source', 'Note'];
+  const safeTags = normalizeTagsList(tags);
+  const header = ['Date', 'Début', 'Fin', 'Durée (min)', 'Activité', 'Catégorie', 'Étiquettes', 'En parallèle', 'Source', 'Note'];
   const rows = [header.map(escapeCsvCell).join(',')];
   for (const entry of (Array.isArray(entries) ? entries : [])) {
     if (!entry) continue;
     const catLabel = entry.categoryId ? (catMap.get(entry.categoryId) || entry.categoryId) : 'Sans catégorie';
+    const tagsLabel = formatEntryTagsSummary(entry, safeTags);
     const source = entry.appUsage
       ? 'Temps actif app'
       : entry.viaTimer === true
@@ -151,6 +161,7 @@ export function buildExportCsv({ entries = [], categories = [] } = {}) {
       Number.isFinite(Number(entry.mins)) ? String(Math.round(Number(entry.mins))) : '0',
       entry.activity || '',
       catLabel,
+      tagsLabel,
       entry.isAsync ? (entry.parallelWith ? `Oui (${entry.parallelWith})` : 'Oui') : 'Non',
       source,
       entry.content || '',

@@ -30,10 +30,13 @@ export async function renderCharts({
   customRange = null,
   globalCategoryFilter = 'all',
   globalActivityFilter = 'all',
+  globalTagFilter = 'all',
+  globalTagPhaseFilter = 'all',
   globalTimeFilter = 'all',
   globalTimeToleranceMins = 30,
   categories: suppliedCategories = null,
   activities: suppliedActivities = null,
+  tags: suppliedTags = null,
   activeTimer = null,
   activeAsyncTimers = [],
   pausedTimers = [],
@@ -59,6 +62,9 @@ export async function renderCharts({
   const categories = Array.isArray(suppliedCategories) && suppliedCategories.length
     ? suppliedCategories
     : mergeCategories(await getValue(STORAGE_KEYS.categories, []));
+  const tags = Array.isArray(suppliedTags)
+    ? suppliedTags
+    : await getValue(STORAGE_KEYS.tags, []);
 
   if (Array.isArray(customCharts) && customCharts.length > 0) {
     const sourceEntries = Array.isArray(allEntries) ? allEntries : entries;
@@ -71,6 +77,12 @@ export async function renderCharts({
       const resolvedActivityFilter = widget.activityFilter && widget.activityFilter !== 'global'
         ? widget.activityFilter
         : globalActivityFilter;
+      const resolvedTagFilter = widget.tagFilter && widget.tagFilter !== 'global'
+        ? widget.tagFilter
+        : globalTagFilter;
+      const resolvedTagPhaseFilter = widget.tagPhaseFilter && widget.tagPhaseFilter !== 'global'
+        ? widget.tagPhaseFilter
+        : globalTagPhaseFilter;
       const resolvedTimeFilter = widget.timeFilter && widget.timeFilter !== 'global'
         ? widget.timeFilter
         : globalTimeFilter;
@@ -88,11 +100,14 @@ export async function renderCharts({
         const dataset = buildDailyAgendaDataset({
           entries: sourceEntries,
           categories,
+          tags,
           targetDate: agendaDate,
           period: resolvedPeriod,
           customRange: resolvedRange,
           categoryFilter: resolvedFilter,
           activityFilter: resolvedActivityFilter,
+          tagFilter: resolvedTagFilter,
+          tagPhaseFilter: resolvedTagPhaseFilter,
           timeFilter: resolvedTimeFilter,
           timeToleranceMins: resolvedTimeToleranceMins,
           metric: widget.metric,
@@ -113,6 +128,7 @@ export async function renderCharts({
       const dataset = buildCustomDashboardDataset({
         entries: sourceEntries,
         categories,
+        tags,
         dataSource: widget.dataSource,
         chartType: widget.chartType,
         metric: widget.metric,
@@ -120,6 +136,8 @@ export async function renderCharts({
         customRange: resolvedRange,
         categoryFilter: resolvedFilter,
         activityFilter: resolvedActivityFilter,
+        tagFilter: resolvedTagFilter,
+        tagPhaseFilter: resolvedTagPhaseFilter,
         timeFilter: resolvedTimeFilter,
         timeToleranceMins: resolvedTimeToleranceMins,
         timeGrain: widget.timeGrain || 'day',

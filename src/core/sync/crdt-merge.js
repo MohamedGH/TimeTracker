@@ -11,9 +11,11 @@ import {
   MAX_IMPORT_CATEGORIES,
   MAX_IMPORT_ITEMS,
   MAX_IMPORT_TEMPLATES,
+  MAX_IMPORT_TAGS,
   hasSafeObjectStructure,
 } from '../validation.js';
 import { ENTRY_KINDS } from '../entry-provenance.js';
+import { normalizeTagsList } from '../tags.js';
 
 export const SYNC_FORMAT = 'timetracker-sync-v1';
 
@@ -22,6 +24,7 @@ export function emptyTombstones() {
     entries: {},
     activities: {},
     categories: {},
+    tags: {},
     templates: {},
   };
 }
@@ -41,6 +44,7 @@ export function normalizeTombstones(raw) {
     entries: cleanMap(src.entries),
     activities: cleanMap(src.activities),
     categories: cleanMap(src.categories),
+    tags: cleanMap(src.tags),
     templates: cleanMap(src.templates),
   };
 }
@@ -285,15 +289,25 @@ export function mergeSyncPayloads(localPayload, remotePayload) {
     }))
     .sort((a, b) => getItemTimestamp(b) - getItemTimestamp(a));
 
+  const tagMerge = mergeCollectionLww(
+    localPayload?.tags || [],
+    remotePayload?.tags || [],
+    localT.tags,
+    remoteT.tags
+  );
+  const repairedTags = normalizeTagsList(tagMerge.items);
+
   return {
     entries: repairedEntries,
     activities: repairedActivities,
     categories: repairedCategories,
+    tags: repairedTags,
     templates: repairedTemplates,
     tombstones: {
       entries: entryMerge.tombstones,
       activities: actMerge.tombstones,
       categories: catMerge.tombstones,
+      tags: tagMerge.tombstones,
       templates: tplMerge.tombstones,
     },
   };
@@ -304,6 +318,7 @@ export function serializeSyncPayload({
   activities = [],
   savedActivities = [],
   categories = [],
+  tags = [],
   templates = [],
   activityTemplates = [],
   tombstones = emptyTombstones(),
@@ -320,6 +335,7 @@ export function serializeSyncPayload({
     entries: entries.map(e => stampItem({ ...e, categoryId: e.categoryId ?? null })),
     savedActivities: actList.map(a => stampItem({ ...a, categoryId: a.categoryId ?? null })),
     categories: categories.map(c => stampItem({ ...c, parentId: c.parentId ?? null })),
+    tags: normalizeTagsList(tags).map(t => stampItem({ ...t })),
     templates: tplList.map(t => stampItem({ ...t })),
     tombstones: normalizeTombstones(tombstones),
   };
@@ -380,6 +396,12 @@ function isValidSyncTemplateShape(tpl) {
   return true;
 }
 
+function isValidSyncTagShape(tag) {
+  if (tag.label !== undefined && (typeof tag.label !== 'string' || tag.label.length > 200)) return false;
+  if (tag.color !== undefined && tag.color !== null && (typeof tag.color !== 'string' || tag.color.length > 50)) return false;
+  return true;
+}
+
 export function parseSyncPayload(raw) {
   let parsed = raw;
   if (typeof raw === 'string') {
@@ -405,6 +427,7 @@ export function parseSyncPayload(raw) {
   const entries = assertSyncItemsValid(parsed.entries, 'entries', MAX_IMPORT_ITEMS, isValidSyncEntryShape);
   const activities = assertSyncItemsValid(rawActivities, 'activities', MAX_IMPORT_ITEMS);
   const categories = assertSyncItemsValid(parsed.categories, 'categories', MAX_IMPORT_CATEGORIES, isValidSyncCategoryShape);
+  const tags = assertSyncItemsValid(parsed.tags, 'tags', MAX_IMPORT_TAGS, isValidSyncTagShape);
   const templates = assertSyncItemsValid(rawTemplates, 'templates', MAX_IMPORT_TEMPLATES, isValidSyncTemplateShape);
 
   return {
@@ -414,6 +437,7 @@ export function parseSyncPayload(raw) {
     entries,
     activities,
     categories,
+    tags,
     templates,
     tombstones: normalizeTombstones(parsed.tombstones),
   };

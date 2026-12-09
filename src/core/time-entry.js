@@ -6,6 +6,7 @@ import {
   normalizeNavigationContext,
   normalizeProvenance,
 } from './entry-provenance.js';
+import { isValidEntryTagsField, normalizeEntryTagRefs } from './tags.js';
 
 function computeDurationWithEndDate(date, start, endDate, end) {
   if (
@@ -67,6 +68,7 @@ export function createTimeEntry({
   content,
   startContent,
   endContent,
+  tags,
   updatedAt,
 } = {}) {
   const duration = Number.isFinite(mins)
@@ -114,6 +116,7 @@ export function createTimeEntry({
     defaultSource: appUsage === true ? 'app_usage' : (provenance?.source || undefined),
   });
   const resolvedNavContext = normalizeNavigationContext(navigationContext);
+  const resolvedTags = normalizeEntryTagRefs(tags);
 
   return {
     id,
@@ -141,6 +144,7 @@ export function createTimeEntry({
     ...(resolvedContent ? { content: resolvedContent } : {}),
     ...(resolvedStartContent ? { startContent: resolvedStartContent } : {}),
     ...(resolvedEndContent ? { endContent: resolvedEndContent } : {}),
+    ...(resolvedTags.length > 0 ? { tags: resolvedTags } : {}),
     ...(Number.isFinite(Number(updatedAt)) && Number(updatedAt) > 0 ? { updatedAt: Number(updatedAt) } : {}),
   };
 }
@@ -181,6 +185,7 @@ export function isTimeEntry(value) {
     (value.pausedMs === undefined || value.pausedMs === null || (Number.isFinite(Number(value.pausedMs)) && Number(value.pausedMs) >= 0)) &&
     (value.content === undefined || value.content === null || typeof value.content === 'string') &&
     (value.startContent === undefined || value.startContent === null || typeof value.startContent === 'string') &&
-    (value.endContent === undefined || value.endContent === null || typeof value.endContent === 'string'),
+    (value.endContent === undefined || value.endContent === null || typeof value.endContent === 'string') &&
+    isValidEntryTagsField(value.tags),
   );
 }
