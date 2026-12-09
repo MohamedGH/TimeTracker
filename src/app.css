@@ -7281,6 +7281,16 @@ canvas {
   gap: 6px;
 }
 
+.entry-split-suggestions .activity-suggestions {
+  margin-top: 2px;
+}
+
+.activity-suggestions-fallback-hint {
+  flex: 1 0 100%;
+  margin: 2px 0 0;
+  font-size: 11.5px;
+}
+
 .entry-split-suggestions-label {
   font-size: 12px;
 }
@@ -7316,7 +7326,10 @@ canvas {
 }
 
 @media (max-width: 520px) {
-  .entry-split-datetime-row,
+  .entry-split-datetime-row {
+    gap: 8px;
+  }
+
   .entry-split-part-fields {
     grid-template-columns: 1fr;
   }
@@ -7336,11 +7349,19 @@ canvas {
 
 .timer-adjust-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  margin-bottom: 12px;
+  justify-content: safe center;
+  gap: 5px;
+  margin-bottom: 10px;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.timer-adjust-row::-webkit-scrollbar {
+  display: none;
 }
 
 .timer-adjust-label {
@@ -7348,16 +7369,35 @@ canvas {
   font-weight: 600;
   color: var(--ink-soft);
   margin-right: 2px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .timer-adjust-btn {
   width: auto;
-  min-height: 36px;
+  min-height: 32px;
   margin: 0;
-  padding: 6px 10px;
-  font-size: 12px;
+  padding: 5px 8px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 960px) {
+  .timer-adjust-row {
+    gap: 4px;
+  }
+
+  .timer-adjust-label {
+    font-size: 11px;
+  }
+
+  .timer-adjust-btn {
+    min-height: 30px;
+    padding: 4px 6px;
+    font-size: 11px;
+  }
 }
 
 .timer-delay-bar {
@@ -8813,6 +8853,13 @@ canvas {
 
 .manual-schedule-grid .field {
   min-width: 0;
+  margin-bottom: 2px;
+}
+
+.manual-schedule-grid .field input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .manual-schedule-grid input.is-computed-field {
@@ -8926,7 +8973,13 @@ canvas {
 
 @media (max-width: 520px) {
   .manual-schedule-grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .manual-schedule-grid .field input {
+    padding: 8px 6px;
+    font-size: 13px;
   }
 
   .manual-duration-presets {
@@ -10620,17 +10673,18 @@ html.is-keyboard-open .activity-suggestions,
 }
 
 .timer-end-time-input {
-  height: 28px;
-  padding: 2px 7px;
+  height: 30px;
+  padding: 2px 6px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--paper-card);
   color: var(--ink);
   font-family: 'JetBrains Mono', monospace;
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: 11.5px;
   width: auto;
-  min-width: 84px;
+  min-width: 74px;
+  flex-shrink: 0;
 }
 
 .timer-end-time-input:focus {

@@ -5858,7 +5858,7 @@ export function createUI({
     const end = input('Fin', 'time', initialEnd, true, 'end');
 
     const row = node('div', 'row manual-schedule-grid');
-    row.append(date.wrap, start.wrap, endDate.wrap, end.wrap);
+    row.append(date.wrap, endDate.wrap, start.wrap, end.wrap);
     manualFieldsWrap.appendChild(row);
 
     // Duration & bidirectional calculation panel

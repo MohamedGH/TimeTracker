@@ -79,6 +79,7 @@ export function installCategorySelectors(root) {
     const currentPath = () => pathForId(select.value);
     const collapsedLevels = new Set();
     let isTreeTrailCollapsed = false;
+    let isInternalDispatch = false;
 
     function renderChain(targetPath = currentPath()) {
       container.replaceChildren();
@@ -159,8 +160,10 @@ export function installCategorySelectors(root) {
           const path = fields.slice(0, index + 1).map(fieldSelect => fieldSelect.value).filter(Boolean);
           const id = idForPath(path);
 
+          isInternalDispatch = true;
           select.value = id;
           select.dispatchEvent(new Event('change', { bubbles: true }));
+          isInternalDispatch = false;
           renderChain(path);
         });
 
@@ -219,8 +222,10 @@ export function installCategorySelectors(root) {
               e.preventDefault();
               const subPath = parentPath.slice(0, idx + 1);
               const id = idForPath(subPath);
+              isInternalDispatch = true;
               select.value = id;
               select.dispatchEvent(new Event('change', { bubbles: true }));
+              isInternalDispatch = false;
               renderChain(subPath);
             };
             nodesWrap.appendChild(pill);
@@ -232,6 +237,11 @@ export function installCategorySelectors(root) {
         container.appendChild(trail);
       }
     }
+
+    select.addEventListener('change', () => {
+      if (isInternalDispatch) return;
+      renderChain(pathForId(select.value));
+    });
 
     renderChain();
   }

@@ -172,7 +172,9 @@ export function renderEntrySplitModal({
   firstCatField.append(firstCatLabel, firstCatSelect);
 
   part1Fields.append(firstActField, firstCatField);
-  part1Group.append(part1Header, part1Fields);
+  const part1SuggestionsWrap = el('div', 'entry-split-suggestions');
+  part1SuggestionsWrap.dataset.splitSuggestionsPart = '1';
+  part1Group.append(part1Header, part1Fields, part1SuggestionsWrap);
   form.appendChild(part1Group);
 
   // Part 2 editable block
@@ -205,24 +207,38 @@ export function renderEntrySplitModal({
   secondCatField.append(secondCatLabel, secondCatSelect);
 
   part2Fields.append(secondActField, secondCatField);
-  part2Group.append(part2Header, part2Fields);
+  const part2SuggestionsWrap = el('div', 'entry-split-suggestions');
+  part2SuggestionsWrap.dataset.splitSuggestionsPart = '2';
+  part2Group.append(part2Header, part2Fields, part2SuggestionsWrap);
   form.appendChild(part2Group);
 
-  // Attach interactive activity suggestions directly underneath both inputs
+  let isProgrammaticFirstCat = false;
+  let isProgrammaticSecondCat = false;
+
+  // Attach interactive activity suggestions filtered by input text + selected category
   attachActivitySuggestionsToInput({
     input: firstActInput,
     categorySelect: firstCatSelect,
     categories: safeCategories,
     activities: safeActivities,
     entries: safeEntries,
-    onSelect: (name) => {
+    container: part1SuggestionsWrap,
+    canAutoSetCategory: () => !firstCategoryManuallyChanged,
+    onProgrammaticCategoryChange: (catId) => {
+      isProgrammaticFirstCat = true;
+      firstCategoryId = catId || null;
+    },
+    onSelect: (name, item) => {
       firstActivity = name;
       localError = null;
-      if (!firstCategoryManuallyChanged) {
-        const usualCat = getUsualCategoryForActivity(name, safeEntries, safeActivities);
-        if (usualCat && safeCategories.some(c => c.id === usualCat)) {
+      if (item && !firstCategoryManuallyChanged) {
+        const usualCat = item.categoryId || getUsualCategoryForActivity(name, safeEntries, safeActivities);
+        if (usualCat && safeCategories.some(c => c.id === usualCat) && firstCatSelect.value !== usualCat) {
+          isProgrammaticFirstCat = true;
           firstCategoryId = usualCat;
           firstCatSelect.value = usualCat;
+          firstCatSelect.dispatchEvent(new Event('change', { bubbles: true }));
+          isProgrammaticFirstCat = false;
         }
       }
       updatePreview();
@@ -235,14 +251,23 @@ export function renderEntrySplitModal({
     categories: safeCategories,
     activities: safeActivities,
     entries: safeEntries,
-    onSelect: (name) => {
+    container: part2SuggestionsWrap,
+    canAutoSetCategory: () => !secondCategoryManuallyChanged,
+    onProgrammaticCategoryChange: (catId) => {
+      isProgrammaticSecondCat = true;
+      secondCategoryId = catId || null;
+    },
+    onSelect: (name, item) => {
       secondActivity = name;
       localError = null;
-      if (!secondCategoryManuallyChanged) {
-        const usualCat = getUsualCategoryForActivity(name, safeEntries, safeActivities);
-        if (usualCat && safeCategories.some(c => c.id === usualCat)) {
+      if (item && !secondCategoryManuallyChanged) {
+        const usualCat = item.categoryId || getUsualCategoryForActivity(name, safeEntries, safeActivities);
+        if (usualCat && safeCategories.some(c => c.id === usualCat) && secondCatSelect.value !== usualCat) {
+          isProgrammaticSecondCat = true;
           secondCategoryId = usualCat;
           secondCatSelect.value = usualCat;
+          secondCatSelect.dispatchEvent(new Event('change', { bubbles: true }));
+          isProgrammaticSecondCat = false;
         }
       }
       updatePreview();
@@ -348,7 +373,11 @@ export function renderEntrySplitModal({
   };
 
   firstCatSelect.onchange = () => {
-    firstCategoryManuallyChanged = true;
+    if (isProgrammaticFirstCat) {
+      isProgrammaticFirstCat = false;
+    } else {
+      firstCategoryManuallyChanged = Boolean(firstCatSelect.value);
+    }
     firstCategoryId = firstCatSelect.value || null;
     localError = null;
     updatePreview();
@@ -361,7 +390,11 @@ export function renderEntrySplitModal({
   };
 
   secondCatSelect.onchange = () => {
-    secondCategoryManuallyChanged = true;
+    if (isProgrammaticSecondCat) {
+      isProgrammaticSecondCat = false;
+    } else {
+      secondCategoryManuallyChanged = Boolean(secondCatSelect.value);
+    }
     secondCategoryId = secondCatSelect.value || null;
     localError = null;
     updatePreview();

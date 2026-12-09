@@ -313,4 +313,110 @@ describe('Recorded entry splitting (entry-actions + modal + UI)', () => {
     ui.destroy();
     root.remove();
   });
+
+  it('provides live activity suggestions filtered by field text and selected categories/subcategories in both split parts', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+
+    const app = await createAppState();
+    app.state.tab = 'entries';
+    app.state.categories = [
+      { id: 'travail', label: 'Travail', color: '#3F7068', parentId: null, builtin: true },
+      { id: 'dev', label: 'Développement', color: '#4A5A75', parentId: 'travail', builtin: false },
+      { id: 'sante', label: 'Santé', color: '#5C7A5E', parentId: null, builtin: true },
+    ];
+    app.state.activities = [
+      { id: 'a1', label: 'Débogage', categoryId: 'dev', useCount: 5 },
+      { id: 'a2', label: 'Réunion équipe', categoryId: 'travail', useCount: 3 },
+      { id: 'a3', label: 'Étirements', categoryId: 'sante', useCount: 4 },
+    ];
+    app.state.entries = [
+      createTimeEntry({
+        id: 'e-split-sug',
+        activity: 'Débogage',
+        categoryId: 'dev',
+        date: '2026-11-26',
+        start: '09:00',
+        end: '10:30',
+        mins: 90,
+      }),
+      createTimeEntry({
+        id: 'e-hist-marche',
+        activity: 'Marche rapide',
+        categoryId: 'sante',
+        date: '2026-11-25',
+        start: '12:00',
+        end: '12:30',
+        mins: 30,
+      }),
+    ];
+
+    const ui = createUI({
+      root,
+      ...app,
+      authClient: { isConfigured: () => false, signOut: async () => {} },
+    });
+
+    const splitBtn = root.querySelector('[data-behavior-target="entry-split"]');
+    expect(splitBtn).toBeTruthy();
+    splitBtn.click();
+
+    await vi.waitFor(() => {
+      expect(root.querySelector('.entry-split-modal')).toBeTruthy();
+    });
+
+    const modal = root.querySelector('.entry-split-modal');
+    const part1Wrap = modal.querySelector('[data-split-suggestions-part="1"]');
+    const part2Wrap = modal.querySelector('[data-split-suggestions-part="2"]');
+    const firstInput = modal.querySelector('[data-behavior-field="entry-split-first-label"]');
+    const firstCat = modal.querySelector('[data-behavior-field="entry-split-first-category"]');
+    const secondInput = modal.querySelector('[data-behavior-field="entry-split-label"]');
+    const secondCat = modal.querySelector('[data-behavior-field="entry-split-category"]');
+
+    // Part 2 defaults to 'dev'; switching Part 2 to parent 'travail' includes both 'dev' ('Débogage') and 'travail' ('Réunion équipe')
+    secondCat.value = 'travail';
+    secondCat.dispatchEvent(new Event('change', { bubbles: true }));
+    const part2ChipsTravail = [...part2Wrap.querySelectorAll('.activity-suggestion-select')].map(b => b.dataset.suggestionName);
+    expect(part2ChipsTravail).toEqual(expect.arrayContaining(['Débogage', 'Réunion équipe']));
+    expect(part2ChipsTravail).not.toContain('Étirements');
+
+    // Typing 'reu' in Part 2 narrows strictly to 'Réunion équipe'
+    secondInput.value = 'reu';
+    secondInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const part2Filtered = [...part2Wrap.querySelectorAll('.activity-suggestion-select')].map(b => b.dataset.suggestionName);
+    expect(part2Filtered).toEqual(['Réunion équipe']);
+
+    // Typing 'marche' (belongs to 'sante') while 'travail' is selected offers cross-category fallback chip and updates category on click
+    secondInput.value = 'marche';
+    secondInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const fallbackChip = part2Wrap.querySelector('.activity-suggestion-select');
+    expect(fallbackChip).toBeTruthy();
+    expect(fallbackChip.textContent).toContain('Marche rapide (Santé)');
+    fallbackChip.click();
+    expect(secondInput.value).toBe('Marche rapide');
+    expect(secondCat.value).toBe('sante');
+
+    // Part 1: clearing text and choosing 'sante' shows Santé activities ('Étirements', 'Marche rapide')
+    firstCat.value = 'sante';
+    firstCat.dispatchEvent(new Event('change', { bubbles: true }));
+    firstInput.value = '';
+    firstInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const part1SanteChips = [...part1Wrap.querySelectorAll('.activity-suggestion-select')].map(b => b.dataset.suggestionName);
+    expect(part1SanteChips).toEqual(expect.arrayContaining(['Étirements', 'Marche rapide']));
+    expect(part1SanteChips).not.toContain('Réunion équipe');
+
+    // Selecting "Aucune catégorie" allows text filtering across all categories with category labels
+    firstCat.value = '';
+    firstCat.dispatchEvent(new Event('change', { bubbles: true }));
+    firstInput.value = 'deb';
+    firstInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const part1AllMatch = part1Wrap.querySelector('.activity-suggestion-select');
+    expect(part1AllMatch).toBeTruthy();
+    expect(part1AllMatch.textContent).toContain('Débogage');
+    expect(part1AllMatch.textContent).toContain('Travail > Développement');
+
+    ui.destroy();
+    root.remove();
+  });
 });
+
