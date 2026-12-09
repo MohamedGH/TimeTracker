@@ -10555,22 +10555,66 @@ html.is-keyboard-open .activity-suggestions,
   display: none;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 640px) {
   .single-card-deck {
     gap: 6px;
   }
 
-  .single-card-deck > .collapsible-card[data-collapsed="true"] > .collapsible-card-details > .collapsible-card-summary,
-  .single-card-deck > .today-summary-card[data-collapsed="true"] > .today-summary-toggle-btn {
-    min-height: 36px;
-    padding: 6px 10px;
-    gap: 5px;
+  .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) > .collapsible-card-details > .collapsible-card-summary,
+  .single-card-deck > .today-summary-card[data-collapsed="true"]:has(.collapsible-card-icon) > .today-summary-toggle-btn {
+    min-width: 40px;
+    min-height: 38px;
+    padding: 0 9px;
+    gap: 0;
+    justify-content: center;
   }
 
-  .single-card-deck > .collapsible-card[data-collapsed="true"] .collapsible-card-compact-label {
-    font-size: 12.5px;
-    max-width: 118px;
+  .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) .collapsible-card-summary-main {
+    gap: 0;
   }
+
+  .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) .collapsible-card-compact-label,
+  .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) .collapsible-card-badge {
+    display: none;
+  }
+
+  .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) .collapsible-card-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) .collapsible-card-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+.app-shell--mobile .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) > .collapsible-card-details > .collapsible-card-summary,
+.app-shell--mobile .single-card-deck > .today-summary-card[data-collapsed="true"]:has(.collapsible-card-icon) > .today-summary-toggle-btn {
+  min-width: 40px;
+  min-height: 38px;
+  padding: 0 9px;
+  gap: 0;
+  justify-content: center;
+}
+
+.app-shell--mobile .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) .collapsible-card-summary-main {
+  gap: 0;
+}
+
+.app-shell--mobile .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) .collapsible-card-compact-label,
+.app-shell--mobile .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) .collapsible-card-badge {
+  display: none;
+}
+
+.app-shell--mobile .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) .collapsible-card-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.app-shell--mobile .single-card-deck > .collapsible-card[data-collapsed="true"]:has(.collapsible-card-icon) .collapsible-card-icon svg {
+  width: 18px;
+  height: 18px;
 }
 
 .card-sub-details {
