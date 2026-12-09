@@ -7,7 +7,7 @@ import { addDays, formatTime, MINUTES_PER_DAY, parseTime, splitEntryByDay, today
 import { getDescendants } from './category-tree.js';
 import { normalizeSearchText } from './ui-state.js';
 import { isAppObservationEntry, partitionEntriesByKind } from './entry-provenance.js';
-import { computePauseSummary } from './timer.js';
+import { computePauseSummary, elapsedSeconds, resolveAdjustedTimerEnd } from './timer.js';
 
 
 export const PERIODS = Object.freeze({
@@ -2391,5 +2391,130 @@ export function compareWithSimilarSessions({
     baseline,
     deltas,
     summaryText,
+  };
+}
+
+/**
+ * Automatically compares a completed entry or a live running timer against
+ * yesterday at a similar hour, with fallback to the 30-day period average.
+ * Pure function.
+ */
+export function buildAutomaticSessionComparison({
+  entries = [],
+  categories = [],
+  targetEntry = null,
+  activeTimer = null,
+  refDate = today(),
+  nowTs = Date.now(),
+  timeToleranceMins = 60,
+  period = PERIODS.DAYS_30,
+  preferredMode = null,
+} = {}) {
+  let effectiveTarget = targetEntry;
+  let isLive = false;
+
+  if (!effectiveTarget && activeTimer && typeof activeTimer === 'object') {
+    isLive = true;
+    const elapsedSecs = elapsedSeconds(activeTimer, nowTs);
+    const adjustedEnd = resolveAdjustedTimerEnd(activeTimer, nowTs);
+    const pauseSummary = computePauseSummary(activeTimer.pauseHistory, {
+      pausedMs: activeTimer.pausedMs,
+      nowTs,
+      pausedAt: activeTimer.pausedAt,
+    });
+    effectiveTarget = {
+      id: '__active_timer__',
+      activity: activeTimer.activity,
+      categoryId: activeTimer.categoryId ?? activeTimer.cat ?? null,
+      date: activeTimer.date || refDate,
+      start: activeTimer.startTime,
+      end: adjustedEnd.endTime || formatTime(parseTime(activeTimer.startTime) ?? 0),
+      mins: Math.round(elapsedSecs / 60),
+      durationSecs: elapsedSecs,
+      pausedMs: pauseSummary.totalPausedMs,
+      pauseHistory: activeTimer.pauseHistory,
+    };
+  }
+
+  if (!effectiveTarget) {
+    return {
+      hasTarget: false,
+      hasComparison: false,
+      isLive: false,
+      primary: null,
+      yesterday: null,
+      periodAvg: null,
+      baselineTitle: '',
+      compactText: '',
+    };
+  }
+
+  const yesterday = compareWithSimilarSessions({
+    entries,
+    categories,
+    targetEntry: effectiveTarget,
+    mode: 'yesterday',
+    refDate,
+    timeToleranceMins,
+    matchTimeWindow: true,
+  });
+
+  const periodAvg = compareWithSimilarSessions({
+    entries,
+    categories,
+    targetEntry: effectiveTarget,
+    mode: 'periodAvg',
+    period,
+    refDate,
+    timeToleranceMins,
+    matchTimeWindow: true,
+  });
+
+  let primary = null;
+  if (preferredMode === 'periodAvg' && periodAvg.hasBaseline) {
+    primary = periodAvg;
+  } else if (preferredMode === 'yesterday' && yesterday.hasBaseline) {
+    primary = yesterday;
+  } else if (yesterday.hasBaseline && yesterday.baseline?.withinTimeWindow) {
+    primary = yesterday;
+  } else if (periodAvg.hasBaseline && periodAvg.baseline?.withinTimeWindow) {
+    primary = periodAvg;
+  } else if (yesterday.hasBaseline) {
+    primary = yesterday;
+  } else if (periodAvg.hasBaseline) {
+    primary = periodAvg;
+  }
+
+  if (!primary) {
+    return {
+      hasTarget: true,
+      hasComparison: false,
+      isLive,
+      primary: null,
+      yesterday,
+      periodAvg,
+      baselineTitle: '',
+      compactText: '',
+    };
+  }
+
+  const b = primary.baseline;
+  const d = primary.deltas;
+  const baselineTitle = primary.mode === 'yesterday'
+    ? (b.withinTimeWindow ? `Hier (${b.start}–${b.end})` : `Hier (${b.start}–${b.end}, autre heure)`)
+    : `${b.label} (${b.start}–${b.end})`;
+  const compactText = isLive
+    ? `vs ${baselineTitle} : début ${d.startLabel.toLowerCase()}, réf. ${b.formattedDuration}`
+    : `vs ${baselineTitle} : début ${d.startLabel.toLowerCase()}, fin ${d.endLabel.toLowerCase()}, durée ${d.durationLabel}`;
+
+  return {
+    hasTarget: true,
+    hasComparison: true,
+    isLive,
+    primary,
+    yesterday,
+    periodAvg,
+    baselineTitle,
+    compactText,
   };
 }

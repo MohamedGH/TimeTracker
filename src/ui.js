@@ -95,6 +95,7 @@ import {
   formatTimeFilterLabel,
   collectAvailableActivities,
   compareWithSimilarSessions,
+  buildAutomaticSessionComparison,
   formatDuration,
 } from './core/statistics.js';
 import {
@@ -496,6 +497,7 @@ export function createUI({
   let comparePeriod = '30';
   let compareToleranceMins = 60;
   let compareMatchTimeWindow = true;
+  let timerCompareMode = 'auto'; // 'auto' | 'yesterday' | 'periodAvg'
   let entriesDateFilter = 'all'; // 'all' | 'today' | '7d'
   let entriesCategoryFilter = 'all';
   let entriesActivityFilter = 'all';
@@ -2768,8 +2770,21 @@ export function createUI({
       ticker = setInterval(() => {
         const nowMs = Date.now();
         if (state.activeTimer) {
+          const liveElapsedSecs = elapsedSeconds(state.activeTimer, nowMs);
           root.querySelectorAll('[data-timer-clock]').forEach((el) => {
-            el.textContent = clock(elapsedSeconds(state.activeTimer, nowMs));
+            el.textContent = clock(liveElapsedSecs);
+          });
+          root.querySelectorAll('[data-timer-auto-compare-duration]').forEach((el) => {
+            const baselineSecs = Number(el.dataset.baselineSecs || 0);
+            const baselineFormatted = el.dataset.baselineFormatted || '';
+            if (!baselineFormatted) return;
+            const liveText = formatDuration(Math.round(liveElapsedSecs / 60), { durationSecs: liveElapsedSecs });
+            const diffSecs = liveElapsedSecs - baselineSecs;
+            const absDiff = formatDuration(Math.round(Math.abs(diffSecs) / 60), { durationSecs: Math.abs(diffSecs) });
+            const deltaSuffix = diffSecs === 0
+              ? 'Réf. atteinte'
+              : (diffSecs > 0 ? `+${absDiff} vs réf.` : `reste ${absDiff}`);
+            el.textContent = `${liveText} vs ${baselineFormatted} · ${deltaSuffix}`;
           });
         }
         const asyncList = Array.isArray(state.activeAsyncTimers) ? state.activeAsyncTimers : [];
@@ -4251,6 +4266,84 @@ export function createUI({
 
     box.append(metaRow, clockNode, startMetaEl, shiftRow, endShiftRow);
 
+    const autoCmp = buildAutomaticSessionComparison({
+      entries: state.entries,
+      categories: state.categories,
+      activeTimer: t,
+      refDate: today(),
+      nowTs: nowTsForView,
+      preferredMode: timerCompareMode === 'auto' ? null : timerCompareMode,
+    });
+    if (autoCmp.hasComparison) {
+      const cmpBox = node('div', 'timer-auto-compare-box');
+      cmpBox.dataset.timerAutoComparison = 'true';
+      const cmpHead = node('div', 'timer-auto-compare-head');
+      cmpHead.appendChild(node('span', 'timer-auto-compare-title', `⇄ Comparaison auto · ${autoCmp.baselineTitle}`));
+      if (autoCmp.yesterday?.hasBaseline && autoCmp.periodAvg?.hasBaseline) {
+        const modeSwitch = node('div', 'timer-auto-compare-modes');
+        const yBtn = document.createElement('button');
+        yBtn.type = 'button';
+        yBtn.className = `btn small ${autoCmp.primary.mode === 'yesterday' ? 'active' : 'secondary'}`;
+        yBtn.dataset.behaviorTarget = 'timer-compare-yesterday';
+        yBtn.textContent = 'Hier';
+        yBtn.onclick = () => {
+          timerCompareMode = 'yesterday';
+          rerender();
+        };
+        const pBtn = document.createElement('button');
+        pBtn.type = 'button';
+        pBtn.className = `btn small ${autoCmp.primary.mode === 'periodAvg' ? 'active' : 'secondary'}`;
+        pBtn.dataset.behaviorTarget = 'timer-compare-periodAvg';
+        pBtn.textContent = 'Moy. 30 j';
+        pBtn.onclick = () => {
+          timerCompareMode = 'periodAvg';
+          rerender();
+        };
+        modeSwitch.append(yBtn, pBtn);
+        cmpHead.appendChild(modeSwitch);
+      }
+
+      const b = autoCmp.primary.baseline;
+      const d = autoCmp.primary.deltas;
+      const cmpGrid = node('div', 'timer-auto-compare-grid');
+
+      const startItem = node('div', 'timer-auto-compare-item');
+      startItem.append(
+        node('span', 'timer-auto-compare-label', 'Début'),
+        node('span', 'timer-auto-compare-val', `${t.startTime} vs ${b.start} · ${d.startLabel}`)
+      );
+
+      const liveFormatted = formatDuration(Math.round(currentElapsed / 60), { durationSecs: currentElapsed });
+      const diffSecs = currentElapsed - b.durationSecs;
+      const absDiff = formatDuration(Math.round(Math.abs(diffSecs) / 60), { durationSecs: Math.abs(diffSecs) });
+      const durSuffix = diffSecs === 0
+        ? 'Réf. atteinte'
+        : (diffSecs > 0 ? `+${absDiff} vs réf.` : `reste ${absDiff}`);
+      const durItem = node('div', 'timer-auto-compare-item');
+      const durValEl = node('span', 'timer-auto-compare-val', `${liveFormatted} vs ${b.formattedDuration} · ${durSuffix}`);
+      durValEl.dataset.timerAutoCompareDuration = 'true';
+      durValEl.dataset.baselineSecs = String(b.durationSecs);
+      durValEl.dataset.baselineFormatted = b.formattedDuration;
+      durItem.append(
+        node('span', 'timer-auto-compare-label', 'Durée en cours'),
+        durValEl
+      );
+
+      const endItem = node('div', 'timer-auto-compare-item');
+      endItem.append(
+        node('span', 'timer-auto-compare-label', hasAdjustedEnd ? 'Fin ajustée' : 'Fin habituelle'),
+        node(
+          'span',
+          'timer-auto-compare-val',
+          hasAdjustedEnd ? `${adjustedEndInfo.endTime} vs ${b.end} · ${d.endLabel}` : b.end
+        )
+      );
+
+      cmpGrid.append(startItem, durItem, endItem);
+      cmpBox.append(cmpHead, cmpGrid);
+      box.appendChild(cmpBox);
+    }
+
     const alwaysBlock = renderTimerContentBlock('Contenu de l’activité', activeContent, 'always');
     if (alwaysBlock) box.appendChild(alwaysBlock);
     const startBlock = renderTimerContentBlock('Au début de l’activité', activeStartContent, 'start');
@@ -4587,6 +4680,30 @@ export function createUI({
 
           left.append(titleLine, metaLine);
           if (contentPreview) left.appendChild(contentPreview);
+          const groupLiveTimer = state.activeTimer
+            && String(state.activeTimer.activity || '').trim().toLowerCase() === group.name.toLowerCase()
+            ? state.activeTimer
+            : null;
+          const groupTodayEntry = !groupLiveTimer
+            ? state.entries.find(
+                item => item.date === todayStr
+                  && String(item.activity || '').trim().toLowerCase() === group.name.toLowerCase()
+              ) || null
+            : null;
+          const groupAutoCmp = (groupLiveTimer || groupTodayEntry)
+            ? buildAutomaticSessionComparison({
+                entries: state.entries,
+                categories: state.categories,
+                targetEntry: groupTodayEntry,
+                activeTimer: groupLiveTimer,
+                refDate: todayStr,
+              })
+            : null;
+          if (groupAutoCmp?.hasComparison) {
+            const cmpLine = node('div', 'today-entry-compare-note', `⇄ ${groupAutoCmp.compactText}`);
+            cmpLine.dataset.entryAutoComparison = 'true';
+            left.appendChild(cmpLine);
+          }
           left.appendChild(shareTrack);
 
           const right = node('div', 'today-activity-right');
@@ -4705,6 +4822,27 @@ export function createUI({
             item.appUsage ? 'Temps actif app' : null,
           ].filter(Boolean);
           infoCol.append(nameLine, node('div', 'today-activity-meta', detailParts.join(' · ')));
+          const timelineEntry = state.entries.find(entry => entry.id === item.id) || {
+            id: item.id,
+            activity: item.activity,
+            categoryId: item.categoryId ?? null,
+            date: todayStr,
+            start: item.start,
+            end: item.end,
+            mins: item.mins,
+            durationSecs: item.durationSecs,
+          };
+          const timelineAutoCmp = buildAutomaticSessionComparison({
+            entries: state.entries,
+            categories: state.categories,
+            targetEntry: timelineEntry,
+            refDate: todayStr,
+          });
+          if (timelineAutoCmp.hasComparison) {
+            const cmpLine = node('div', 'today-entry-compare-note', `⇄ ${timelineAutoCmp.compactText}`);
+            cmpLine.dataset.entryAutoComparison = 'true';
+            infoCol.appendChild(cmpLine);
+          }
           const timelineContent = renderActivityContentPreview({
             content: item.content || '',
             startContent: '',
@@ -7989,6 +8127,20 @@ export function createUI({
           className: 'entry-meta entry-content-note activity-content-preview',
         });
         if (entryContentNote) info.appendChild(entryContentNote);
+
+        if (e.date === todayStr || (e.endDate && e.endDate === todayStr)) {
+          const entryAutoCmp = buildAutomaticSessionComparison({
+            entries: state.entries,
+            categories: state.categories,
+            targetEntry: e,
+            refDate: todayStr,
+          });
+          if (entryAutoCmp.hasComparison) {
+            const cmpNote = node('div', 'entry-meta entry-auto-compare-note', `⇄ ${entryAutoCmp.compactText}`);
+            cmpNote.dataset.entryAutoComparison = 'true';
+            info.appendChild(cmpNote);
+          }
+        }
 
         if (Array.isArray(e.navigationContext) && e.navigationContext.length > 0) {
           const navNote = node('div', 'entry-meta entry-nav-context-note');

@@ -12,6 +12,7 @@ import {
 import {
   buildDailyAgendaDataset,
   compareWithSimilarSessions,
+  buildAutomaticSessionComparison,
 } from '../src/core/statistics.js';
 import { today, addDays } from '../src/core/time.js';
 import { normalizeSavedActivity } from '../src/core/saved-activities.js';
@@ -394,6 +395,92 @@ describe('4. Compare with similar sessions (yesterday same hour & period average
     expect(updatedWidget.querySelector('[data-behavior-field="compare-period"]')).toBeTruthy();
     expect(updatedWidget.querySelector('[data-compare-metric="start"]')?.textContent).toContain('Moyenne');
     ui.destroy();
+  });
+
+  it('automatically computes and displays comparison on active timer, Activités du jour, and today entries', async () => {
+    const refDate = today();
+    const yesterdayDate = addDays(refDate, -1);
+    const twoDaysAgo = addDays(refDate, -2);
+    const now = Date.now();
+    const startDateObj = new Date(now - 20 * 60000);
+    const startTimeStr = `${String(startDateObj.getHours()).padStart(2, '0')}:${String(startDateObj.getMinutes()).padStart(2, '0')}`;
+    const yStartMins = Math.max(0, startDateObj.getHours() * 60 + startDateObj.getMinutes() - 10);
+    const yStartStr = `${String(Math.floor(yStartMins / 60)).padStart(2, '0')}:${String(yStartMins % 60).padStart(2, '0')}`;
+    const yEndMins = Math.min(23 * 60 + 59, yStartMins + 45);
+    const yEndStr = `${String(Math.floor(yEndMins / 60)).padStart(2, '0')}:${String(yEndMins % 60).padStart(2, '0')}`;
+
+    const entries = [
+      { id: 'today-1', activity: 'Lecture', categoryId: 'autre', date: refDate, start: '08:15', end: '08:55', mins: 40, durationSecs: 2400 },
+      { id: 'y-lecture', activity: 'Lecture', categoryId: 'autre', date: yesterdayDate, start: '08:00', end: '08:30', mins: 30, durationSecs: 1800 },
+      { id: 'y-dev', activity: 'Développement', categoryId: 'informatique', date: yesterdayDate, start: yStartStr, end: yEndStr, mins: 45, durationSecs: 2700 },
+      { id: 'd2-dev', activity: 'Développement', categoryId: 'informatique', date: twoDaysAgo, start: yStartStr, end: yEndStr, mins: 50, durationSecs: 3000 },
+    ];
+
+    const liveTimer = createActiveTimer({
+      activity: 'Développement',
+      categoryId: 'informatique',
+      date: refDate,
+      startTime: startTimeStr,
+      startTs: now - 20 * 60000,
+    });
+
+    const autoCore = buildAutomaticSessionComparison({
+      entries,
+      categories: [{ id: 'informatique', label: 'Informatique' }, { id: 'autre', label: 'Autre' }],
+      activeTimer: liveTimer,
+      refDate,
+      nowTs: now,
+    });
+    expect(autoCore.hasComparison).toBe(true);
+    expect(autoCore.primary.mode).toBe('yesterday');
+    expect(autoCore.baselineTitle).toContain('Hier');
+
+    // 1. Running timer automatically shows comparison box & allows switching between Yesterday and 30d Avg
+    const mounted = mountUI({
+      tab: 'entry',
+      entries,
+      activeTimer: liveTimer,
+    });
+    await flushAsync();
+
+    const timerCmp = mounted.root.querySelector('[data-timer-auto-comparison="true"]');
+    expect(timerCmp).toBeTruthy();
+    expect(timerCmp.textContent).toContain('Hier');
+    expect(timerCmp.querySelector('[data-timer-auto-compare-duration="true"]')?.textContent).toContain('vs 45 min');
+
+    const toggleAvgBtn = timerCmp.querySelector('[data-behavior-target="timer-compare-periodAvg"]');
+    expect(toggleAvgBtn).toBeTruthy();
+    toggleAvgBtn.click();
+    await flushAsync();
+    expect(mounted.root.querySelector('[data-timer-auto-comparison="true"]')?.textContent).toContain('Moyenne');
+
+    // 2. Open Activités du jour -> shows automatic comparison in both grouped and timeline views
+    const todayToggle = mounted.root.querySelector('[data-behavior-target="today-summary-toggle"]');
+    expect(todayToggle).toBeTruthy();
+    todayToggle.click();
+    await flushAsync();
+
+    const groupedCmp = mounted.root.querySelector('[data-entry-auto-comparison="true"]');
+    expect(groupedCmp).toBeTruthy();
+    expect(groupedCmp.textContent).toContain('Hier');
+
+    mounted.root.querySelector('[data-behavior-target="today-view-timeline"]').click();
+    await flushAsync();
+    const timelineCmp = mounted.root.querySelector('[data-today-summary-list="timeline"] [data-entry-auto-comparison="true"]');
+    expect(timelineCmp).toBeTruthy();
+    expect(timelineCmp.textContent).toContain('début 15 min plus tard');
+    expect(timelineCmp.textContent).toContain('+10 min');
+
+    // 3. Entries tab -> today's entry rows also display automatic comparison line
+    mounted.root.querySelector('#nav-entries').click();
+    await flushAsync();
+    const todayRowCmp = mounted.root.querySelector('[data-entry-id="today-1"] [data-entry-auto-comparison="true"]');
+    expect(todayRowCmp).toBeTruthy();
+    expect(todayRowCmp.textContent).toContain('Hier');
+    const oldRowCmp = mounted.root.querySelector('[data-entry-id="y-lecture"] [data-entry-auto-comparison="true"]');
+    expect(oldRowCmp).toBeNull();
+
+    mounted.ui.destroy();
   });
 });
 
