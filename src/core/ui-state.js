@@ -57,6 +57,7 @@ export const DEFAULT_UI_STATE = Object.freeze({
   timerComparePeriod: '30',
   timerCompareMatchTimeWindow: true,
   timerCompareToleranceMins: 60,
+  fullscreenStartEndMessages: false,
   entriesExpandMilestones: false,
   entriesCoalesceSimilar: false,
   entriesCoalesceMaxGapMins: 15,
@@ -190,7 +191,7 @@ export function normalizeUiState(raw = null) {
     ? Math.max(0, Math.min(360, Math.round(rawTol)))
     : DEFAULT_UI_STATE.dashboardTimeToleranceMins;
   const rawCompareMode = typeof src.timerCompareMode === 'string' ? src.timerCompareMode.trim() : 'auto';
-  const timerCompareMode = ['auto', 'yesterday', 'periodAvg'].includes(rawCompareMode)
+  const timerCompareMode = ['auto', 'yesterday', 'periodAvg', 'reference'].includes(rawCompareMode)
     ? rawCompareMode
     : DEFAULT_UI_STATE.timerCompareMode;
   const rawCompareAgg = typeof src.timerCompareAggregation === 'string' ? src.timerCompareAggregation.trim() : 'avg';
@@ -208,6 +209,9 @@ export function normalizeUiState(raw = null) {
   const timerCompareToleranceMins = Number.isFinite(rawCompareTol) && src.timerCompareToleranceMins !== null && src.timerCompareToleranceMins !== ''
     ? Math.max(0, Math.min(360, Math.round(rawCompareTol)))
     : DEFAULT_UI_STATE.timerCompareToleranceMins;
+  const fullscreenStartEndMessages = typeof src.fullscreenStartEndMessages === 'boolean'
+    ? src.fullscreenStartEndMessages
+    : DEFAULT_UI_STATE.fullscreenStartEndMessages;
   const entriesExpandMilestones = typeof src.entriesExpandMilestones === 'boolean'
     ? src.entriesExpandMilestones
     : DEFAULT_UI_STATE.entriesExpandMilestones;
@@ -278,6 +282,7 @@ export function normalizeUiState(raw = null) {
     timerComparePeriod,
     timerCompareMatchTimeWindow,
     timerCompareToleranceMins,
+    fullscreenStartEndMessages,
     entriesExpandMilestones,
     entriesCoalesceSimilar,
     entriesCoalesceMaxGapMins,

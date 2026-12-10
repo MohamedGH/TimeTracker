@@ -4,6 +4,58 @@ export function normalizeContentText(value) {
   return value.trim();
 }
 
+const BLOCKED_APP_URL_SCHEMES = new Set([
+  'javascript',
+  'data',
+  'vbscript',
+  'file',
+  'about',
+  'blob',
+]);
+
+/**
+ * Validates and sanitizes an optional external app / web URL for launching on timer start.
+ * Allows https:, http:, mailto:, tel:, and explicit native app deep-link schemes (e.g. obsidian://, spotify:, myapp://).
+ * Blocks dangerous schemes (javascript:, data:, vbscript:, file:, about:, blob:) and control characters.
+ * Pure function.
+ */
+export function sanitizeExternalAppUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return '';
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 32 || code === 127 || /\s/.test(trimmed[i])) return '';
+  }
+
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx <= 0) return '';
+  const schemeRaw = trimmed.slice(0, colonIdx);
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]{0,30}$/.test(schemeRaw)) return '';
+  const scheme = schemeRaw.toLowerCase();
+  if (BLOCKED_APP_URL_SCHEMES.has(scheme)) return '';
+
+  if (scheme === 'http' || scheme === 'https') {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      if (!parsed.hostname) return '';
+      return parsed.toString();
+    } catch {
+      return '';
+    }
+  }
+
+  const afterColon = trimmed.slice(colonIdx + 1);
+  if (!afterColon || afterColon === '//') return '';
+  return trimmed;
+}
+
+export function normalizeAppLabel(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, 120);
+}
+
 export function normalizeSavedActivitySteps(rawSteps = [], categories = []) {
   if (!Array.isArray(rawSteps)) return [];
   const hasCategories = Array.isArray(categories) && categories.length > 0;
@@ -36,6 +88,10 @@ export function normalizeSavedActivity(activity, categories = []) {
   const content = normalizeContentText(activity.content);
   const startContent = normalizeContentText(activity.startContent);
   const endContent = normalizeContentText(activity.endContent);
+  const launchAppUrl = sanitizeExternalAppUrl(activity.launchAppUrl);
+  const launchAppLabel = normalizeAppLabel(activity.launchAppLabel);
+  const autoLaunchApp = Boolean(launchAppUrl) && activity.autoLaunchApp !== false;
+  const fullscreenContent = Boolean(activity.fullscreenContent);
   const rawTarget = activity.defaultTargetMins;
   const parsedTarget = rawTarget !== null && rawTarget !== undefined && rawTarget !== ''
     ? Math.round(Number(rawTarget))
@@ -50,6 +106,9 @@ export function normalizeSavedActivity(activity, categories = []) {
     ...(content ? { content } : {}),
     ...(startContent ? { startContent } : {}),
     ...(endContent ? { endContent } : {}),
+    ...(launchAppUrl ? { launchAppUrl, autoLaunchApp } : {}),
+    ...(launchAppUrl && launchAppLabel ? { launchAppLabel } : {}),
+    ...(fullscreenContent ? { fullscreenContent: true } : {}),
     ...(activity.isAsync ? { isAsync: true } : {}),
     ...(defaultTargetMins ? { defaultTargetMins } : {}),
     ...(steps.length > 0 ? { steps } : {}),

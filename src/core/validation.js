@@ -1,6 +1,7 @@
 import { isValidCoordinates } from './geo/geo-location.js';
 import { validateCategoryTree } from './category-tree.js';
 import { ENTRY_KINDS } from './entry-provenance.js';
+import { sanitizeExternalAppUrl } from './saved-activities.js';
 import { isValidEntryTagsField, isValidTag } from './tags.js';
 import { isValidEntryMilestonesField, isValidMilestone } from './milestones.js';
 import { isValidReferenceLinksField, isValidReferencePhasesField } from './reference-times.js';
@@ -163,6 +164,19 @@ export function isSavedActivity(value) {
     && (value.categoryId === null || (isString(value.categoryId) && value.categoryId.length <= 200))
     && (value.parentId === undefined || value.parentId === null || (isString(value.parentId) && value.parentId.length <= 200 && value.parentId !== value.id))
     && (value.isAsync === undefined || typeof value.isAsync === 'boolean')
+    && (value.autoLaunchApp === undefined || typeof value.autoLaunchApp === 'boolean')
+    && (value.fullscreenContent === undefined || typeof value.fullscreenContent === 'boolean')
+    && (
+      value.launchAppUrl === undefined
+      || value.launchAppUrl === null
+      || value.launchAppUrl === ''
+      || (isString(value.launchAppUrl) && value.launchAppUrl.length <= 2048 && Boolean(sanitizeExternalAppUrl(value.launchAppUrl)))
+    )
+    && (
+      value.launchAppLabel === undefined
+      || value.launchAppLabel === null
+      || (isString(value.launchAppLabel) && value.launchAppLabel.length <= 200)
+    )
     && (
       value.defaultTargetMins === undefined
       || value.defaultTargetMins === null

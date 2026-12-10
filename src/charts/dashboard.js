@@ -3,26 +3,20 @@ import { DEFAULT_CATEGORIES } from '../core/model.js';
 import { buildCustomDashboardDataset, buildDailyAgendaDataset } from '../core/statistics.js';
 import { partitionEntriesByKind } from '../core/entry-provenance.js';
 import { renderCustomChart } from './custom-charts.js';
-import { renderCategoryHierarchy } from './category-hierarchy.js';
 
 let dayChart;
 let hourChart;
-let categoryTreeController;
 
 export function destroyCharts() {
   dayChart?.destroy();
   hourChart?.destroy();
-  categoryTreeController?.destroy();
   dayChart = undefined;
   hourChart = undefined;
-  categoryTreeController = undefined;
 }
 
 export async function renderCharts({
   dayCanvas,
   hourCanvas,
-  categoryCanvas,
-  categoryTreeContainer,
   customCharts = [],
   allEntries = null,
   entries = [],
@@ -37,7 +31,6 @@ export async function renderCharts({
   globalTimeFilter = 'all',
   globalTimeToleranceMins = 30,
   categories: suppliedCategories = null,
-  activities: suppliedActivities = null,
   tags: suppliedTags = null,
   milestones: suppliedMilestones = null,
   activeTimer = null,
@@ -48,17 +41,6 @@ export async function renderCharts({
   onAgendaDateChange = null,
   onAgendaToggleFullDay = null,
   onAgendaSelectEntry = null,
-  onStartActivity = null,
-  onAddCategory = null,
-  onAddActivity = null,
-  onEditCategory = null,
-  onEditActivity = null,
-  onMoveCategory = null,
-  onMoveActivity = null,
-  initialCollapsedIds = null,
-  initialSearchQuery = '',
-  onCollapsedChange = null,
-  onSearchChange = null,
 }) {
   destroyCharts();
 
@@ -238,26 +220,6 @@ export async function renderCharts({
         responsive: true,
         scales: { y: { beginAtZero: true, title: { display: true, text: 'Minutes' } } },
       },
-    });
-  }
-
-  const treeHost = categoryTreeContainer || categoryCanvas;
-  if (treeHost) {
-    const primaryTreeEntries = partitionEntriesByKind(entries).primaryEntries;
-    categoryTreeController = await renderCategoryHierarchy(treeHost, primaryTreeEntries, {
-      categories,
-      activities: suppliedActivities,
-      initialCollapsedIds,
-      initialSearchQuery,
-      onCollapsedChange,
-      onSearchChange,
-      onStartActivity,
-      onAddCategory,
-      onAddActivity,
-      onEditCategory,
-      onEditActivity,
-      onMoveCategory,
-      onMoveActivity,
     });
   }
 }
