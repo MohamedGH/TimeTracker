@@ -1251,3 +1251,42 @@ export function computeGeoStats({
     totalAllGeolocatedCount,
   };
 }
+
+/**
+ * Computes total distance in meters for a time entry from its GPS locations or start/end points.
+ * Pure function.
+ */
+export function computeEntryDistanceMeters(entry) {
+  if (!entry) return 0;
+  const geo = resolveEntryGeoLocations(entry);
+  const locs = Array.isArray(geo.locations) && geo.locations.length > 0
+    ? geo.locations
+    : [geo.startLocation, geo.endLocation].filter(Boolean);
+  if (locs.length < 2) {
+    const start = toLatLngLiteral(geo.startLocation);
+    const end = toLatLngLiteral(geo.endLocation);
+    if (start && end) return Math.round(haversineMeters(start, end));
+    return 0;
+  }
+  let total = 0;
+  for (let i = 0; i < locs.length - 1; i++) {
+    const p1 = toLatLngLiteral(locs[i]);
+    const p2 = toLatLngLiteral(locs[i + 1]);
+    if (p1 && p2) total += haversineMeters(p1, p2);
+  }
+  return Math.round(total);
+}
+
+/**
+ * Computes average speed in km/h for a time entry given distance in meters and entry duration.
+ * Pure function.
+ */
+export function computeEntrySpeedKmh(entry, distanceMeters = null) {
+  const dist = distanceMeters !== null && Number.isFinite(distanceMeters) ? distanceMeters : computeEntryDistanceMeters(entry);
+  if (dist <= 0) return 0;
+  const mins = Math.max(0.1, Number(entry?.mins) || 0);
+  const hours = mins / 60;
+  if (hours <= 0) return 0;
+  const km = dist / 1000;
+  return Math.round((km / hours) * 10) / 10;
+}

@@ -129,6 +129,8 @@ import {
   resolveEntryGeoLocations,
   stripEntryGeoLocations,
   buildGoogleMapsUrl,
+  computeEntryDistanceMeters,
+  computeEntrySpeedKmh,
   QUOTA_HELP_URL,
 } from './core/geo/index.js';
 import { isolateModalEvents } from './core/modal-events.js';
@@ -4760,6 +4762,32 @@ export function createUI({
       wrap.appendChild(permRow);
     }
 
+    return wrap;
+  }
+
+  function renderGeoThresholdControl() {
+    const wrap = node('div', 'geo-consent-row');
+    const labelEl = document.createElement('label');
+    labelEl.className = 'geo-consent-label';
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '0';
+    input.max = '50000';
+    input.step = '10';
+    input.value = String(state.entryDistanceThresholdMeters ?? 50);
+    input.className = 'geo-threshold-input';
+    input.onchange = () => {
+      const val = Number(input.value);
+      const nextMeters = Number.isFinite(val) && val >= 0 ? Math.round(val) : 50;
+      dispatchStateAction(() => _stateManager?.actions?.setUiState?.({ entryDistanceThresholdMeters: nextMeters }));
+    };
+    const textCol = node('span', 'geo-consent-text');
+    textCol.append(
+      node('strong', 'geo-consent-title', '📏 Seuil de distance pour afficher la distance et la vitesse'),
+      node('span', 'geo-consent-sub muted', 'Afficher la distance parcourue et la vitesse si supérieure à ce seuil (mètres)')
+    );
+    labelEl.append(input, textCol);
+    wrap.appendChild(labelEl);
     return wrap;
   }
 
@@ -9804,6 +9832,18 @@ export function createUI({
             extAnchor.title = 'Ouvrir dans Google Maps';
             meta.appendChild(extAnchor);
           }
+
+          const distMeters = computeEntryDistanceMeters(e);
+          const threshold = state.entryDistanceThresholdMeters ?? 50;
+          if (distMeters > threshold) {
+            const speedKmh = computeEntrySpeedKmh(e, distMeters);
+            const distText = distMeters >= 1000 ? `${(distMeters / 1000).toFixed(1)} km` : `${distMeters} m`;
+            const speedBadge = document.createElement('span');
+            speedBadge.className = 'entry-distance-speed-badge';
+            speedBadge.textContent = ` · 📏 ${distText} · ⚡ Vitesse : ${speedKmh} km/h`;
+            speedBadge.title = `Distance parcourue : ${distMeters} m, Vitesse moyenne : ${speedKmh} km/h`;
+            meta.appendChild(speedBadge);
+          }
         }
         info.appendChild(meta);
 
@@ -13646,6 +13686,7 @@ export function createUI({
       );
     }
     cardBody.appendChild(renderGeoOptInControl());
+    cardBody.appendChild(renderGeoThresholdControl());
 
     const appUsageDataRow = node('div', 'geo-consent-row app-usage-data-row');
     appUsageDataRow.dataset.appUsageDataControl = 'true';

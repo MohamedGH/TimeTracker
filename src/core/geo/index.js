@@ -16,6 +16,8 @@ export {
   clusterOrGroupLocations,
   buildGeoRoutePath,
   computeGeoStats,
+  computeEntryDistanceMeters,
+  computeEntrySpeedKmh,
 } from './geo-location.js';
 
 export {

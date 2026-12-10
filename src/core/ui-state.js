@@ -65,6 +65,7 @@ export const DEFAULT_UI_STATE = Object.freeze({
   todayCoalesceSimilar: false,
   todayCoalesceMaxGapMins: 15,
   timerDelaySecs: 0,
+  entryDistanceThresholdMeters: 50,
   dashboardConfig: createDefaultDashboardConfig(),
   exportFormat: 'json',
   exportDestination: null,
@@ -236,6 +237,10 @@ export function normalizeUiState(raw = null) {
   const timerDelaySecs = Number.isFinite(rawDelay)
     ? Math.max(0, Math.min(43200, Math.round(rawDelay)))
     : DEFAULT_UI_STATE.timerDelaySecs;
+  const rawDistThresh = Number(src.entryDistanceThresholdMeters);
+  const entryDistanceThresholdMeters = Number.isFinite(rawDistThresh) && src.entryDistanceThresholdMeters !== null && src.entryDistanceThresholdMeters !== ''
+    ? Math.max(0, Math.round(rawDistThresh))
+    : DEFAULT_UI_STATE.entryDistanceThresholdMeters;
   const dashboardConfig = normalizeDashboardConfig(src.dashboardConfig);
   const exportFormat = VALID_EXPORT_FORMATS.includes(src.exportFormat)
     ? src.exportFormat
@@ -290,6 +295,7 @@ export function normalizeUiState(raw = null) {
     todayCoalesceSimilar,
     todayCoalesceMaxGapMins,
     timerDelaySecs,
+    entryDistanceThresholdMeters,
     dashboardConfig,
     exportFormat,
     exportDestination,
