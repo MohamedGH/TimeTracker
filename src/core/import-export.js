@@ -4,11 +4,13 @@ import {
   MAX_IMPORT_CATEGORIES,
   MAX_IMPORT_TEMPLATES,
   MAX_IMPORT_TAGS,
+  MAX_IMPORT_MILESTONES,
   hasSafeObjectStructure,
   validateImportData,
 } from './validation.js';
 import { migrateBackupToCategoryTree } from './category-migration.js';
 import { formatEntryTagsSummary, normalizeTagsList } from './tags.js';
+import { formatEntryMilestonesSummary, normalizeMilestonesList } from './milestones.js';
 
 export const VALID_EXPORT_FORMATS = Object.freeze(['json', 'csv']);
 export const VALID_EXPORT_DESTINATIONS = Object.freeze([
@@ -26,6 +28,7 @@ export function buildExportPayload({
   customCategories = [],
   subCategories = [],
   tags = [],
+  milestones = [],
   activityTemplates = [],
 }) {
   const canonicalCategories = categories.length ? categories : [...customCategories, ...subCategories];
@@ -36,6 +39,7 @@ export function buildExportPayload({
     savedActivities: savedActivities.map(({ cat: _cat, sub: _sub, subCategoryId: _subCategoryId, ...activity }) => ({ ...activity, categoryId: activity.categoryId ?? null })),
     categories: canonicalCategories,
     tags: normalizeTagsList(tags),
+    milestones: normalizeMilestonesList(milestones),
     activityTemplates: Array.isArray(activityTemplates) ? activityTemplates : [],
   };
 }
@@ -88,6 +92,7 @@ export function parseImportPayload(raw) {
   assertPreMigrationArraySafe(parsed.customCategories, 'customCategories', MAX_IMPORT_CATEGORIES);
   assertPreMigrationArraySafe(parsed.subCategories, 'subCategories', MAX_IMPORT_CATEGORIES);
   assertPreMigrationArraySafe(parsed.tags, 'tags', MAX_IMPORT_TAGS);
+  assertPreMigrationArraySafe(parsed.milestones, 'milestones', MAX_IMPORT_MILESTONES);
   assertPreMigrationArraySafe(parsed.entries, 'entries', MAX_IMPORT_ITEMS);
   assertPreMigrationArraySafe(parsed.savedActivities, 'savedActivities', MAX_IMPORT_ITEMS);
   assertPreMigrationArraySafe(parsed.activities, 'activities', MAX_IMPORT_ITEMS);
@@ -105,6 +110,9 @@ export function parseImportPayload(raw) {
   );
   if (parsed.tags !== undefined && migrated.tags === undefined) {
     migrated.tags = parsed.tags;
+  }
+  if (parsed.milestones !== undefined && migrated.milestones === undefined) {
+    migrated.milestones = parsed.milestones;
   }
   return validateImportData(migrated);
 }
@@ -137,18 +145,25 @@ export function escapeCsvCell(value) {
   return neutralized;
 }
 
-export function buildExportCsv({ entries = [], categories = [], tags = [] } = {}) {
+export function buildExportCsv({ entries = [], categories = [], tags = [], milestones = [] } = {}) {
   const catMap = new Map();
   for (const cat of (Array.isArray(categories) ? categories : [])) {
     if (cat?.id) catMap.set(cat.id, cat.label || cat.id);
   }
   const safeTags = normalizeTagsList(tags);
-  const header = ['Date', 'Début', 'Fin', 'Durée (min)', 'Activité', 'Catégorie', 'Étiquettes', 'En parallèle', 'Source', 'Note'];
+  const safeMilestones = normalizeMilestonesList(milestones);
+  const header = ['Date', 'Début', 'Fin', 'Durée (min)', 'Activité', 'Catégorie', 'En parallèle', 'Source', 'Note', 'Étiquettes', 'Jalons', 'Temps de référence'];
   const rows = [header.map(escapeCsvCell).join(',')];
   for (const entry of (Array.isArray(entries) ? entries : [])) {
     if (!entry) continue;
     const catLabel = entry.categoryId ? (catMap.get(entry.categoryId) || entry.categoryId) : 'Sans catégorie';
     const tagsLabel = formatEntryTagsSummary(entry, safeTags);
+    const milestonesLabel = formatEntryMilestonesSummary(entry, safeMilestones);
+    const refParts = [];
+    if (entry.isReference) refParts.push('Référence');
+    if (Array.isArray(entry.referenceLinks) && entry.referenceLinks.length > 0) {
+      refParts.push(`${entry.referenceLinks.length} lien(s)`);
+    }
     const source = entry.appUsage
       ? 'Temps actif app'
       : entry.viaTimer === true
@@ -161,10 +176,12 @@ export function buildExportCsv({ entries = [], categories = [], tags = [] } = {}
       Number.isFinite(Number(entry.mins)) ? String(Math.round(Number(entry.mins))) : '0',
       entry.activity || '',
       catLabel,
-      tagsLabel,
       entry.isAsync ? (entry.parallelWith ? `Oui (${entry.parallelWith})` : 'Oui') : 'Non',
       source,
       entry.content || '',
+      tagsLabel,
+      milestonesLabel,
+      refParts.join(' · '),
     ];
     rows.push(row.map(escapeCsvCell).join(','));
   }

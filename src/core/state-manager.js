@@ -78,6 +78,17 @@ import {
   normalizeTagsList,
   upsertTagInList,
 } from './tags.js';
+import {
+  MILESTONE_PHASES,
+  deleteMilestoneFromList,
+  normalizeEntryMilestones,
+  normalizeMilestonesList,
+  upsertMilestoneInList,
+} from './milestones.js';
+import {
+  normalizeReferenceLinks,
+  normalizeReferencePhases,
+} from './reference-times.js';
 
 export const ACTION_TYPES = Object.freeze({
   SET_TAB: 'SET_TAB',
@@ -126,6 +137,16 @@ export const ACTION_TYPES = Object.freeze({
   UPDATE_ACTIVE_TIMER_TAGS: 'UPDATE_ACTIVE_TIMER_TAGS',
   UPDATE_PAUSED_TIMER_TAGS: 'UPDATE_PAUSED_TIMER_TAGS',
   UPDATE_ASYNC_TIMER_TAGS: 'UPDATE_ASYNC_TIMER_TAGS',
+  SAVE_MILESTONE: 'SAVE_MILESTONE',
+  DELETE_MILESTONE: 'DELETE_MILESTONE',
+  UPDATE_ENTRY_MILESTONES: 'UPDATE_ENTRY_MILESTONES',
+  UPDATE_ACTIVE_TIMER_MILESTONES: 'UPDATE_ACTIVE_TIMER_MILESTONES',
+  UPDATE_PAUSED_TIMER_MILESTONES: 'UPDATE_PAUSED_TIMER_MILESTONES',
+  UPDATE_ASYNC_TIMER_MILESTONES: 'UPDATE_ASYNC_TIMER_MILESTONES',
+  UPDATE_ENTRY_REFERENCE: 'UPDATE_ENTRY_REFERENCE',
+  UPDATE_ACTIVE_TIMER_REFERENCE_LINKS: 'UPDATE_ACTIVE_TIMER_REFERENCE_LINKS',
+  UPDATE_PAUSED_TIMER_REFERENCE_LINKS: 'UPDATE_PAUSED_TIMER_REFERENCE_LINKS',
+  UPDATE_ASYNC_TIMER_REFERENCE_LINKS: 'UPDATE_ASYNC_TIMER_REFERENCE_LINKS',
   SAVE_TEMPLATE: 'SAVE_TEMPLATE',
   DELETE_TEMPLATE: 'DELETE_TEMPLATE',
   START_TEMPLATE_RUN: 'START_TEMPLATE_RUN',
@@ -240,6 +261,8 @@ export function appReducer(state, action) {
         startContent,
         endContent,
         tags = [],
+        milestones = [],
+        referenceLinks = [],
         pauseCurrent = false,
         stopCurrent = false,
         confirmedAbandon = false,
@@ -286,6 +309,8 @@ export function appReducer(state, action) {
         startContent: resolvedStartContent,
         endContent: resolvedEndContent,
         tags: normalizeEntryTagRefs(tags, { defaultPhase: TAG_PHASES.AVANT }),
+        milestones: normalizeEntryMilestones(milestones, { defaultPhase: MILESTONE_PHASES.AVANT }),
+        referenceLinks: normalizeReferenceLinks(referenceLinks),
       });
 
       let nextEntries = state.entries;
@@ -318,6 +343,8 @@ export function appReducer(state, action) {
           startContent: prevTimer.startContent ?? '',
           endContent: prevTimer.endContent ?? '',
           tags: normalizeEntryTagRefs(prevTimer.tags, { defaultPhase: TAG_PHASES.PENDANT }),
+          milestones: normalizeEntryMilestones(prevTimer.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT }),
+          referenceLinks: normalizeReferenceLinks(prevTimer.referenceLinks),
         });
         nextEntries = [recordedEntry, ...state.entries];
         nextActivities = updateActivityUsage(
@@ -380,6 +407,8 @@ export function appReducer(state, action) {
         startContent: action.payload?.startContent ?? t.startContent ?? '',
         endContent: action.payload?.endContent ?? t.endContent ?? '',
         tags: normalizeEntryTagRefs(action.payload?.tags ?? t.tags, { defaultPhase: TAG_PHASES.PENDANT }),
+        milestones: normalizeEntryMilestones(action.payload?.milestones ?? t.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT }),
+        referenceLinks: normalizeReferenceLinks(action.payload?.referenceLinks ?? t.referenceLinks),
       });
 
       // Update or record the activity usage metadata
@@ -508,6 +537,8 @@ export function appReducer(state, action) {
         startContent: target.startContent || '',
         endContent: target.endContent || '',
         tags: normalizeEntryTagRefs(target.tags, { defaultPhase: TAG_PHASES.PENDANT }),
+        milestones: normalizeEntryMilestones(target.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT }),
+        referenceLinks: normalizeReferenceLinks(target.referenceLinks),
       });
       const nextActivities = updateActivityUsage(
         state.activities,
@@ -564,6 +595,8 @@ export function appReducer(state, action) {
         startContent,
         endContent,
         tags = [],
+        milestones = [],
+        referenceLinks = [],
       } = action.payload || {};
       const savedMatch = findSavedActivityMatch(state.activities, { label: activity, categoryId });
       const resolvedContent = typeof content === 'string'
@@ -592,6 +625,8 @@ export function appReducer(state, action) {
         startContent: resolvedStartContent,
         endContent: resolvedEndContent,
         tags: normalizeEntryTagRefs(tags, { defaultPhase: TAG_PHASES.AVANT }),
+        milestones: normalizeEntryMilestones(milestones, { defaultPhase: MILESTONE_PHASES.AVANT }),
+        referenceLinks: normalizeReferenceLinks(referenceLinks),
       });
 
       return {
@@ -1115,6 +1150,183 @@ export function appReducer(state, action) {
       };
     }
 
+    case ACTION_TYPES.SAVE_MILESTONE: {
+      const nextMilestones = upsertMilestoneInList(state.milestones || [], action.payload || {});
+      return {
+        ...state,
+        milestones: nextMilestones,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.DELETE_MILESTONE: {
+      const milestoneId = action.payload;
+      const target = (state.milestones || []).find(m => m?.id === milestoneId);
+      if (!target) return state;
+
+      const removedEntryMilestoneRefs = {};
+      const nextEntries = (state.entries || []).map((entry) => {
+        const refs = normalizeEntryMilestones(entry?.milestones);
+        const matching = refs.filter(r => r.milestoneId === milestoneId);
+        if (!matching.length) return entry;
+        removedEntryMilestoneRefs[entry.id] = matching;
+        const kept = refs.filter(r => r.milestoneId !== milestoneId);
+        if (kept.length > 0) return { ...entry, milestones: kept };
+        const { milestones: _removed, ...rest } = entry;
+        return rest;
+      });
+
+      const stripTimerMilestone = (t) => {
+        if (!t || !Array.isArray(t.milestones)) return t;
+        const kept = normalizeEntryMilestones(t.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT })
+          .filter(r => r.milestoneId !== milestoneId);
+        return createTimerState({ ...t, milestones: kept });
+      };
+
+      const record = createTrashRecord({
+        kind: TRASH_ITEM_KINDS.MILESTONE,
+        item: target,
+        related: { removedEntryMilestoneRefs },
+      });
+
+      return {
+        ...state,
+        milestones: deleteMilestoneFromList(state.milestones || [], milestoneId),
+        entries: nextEntries,
+        activeTimer: state.activeTimer ? stripTimerMilestone(state.activeTimer) : null,
+        pausedTimers: Array.isArray(state.pausedTimers)
+          ? state.pausedTimers.map(stripTimerMilestone).filter(Boolean)
+          : [],
+        activeAsyncTimers: Array.isArray(state.activeAsyncTimers)
+          ? state.activeAsyncTimers.map((t) => {
+              if (!t || !Array.isArray(t.milestones)) return t;
+              const kept = normalizeEntryMilestones(t.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT })
+                .filter(r => r.milestoneId !== milestoneId);
+              if (kept.length > 0) return { ...t, milestones: kept };
+              const { milestones: _removed, ...rest } = t;
+              return rest;
+            })
+          : [],
+        deletedItems: record ? pushTrashRecord(state.deletedItems, record) : (state.deletedItems || []),
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.UPDATE_ENTRY_MILESTONES: {
+      const { entryId, milestones = [] } = action.payload || {};
+      if (!entryId) return state;
+      const nextMilestones = normalizeEntryMilestones(milestones, { defaultPhase: MILESTONE_PHASES.APRES });
+      let changed = false;
+      const nextEntries = (state.entries || []).map((entry) => {
+        if (entry?.id !== entryId) return entry;
+        changed = true;
+        return createTimeEntry({ ...entry, milestones: nextMilestones });
+      });
+      return changed ? { ...state, entries: nextEntries, error: null } : state;
+    }
+
+    case ACTION_TYPES.UPDATE_ACTIVE_TIMER_MILESTONES: {
+      if (!state.activeTimer) return state;
+      const nextMilestones = normalizeEntryMilestones(
+        action.payload?.milestones ?? action.payload,
+        { defaultPhase: MILESTONE_PHASES.PENDANT }
+      );
+      return {
+        ...state,
+        activeTimer: createTimerState({ ...state.activeTimer, milestones: nextMilestones }),
+        timerUpdatedAt: Date.now(),
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.UPDATE_PAUSED_TIMER_MILESTONES: {
+      const { timerId, milestones = [] } = action.payload || {};
+      if (!timerId) return state;
+      const nextMilestones = normalizeEntryMilestones(milestones, { defaultPhase: MILESTONE_PHASES.PENDANT });
+      const nextPaused = (state.pausedTimers || []).map((t) => (
+        t?.id === timerId ? createTimerState({ ...t, milestones: nextMilestones }) : t
+      ));
+      return {
+        ...state,
+        pausedTimers: nextPaused,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.UPDATE_ASYNC_TIMER_MILESTONES: {
+      const { timerId, milestones = [] } = action.payload || {};
+      if (!timerId) return state;
+      const nextMilestones = normalizeEntryMilestones(milestones, { defaultPhase: MILESTONE_PHASES.PENDANT });
+      const nextAsync = (state.activeAsyncTimers || []).map((t) => {
+        if (t?.id !== timerId) return t;
+        const { milestones: _old, ...rest } = t;
+        return nextMilestones.length > 0 ? { ...rest, milestones: nextMilestones } : rest;
+      });
+      return {
+        ...state,
+        activeAsyncTimers: nextAsync,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.UPDATE_ENTRY_REFERENCE: {
+      const { entryId, isReference, referencePhases, referenceLinks } = action.payload || {};
+      if (!entryId) return state;
+      let changed = false;
+      const nextEntries = (state.entries || []).map((entry) => {
+        if (entry?.id !== entryId) return entry;
+        changed = true;
+        return createTimeEntry({
+          ...entry,
+          ...(isReference !== undefined ? { isReference: Boolean(isReference) } : {}),
+          ...(referencePhases !== undefined ? { referencePhases: normalizeReferencePhases(referencePhases) } : {}),
+          ...(referenceLinks !== undefined ? { referenceLinks: normalizeReferenceLinks(referenceLinks) } : {}),
+        });
+      });
+      return changed ? { ...state, entries: nextEntries, error: null } : state;
+    }
+
+    case ACTION_TYPES.UPDATE_ACTIVE_TIMER_REFERENCE_LINKS: {
+      if (!state.activeTimer) return state;
+      const nextLinks = normalizeReferenceLinks(action.payload?.referenceLinks ?? action.payload);
+      return {
+        ...state,
+        activeTimer: createTimerState({ ...state.activeTimer, referenceLinks: nextLinks }),
+        timerUpdatedAt: Date.now(),
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.UPDATE_PAUSED_TIMER_REFERENCE_LINKS: {
+      const { timerId, referenceLinks = [] } = action.payload || {};
+      if (!timerId) return state;
+      const nextLinks = normalizeReferenceLinks(referenceLinks);
+      const nextPaused = (state.pausedTimers || []).map((t) => (
+        t?.id === timerId ? createTimerState({ ...t, referenceLinks: nextLinks }) : t
+      ));
+      return {
+        ...state,
+        pausedTimers: nextPaused,
+        error: null,
+      };
+    }
+
+    case ACTION_TYPES.UPDATE_ASYNC_TIMER_REFERENCE_LINKS: {
+      const { timerId, referenceLinks = [] } = action.payload || {};
+      if (!timerId) return state;
+      const nextLinks = normalizeReferenceLinks(referenceLinks);
+      const nextAsync = (state.activeAsyncTimers || []).map((t) => {
+        if (t?.id !== timerId) return t;
+        const { referenceLinks: _old, ...rest } = t;
+        return nextLinks.length > 0 ? { ...rest, referenceLinks: nextLinks } : rest;
+      });
+      return {
+        ...state,
+        activeAsyncTimers: nextAsync,
+        error: null,
+      };
+    }
+
     case ACTION_TYPES.SAVE_TEMPLATE: {
       const result = saveActivityTemplate(
         state.activityTemplates || [],
@@ -1212,6 +1424,8 @@ export function appReducer(state, action) {
           startContent: t.startContent || '',
           endContent: t.endContent || '',
           tags: normalizeEntryTagRefs(t.tags, { defaultPhase: TAG_PHASES.PENDANT }),
+          milestones: normalizeEntryMilestones(t.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT }),
+          referenceLinks: normalizeReferenceLinks(t.referenceLinks),
         });
         nextEntries = [entry, ...state.entries];
         nextActivities = updateActivityUsage(state.activities, t.activity, t.categoryId, durationMinutes);
@@ -1454,13 +1668,14 @@ export function appReducer(state, action) {
       };
 
     case ACTION_TYPES.RESTORE_DATA: {
-      const { entries, activities, categories, tags, activityTemplates } = action.payload;
+      const { entries, activities, categories, tags, milestones, activityTemplates } = action.payload;
       return {
         ...state,
         entries: Array.isArray(entries) ? entries : state.entries,
         activities: Array.isArray(activities) ? activities : state.activities,
         categories: Array.isArray(categories) ? categories : state.categories,
         tags: Array.isArray(tags) ? normalizeTagsList(tags) : state.tags,
+        milestones: Array.isArray(milestones) ? normalizeMilestonesList(milestones) : state.milestones,
         activityTemplates: Array.isArray(activityTemplates) ? activityTemplates : state.activityTemplates,
         editingEntryId: null,
         modal: null,
@@ -1475,6 +1690,7 @@ export function appReducer(state, action) {
         activities: [],
         categories: DEFAULT_CATEGORIES.map(c => ({ ...c })),
         tags: [],
+        milestones: [],
         activityTemplates: [],
         deletedItems: [],
         activeTemplateRun: null,
@@ -1617,6 +1833,16 @@ const UNDOABLE_ACTION_LABELS = Object.freeze({
   [ACTION_TYPES.UPDATE_ACTIVE_TIMER_TAGS]: 'Étiquettes du chrono',
   [ACTION_TYPES.UPDATE_PAUSED_TIMER_TAGS]: 'Étiquettes du chrono en pause',
   [ACTION_TYPES.UPDATE_ASYNC_TIMER_TAGS]: 'Étiquettes d’activité parallèle',
+  [ACTION_TYPES.SAVE_MILESTONE]: 'Enregistrement de jalon',
+  [ACTION_TYPES.DELETE_MILESTONE]: 'Suppression de jalon',
+  [ACTION_TYPES.UPDATE_ENTRY_MILESTONES]: 'Jalons de session',
+  [ACTION_TYPES.UPDATE_ACTIVE_TIMER_MILESTONES]: 'Jalons du chrono',
+  [ACTION_TYPES.UPDATE_PAUSED_TIMER_MILESTONES]: 'Jalons du chrono en pause',
+  [ACTION_TYPES.UPDATE_ASYNC_TIMER_MILESTONES]: 'Jalons d’activité parallèle',
+  [ACTION_TYPES.UPDATE_ENTRY_REFERENCE]: 'Temps de référence de session',
+  [ACTION_TYPES.UPDATE_ACTIVE_TIMER_REFERENCE_LINKS]: 'Références du chrono',
+  [ACTION_TYPES.UPDATE_PAUSED_TIMER_REFERENCE_LINKS]: 'Références du chrono en pause',
+  [ACTION_TYPES.UPDATE_ASYNC_TIMER_REFERENCE_LINKS]: 'Références d’activité parallèle',
   [ACTION_TYPES.SAVE_TEMPLATE]: 'Enregistrement de gabarit',
   [ACTION_TYPES.DELETE_TEMPLATE]: 'Suppression de gabarit',
   [ACTION_TYPES.START_TEMPLATE_RUN]: 'Lancement de gabarit',
@@ -1658,6 +1884,7 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
     activities: [],
     categories: [...DEFAULT_CATEGORIES],
     tags: [],
+    milestones: [],
     activityTemplates: [],
     deletedItems: [],
     activeTemplateRun: null,
@@ -1705,6 +1932,7 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
       prevState.activities !== nextState.activities ||
       prevState.categories !== nextState.categories ||
       prevState.tags !== nextState.tags ||
+      prevState.milestones !== nextState.milestones ||
       prevState.activityTemplates !== nextState.activityTemplates ||
       prevState.deletedItems !== nextState.deletedItems ||
       prevState.activeTemplateRun !== nextState.activeTemplateRun ||
@@ -1936,6 +2164,36 @@ export function createStateManager({ initialState, persistFn, onError, maxHistor
       },
       updateAsyncTimerTags(timerId, tags) {
         return dispatch({ type: ACTION_TYPES.UPDATE_ASYNC_TIMER_TAGS, payload: { timerId, tags } });
+      },
+      saveMilestone(milestonePayload) {
+        return dispatch({ type: ACTION_TYPES.SAVE_MILESTONE, payload: milestonePayload });
+      },
+      deleteMilestone(milestoneId) {
+        return dispatch({ type: ACTION_TYPES.DELETE_MILESTONE, payload: milestoneId });
+      },
+      updateEntryMilestones(entryId, milestones) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_ENTRY_MILESTONES, payload: { entryId, milestones } });
+      },
+      updateActiveTimerMilestones(milestones) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_ACTIVE_TIMER_MILESTONES, payload: { milestones } });
+      },
+      updatePausedTimerMilestones(timerId, milestones) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_PAUSED_TIMER_MILESTONES, payload: { timerId, milestones } });
+      },
+      updateAsyncTimerMilestones(timerId, milestones) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_ASYNC_TIMER_MILESTONES, payload: { timerId, milestones } });
+      },
+      updateEntryReference(entryId, patch) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_ENTRY_REFERENCE, payload: { entryId, ...(patch || {}) } });
+      },
+      updateActiveTimerReferenceLinks(referenceLinks) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_ACTIVE_TIMER_REFERENCE_LINKS, payload: { referenceLinks } });
+      },
+      updatePausedTimerReferenceLinks(timerId, referenceLinks) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_PAUSED_TIMER_REFERENCE_LINKS, payload: { timerId, referenceLinks } });
+      },
+      updateAsyncTimerReferenceLinks(timerId, referenceLinks) {
+        return dispatch({ type: ACTION_TYPES.UPDATE_ASYNC_TIMER_REFERENCE_LINKS, payload: { timerId, referenceLinks } });
       },
       saveTemplate(payload) {
         return dispatch({ type: ACTION_TYPES.SAVE_TEMPLATE, payload });

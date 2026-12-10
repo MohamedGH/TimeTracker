@@ -32,11 +32,14 @@ export async function renderCharts({
   globalActivityFilter = 'all',
   globalTagFilter = 'all',
   globalTagPhaseFilter = 'all',
+  globalMilestoneFilter = 'all',
+  globalMilestonePhaseFilter = 'all',
   globalTimeFilter = 'all',
   globalTimeToleranceMins = 30,
   categories: suppliedCategories = null,
   activities: suppliedActivities = null,
   tags: suppliedTags = null,
+  milestones: suppliedMilestones = null,
   activeTimer = null,
   activeAsyncTimers = [],
   pausedTimers = [],
@@ -65,6 +68,9 @@ export async function renderCharts({
   const tags = Array.isArray(suppliedTags)
     ? suppliedTags
     : await getValue(STORAGE_KEYS.tags, []);
+  const milestones = Array.isArray(suppliedMilestones)
+    ? suppliedMilestones
+    : await getValue(STORAGE_KEYS.milestones, []);
 
   if (Array.isArray(customCharts) && customCharts.length > 0) {
     const sourceEntries = Array.isArray(allEntries) ? allEntries : entries;
@@ -83,6 +89,12 @@ export async function renderCharts({
       const resolvedTagPhaseFilter = widget.tagPhaseFilter && widget.tagPhaseFilter !== 'global'
         ? widget.tagPhaseFilter
         : globalTagPhaseFilter;
+      const resolvedMilestoneFilter = widget.milestoneFilter && widget.milestoneFilter !== 'global'
+        ? widget.milestoneFilter
+        : globalMilestoneFilter;
+      const resolvedMilestonePhaseFilter = widget.milestonePhaseFilter && widget.milestonePhaseFilter !== 'global'
+        ? widget.milestonePhaseFilter
+        : globalMilestonePhaseFilter;
       const resolvedTimeFilter = widget.timeFilter && widget.timeFilter !== 'global'
         ? widget.timeFilter
         : globalTimeFilter;
@@ -101,6 +113,7 @@ export async function renderCharts({
           entries: sourceEntries,
           categories,
           tags,
+          milestones,
           targetDate: agendaDate,
           period: resolvedPeriod,
           customRange: resolvedRange,
@@ -108,6 +121,8 @@ export async function renderCharts({
           activityFilter: resolvedActivityFilter,
           tagFilter: resolvedTagFilter,
           tagPhaseFilter: resolvedTagPhaseFilter,
+          milestoneFilter: resolvedMilestoneFilter,
+          milestonePhaseFilter: resolvedMilestonePhaseFilter,
           timeFilter: resolvedTimeFilter,
           timeToleranceMins: resolvedTimeToleranceMins,
           metric: widget.metric,
@@ -129,6 +144,7 @@ export async function renderCharts({
         entries: sourceEntries,
         categories,
         tags,
+        milestones,
         dataSource: widget.dataSource,
         chartType: widget.chartType,
         metric: widget.metric,
@@ -138,6 +154,8 @@ export async function renderCharts({
         activityFilter: resolvedActivityFilter,
         tagFilter: resolvedTagFilter,
         tagPhaseFilter: resolvedTagPhaseFilter,
+        milestoneFilter: resolvedMilestoneFilter,
+        milestonePhaseFilter: resolvedMilestonePhaseFilter,
         timeFilter: resolvedTimeFilter,
         timeToleranceMins: resolvedTimeToleranceMins,
         timeGrain: widget.timeGrain || 'day',

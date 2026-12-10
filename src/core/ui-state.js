@@ -48,8 +48,21 @@ export const DEFAULT_UI_STATE = Object.freeze({
   dashboardActivityFilter: 'all',
   dashboardTagFilter: 'all',
   dashboardTagPhaseFilter: 'all',
+  dashboardMilestoneFilter: 'all',
+  dashboardMilestonePhaseFilter: 'all',
   dashboardTimeFilter: 'all',
   dashboardTimeToleranceMins: 30,
+  timerCompareMode: 'auto',
+  timerCompareAggregation: 'avg',
+  timerComparePeriod: '30',
+  timerCompareMatchTimeWindow: true,
+  timerCompareToleranceMins: 60,
+  entriesExpandMilestones: false,
+  entriesCoalesceSimilar: false,
+  entriesCoalesceMaxGapMins: 15,
+  todayExpandMilestones: false,
+  todayCoalesceSimilar: false,
+  todayCoalesceMaxGapMins: 15,
   timerDelaySecs: 0,
   dashboardConfig: createDefaultDashboardConfig(),
   exportFormat: 'json',
@@ -160,6 +173,15 @@ export function normalizeUiState(raw = null) {
   const dashboardTagPhaseFilter = ['all', 'avant', 'pendant', 'apres'].includes(rawTagPhase)
     ? rawTagPhase
     : DEFAULT_UI_STATE.dashboardTagPhaseFilter;
+  const dashboardMilestoneFilter = typeof src.dashboardMilestoneFilter === 'string' && src.dashboardMilestoneFilter.trim()
+    ? src.dashboardMilestoneFilter.trim()
+    : DEFAULT_UI_STATE.dashboardMilestoneFilter;
+  const rawMilestonePhase = typeof src.dashboardMilestonePhaseFilter === 'string'
+    ? src.dashboardMilestonePhaseFilter.trim().toLowerCase()
+    : 'all';
+  const dashboardMilestonePhaseFilter = ['all', 'avant', 'pendant', 'apres'].includes(rawMilestonePhase)
+    ? rawMilestonePhase
+    : DEFAULT_UI_STATE.dashboardMilestonePhaseFilter;
   const dashboardTimeFilter = typeof src.dashboardTimeFilter === 'string' && src.dashboardTimeFilter.trim()
     ? src.dashboardTimeFilter.trim()
     : DEFAULT_UI_STATE.dashboardTimeFilter;
@@ -167,6 +189,45 @@ export function normalizeUiState(raw = null) {
   const dashboardTimeToleranceMins = Number.isFinite(rawTol) && src.dashboardTimeToleranceMins !== null && src.dashboardTimeToleranceMins !== ''
     ? Math.max(0, Math.min(360, Math.round(rawTol)))
     : DEFAULT_UI_STATE.dashboardTimeToleranceMins;
+  const rawCompareMode = typeof src.timerCompareMode === 'string' ? src.timerCompareMode.trim() : 'auto';
+  const timerCompareMode = ['auto', 'yesterday', 'periodAvg'].includes(rawCompareMode)
+    ? rawCompareMode
+    : DEFAULT_UI_STATE.timerCompareMode;
+  const rawCompareAgg = typeof src.timerCompareAggregation === 'string' ? src.timerCompareAggregation.trim() : 'avg';
+  const timerCompareAggregation = ['avg', 'median', 'last'].includes(rawCompareAgg)
+    ? rawCompareAgg
+    : DEFAULT_UI_STATE.timerCompareAggregation;
+  const rawComparePeriod = typeof src.timerComparePeriod === 'string' ? src.timerComparePeriod.trim() : '30';
+  const timerComparePeriod = ['7', '14', '30', '90', 'all'].includes(rawComparePeriod)
+    ? rawComparePeriod
+    : DEFAULT_UI_STATE.timerComparePeriod;
+  const timerCompareMatchTimeWindow = typeof src.timerCompareMatchTimeWindow === 'boolean'
+    ? src.timerCompareMatchTimeWindow
+    : DEFAULT_UI_STATE.timerCompareMatchTimeWindow;
+  const rawCompareTol = Number(src.timerCompareToleranceMins);
+  const timerCompareToleranceMins = Number.isFinite(rawCompareTol) && src.timerCompareToleranceMins !== null && src.timerCompareToleranceMins !== ''
+    ? Math.max(0, Math.min(360, Math.round(rawCompareTol)))
+    : DEFAULT_UI_STATE.timerCompareToleranceMins;
+  const entriesExpandMilestones = typeof src.entriesExpandMilestones === 'boolean'
+    ? src.entriesExpandMilestones
+    : DEFAULT_UI_STATE.entriesExpandMilestones;
+  const entriesCoalesceSimilar = typeof src.entriesCoalesceSimilar === 'boolean'
+    ? src.entriesCoalesceSimilar
+    : DEFAULT_UI_STATE.entriesCoalesceSimilar;
+  const rawEntriesGap = Number(src.entriesCoalesceMaxGapMins);
+  const entriesCoalesceMaxGapMins = Number.isFinite(rawEntriesGap) && src.entriesCoalesceMaxGapMins !== null && src.entriesCoalesceMaxGapMins !== ''
+    ? Math.max(0, Math.min(180, Math.round(rawEntriesGap)))
+    : DEFAULT_UI_STATE.entriesCoalesceMaxGapMins;
+  const todayExpandMilestones = typeof src.todayExpandMilestones === 'boolean'
+    ? src.todayExpandMilestones
+    : DEFAULT_UI_STATE.todayExpandMilestones;
+  const todayCoalesceSimilar = typeof src.todayCoalesceSimilar === 'boolean'
+    ? src.todayCoalesceSimilar
+    : DEFAULT_UI_STATE.todayCoalesceSimilar;
+  const rawTodayGap = Number(src.todayCoalesceMaxGapMins);
+  const todayCoalesceMaxGapMins = Number.isFinite(rawTodayGap) && src.todayCoalesceMaxGapMins !== null && src.todayCoalesceMaxGapMins !== ''
+    ? Math.max(0, Math.min(180, Math.round(rawTodayGap)))
+    : DEFAULT_UI_STATE.todayCoalesceMaxGapMins;
   const rawDelay = Number(src.timerDelaySecs);
   const timerDelaySecs = Number.isFinite(rawDelay)
     ? Math.max(0, Math.min(43200, Math.round(rawDelay)))
@@ -208,8 +269,21 @@ export function normalizeUiState(raw = null) {
     dashboardActivityFilter,
     dashboardTagFilter,
     dashboardTagPhaseFilter,
+    dashboardMilestoneFilter,
+    dashboardMilestonePhaseFilter,
     dashboardTimeFilter,
     dashboardTimeToleranceMins,
+    timerCompareMode,
+    timerCompareAggregation,
+    timerComparePeriod,
+    timerCompareMatchTimeWindow,
+    timerCompareToleranceMins,
+    entriesExpandMilestones,
+    entriesCoalesceSimilar,
+    entriesCoalesceMaxGapMins,
+    todayExpandMilestones,
+    todayCoalesceSimilar,
+    todayCoalesceMaxGapMins,
     timerDelaySecs,
     dashboardConfig,
     exportFormat,

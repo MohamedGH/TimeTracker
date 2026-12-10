@@ -9,6 +9,12 @@ import { normalizeSearchText } from './ui-state.js';
 import { isAppObservationEntry, partitionEntriesByKind } from './entry-provenance.js';
 import { computePauseSummary, elapsedSeconds, resolveAdjustedTimerEnd } from './timer.js';
 import { computeTagStatistics, filterEntriesByTag, TAG_PHASE_LIST, TAG_PHASE_SHORT_LABELS } from './tags.js';
+import {
+  computeMilestoneStatistics,
+  filterEntriesByMilestone,
+  MILESTONE_PHASE_LIST,
+  MILESTONE_PHASE_SHORT_LABELS,
+} from './milestones.js';
 
 
 export const PERIODS = Object.freeze({
@@ -710,6 +716,9 @@ export function calculateDashboardStats(
     tagFilter = 'all',
     tagPhaseFilter = 'all',
     tags = [],
+    milestoneFilter = 'all',
+    milestonePhaseFilter = 'all',
+    milestones = [],
     timeFilter = 'all',
     timeToleranceMins = 30,
     includeAppObservations = false,
@@ -717,7 +726,8 @@ export function calculateDashboardStats(
   const catScoped = filterEntriesByCategorySubtree(allEntries, categories, categoryFilter);
   const actScoped = filterEntriesByActivity(catScoped, activityFilter);
   const tagScoped = filterEntriesByTag(actScoped, tagFilter, tagPhaseFilter);
-  const scopedEntries = filterEntriesByTimeFilter(tagScoped, timeFilter, timeToleranceMins);
+  const milestoneScoped = filterEntriesByMilestone(tagScoped, milestoneFilter, milestonePhaseFilter);
+  const scopedEntries = filterEntriesByTimeFilter(milestoneScoped, timeFilter, timeToleranceMins);
   const { primaryEntries: primaryScoped, observationEntries: observationScoped } = includeAppObservations
     ? { primaryEntries: scopedEntries, observationEntries: [] }
     : partitionEntriesByKind(scopedEntries);
@@ -815,6 +825,11 @@ export function calculateDashboardStats(
     tags,
     phaseFilter: tagPhaseFilter,
   });
+  const milestoneStats = computeMilestoneStatistics({
+    entries: periodEntries,
+    milestones,
+    phaseFilter: milestonePhaseFilter,
+  });
 
   return {
     period,
@@ -845,6 +860,7 @@ export function calculateDashboardStats(
     topCategories: rootCategoryBreakdown.slice(0, 5),
     topActivities,
     tagStats,
+    milestoneStats,
     hourlyDistribution: byHour,
     dailyTrends,
   };
@@ -934,6 +950,7 @@ export function buildCustomDashboardDataset({
   entries = [],
   categories = [],
   tags = [],
+  milestones = [],
   dataSource = 'daily',
   metric = 'minutes',
   period = PERIODS.DAYS_7,
@@ -942,6 +959,8 @@ export function buildCustomDashboardDataset({
   activityFilter = 'global',
   tagFilter = 'global',
   tagPhaseFilter = 'global',
+  milestoneFilter = 'global',
+  milestonePhaseFilter = 'global',
   timeFilter = 'all',
   timeToleranceMins = 30,
   timeGrain = 'day',
@@ -953,12 +972,15 @@ export function buildCustomDashboardDataset({
       entries,
       categories,
       tags,
+      milestones,
       period,
       customRange,
       categoryFilter,
       activityFilter,
       tagFilter,
       tagPhaseFilter,
+      milestoneFilter,
+      milestonePhaseFilter,
       timeFilter,
       timeToleranceMins,
       metric,
@@ -969,7 +991,8 @@ export function buildCustomDashboardDataset({
   const catFiltered = filterEntriesByCategorySubtree(entries, categories, categoryFilter);
   const actFiltered = filterEntriesByActivity(catFiltered, activityFilter);
   const tagFiltered = filterEntriesByTag(actFiltered, tagFilter, tagPhaseFilter);
-  const primaryOnly = includeAppObservations ? tagFiltered : partitionEntriesByKind(tagFiltered).primaryEntries;
+  const milestoneFiltered = filterEntriesByMilestone(tagFiltered, milestoneFilter, milestonePhaseFilter);
+  const primaryOnly = includeAppObservations ? milestoneFiltered : partitionEntriesByKind(milestoneFiltered).primaryEntries;
   const periodFiltered = filterEntriesByPeriod(
     primaryOnly,
     period,
@@ -1361,6 +1384,44 @@ export function buildCustomDashboardDataset({
     return { dataSource, tagStats, ...finalizeSeries(items, metric) };
   }
 
+  if (dataSource === 'milestones') {
+    const milestoneStats = computeMilestoneStatistics({
+      entries: periodEntries,
+      milestones,
+      phaseFilter: milestonePhaseFilter,
+    });
+    const items = milestoneStats.items.map((item) => {
+      const phaseParts = MILESTONE_PHASE_LIST
+        .filter(p => (item.phases?.[p]?.count || 0) > 0)
+        .map(p => `${MILESTONE_PHASE_SHORT_LABELS[p]} ${item.phases[p].count}`);
+      const occSuffix = item.occurrenceCount > item.count
+        ? `${item.occurrenceCount} jalons`
+        : `${item.count} sess.`;
+      return {
+        key: item.id,
+        label: item.label,
+        subLabel: [occSuffix, ...phaseParts].filter(Boolean).join(' · '),
+        color: item.color,
+        minutes: item.totalMins,
+        count: metric === 'count' ? item.occurrenceCount : item.count,
+        max: item.maxMins,
+        occurrenceCount: item.occurrenceCount,
+        phases: item.phases,
+        topActivities: item.topActivities,
+        value: selectMetricValue(
+          {
+            minutes: item.totalMins,
+            count: item.occurrenceCount,
+            max: item.maxMins,
+          },
+          metric
+        ),
+      };
+    });
+    items.sort((a, b) => b.value - a.value);
+    return { dataSource, milestoneStats, ...finalizeSeries(items, metric) };
+  }
+
   if (dataSource === 'hourly') {
     const buckets = Array.from({ length: 24 }, (_, hour) => ({
       hour,
@@ -1555,12 +1616,15 @@ export function buildCustomDashboardDataset({
       entries,
       categories,
       tags,
+      milestones,
       period,
       customRange,
       categoryFilter,
       activityFilter,
       tagFilter,
       tagPhaseFilter,
+      milestoneFilter,
+      milestonePhaseFilter,
       timeFilter,
       timeToleranceMins,
       metric,
@@ -1795,6 +1859,7 @@ export function buildDailyAgendaDataset({
   entries = [],
   categories = [],
   tags = [],
+  milestones = [],
   targetDate = null,
   period = PERIODS.TODAY,
   customRange = null,
@@ -1802,6 +1867,8 @@ export function buildDailyAgendaDataset({
   activityFilter = 'global',
   tagFilter = 'global',
   tagPhaseFilter = 'global',
+  milestoneFilter = 'global',
+  milestonePhaseFilter = 'global',
   timeFilter = 'all',
   timeToleranceMins = 30,
   metric = 'minutes',
@@ -1814,11 +1881,14 @@ export function buildDailyAgendaDataset({
 } = {}) {
   const categoryList = Array.isArray(categories) ? categories : [];
   const categoryMap = new Map(categoryList.map(c => [c.id, c]));
+  const tagLabelMap = new Map((Array.isArray(tags) ? tags : []).filter(t => t?.id).map(t => [t.id, t.label]));
+  const milestoneLabelMap = new Map((Array.isArray(milestones) ? milestones : []).filter(m => m?.id).map(m => [m.id, m.label]));
 
   const catFiltered = filterEntriesByCategorySubtree(entries, categoryList, categoryFilter);
   const actFiltered = filterEntriesByActivity(catFiltered, activityFilter);
   const tagFiltered = filterEntriesByTag(actFiltered, tagFilter, tagPhaseFilter);
-  const periodFiltered = filterEntriesByPeriod(tagFiltered, period, refDate, customRange);
+  const milestoneFiltered = filterEntriesByMilestone(tagFiltered, milestoneFilter, milestonePhaseFilter);
+  const periodFiltered = filterEntriesByPeriod(milestoneFiltered, period, refDate, customRange);
   const periodEntries = filterEntriesByTimeFilter(periodFiltered, timeFilter, timeToleranceMins);
   const dateRange = getDateRangeForPeriod(period, refDate, customRange);
 
@@ -1841,6 +1911,7 @@ export function buildDailyAgendaDataset({
       activity: String(timer.activity || '').trim() || 'Activité',
       categoryId: timer.categoryId ?? timer.cat ?? null,
       tags: Array.isArray(timer.tags) ? timer.tags : [],
+      milestones: Array.isArray(timer.milestones) ? timer.milestones : [],
     };
     const liveKey = timer.id
       ? `id:${timer.id}`
@@ -1849,10 +1920,14 @@ export function buildDailyAgendaDataset({
     seenLiveIds.add(liveKey);
 
     if (
-      filterEntriesByTag(
-        filterEntriesByActivity(filterEntriesByCategorySubtree([candidate], categoryList, categoryFilter), activityFilter),
-        tagFilter,
-        tagPhaseFilter
+      filterEntriesByMilestone(
+        filterEntriesByTag(
+          filterEntriesByActivity(filterEntriesByCategorySubtree([candidate], categoryList, categoryFilter), activityFilter),
+          tagFilter,
+          tagPhaseFilter
+        ),
+        milestoneFilter,
+        milestonePhaseFilter
       ).length === 0
     ) {
       return;
@@ -1949,7 +2024,12 @@ export function buildDailyAgendaDataset({
           isPaused: Boolean(isPaused),
           isUncommitted: true,
           notes: typeof timer.content === 'string' ? timer.content.trim() : '',
-          tags: Array.isArray(timer.tags) ? timer.tags : [],
+          tags: Array.isArray(timer.tags)
+            ? timer.tags.map(r => ({ ...r, label: tagLabelMap.get(r?.tagId) || r?.tagId || '' }))
+            : [],
+          milestones: Array.isArray(timer.milestones)
+            ? timer.milestones.map(m => ({ ...m, label: milestoneLabelMap.get(m?.milestoneId) || m?.label || '' }))
+            : [],
         });
       }
 
@@ -2059,7 +2139,12 @@ export function buildDailyAgendaDataset({
               isPaused: false,
               isUncommitted: false,
               notes: typeof seg.notes === 'string' ? seg.notes.trim() : '',
-              tags: Array.isArray(seg.tags) ? seg.tags : [],
+              tags: Array.isArray(seg.tags)
+                ? seg.tags.map(r => ({ ...r, label: tagLabelMap.get(r?.tagId) || r?.tagId || '' }))
+                : [],
+              milestones: Array.isArray(seg.milestones)
+                ? seg.milestones.map(m => ({ ...m, label: milestoneLabelMap.get(m?.milestoneId) || m?.label || '' }))
+                : [],
             };
           })
           .filter(Boolean);
@@ -2246,10 +2331,24 @@ function normalizeEntryForComparison(entry, categoryMap) {
   };
 }
 
+function computeMedianNumber(values = []) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid];
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+const COMPARE_AGGREGATION_LABELS = Object.freeze({
+  avg: 'Moyenne',
+  median: 'Médiane',
+  last: 'Dernière',
+});
+
 /**
  * Compares a target session (or latest occurrence of an activity) against:
  * - 'yesterday': the closest occurrence of the same activity yesterday near the same hour
- * - 'periodAvg': average start time, end time, and active duration over a selected period
+ * - 'periodAvg': aggregation (Moyenne | Médiane | Dernière) of start time, end time, and active duration over a selected period
  * Pure function.
  */
 export function compareWithSimilarSessions({
@@ -2259,6 +2358,7 @@ export function compareWithSimilarSessions({
   targetEntryId = null,
   activity = null,
   mode = 'yesterday',
+  aggregation = 'avg',
   period = PERIODS.DAYS_30,
   customRange = null,
   refDate = today(),
@@ -2268,6 +2368,7 @@ export function compareWithSimilarSessions({
   const categoryList = Array.isArray(categories) ? categories : [];
   const categoryMap = new Map(categoryList.map(c => [c.id, c]));
   const primaryEntries = partitionEntriesByKind(Array.isArray(entries) ? entries : []).primaryEntries;
+  const resolvedAggregation = ['avg', 'median', 'last'].includes(aggregation) ? aggregation : 'avg';
 
   const normalizedAll = primaryEntries
     .map(e => normalizeEntryForComparison(e, categoryMap))
@@ -2310,6 +2411,8 @@ export function compareWithSimilarSessions({
       hasTarget: false,
       hasBaseline: false,
       mode: mode === 'periodAvg' ? 'periodAvg' : 'yesterday',
+      aggregation: resolvedAggregation,
+      aggregationLabel: COMPARE_AGGREGATION_LABELS[resolvedAggregation],
       activity: resolvedActivity,
       availableActivities,
       candidateEntries: [],
@@ -2347,32 +2450,60 @@ export function compareWithSimilarSessions({
     const sample = windowed.length > 0 ? windowed : inPeriod;
 
     if (sample.length > 0) {
-      const avgStartMins = Math.round(sample.reduce((s, e) => s + e.startMinutes, 0) / sample.length);
-      const avgUnwrappedEndMins = Math.round(sample.reduce((s, e) => s + e.unwrappedEndMinutes, 0) / sample.length);
-      const avgDurationSecs = Math.round(sample.reduce((s, e) => s + e.durationSecs, 0) / sample.length);
-      const avgMins = Math.round(avgDurationSecs / 60);
-      const avgPausedMs = Math.round(sample.reduce((s, e) => s + e.pausedMs, 0) / sample.length);
+      let aggStartMins;
+      let aggUnwrappedEndMins;
+      let aggDurationSecs;
+      let aggPausedMs;
+      const withinWindowFlag = windowed.length > 0 || !matchTimeWindow || tolNum === null;
       const minSecs = Math.min(...sample.map(e => e.durationSecs));
       const maxSecs = Math.max(...sample.map(e => e.durationSecs));
+
+      if (resolvedAggregation === 'last') {
+        const latest = sample[0];
+        aggStartMins = latest.startMinutes;
+        aggUnwrappedEndMins = latest.unwrappedEndMinutes;
+        aggDurationSecs = latest.durationSecs;
+        aggPausedMs = latest.pausedMs;
+      } else if (resolvedAggregation === 'median') {
+        aggStartMins = Math.round(computeMedianNumber(sample.map(e => e.startMinutes)));
+        aggUnwrappedEndMins = Math.round(computeMedianNumber(sample.map(e => e.unwrappedEndMinutes)));
+        aggDurationSecs = Math.round(computeMedianNumber(sample.map(e => e.durationSecs)));
+        aggPausedMs = Math.round(computeMedianNumber(sample.map(e => e.pausedMs)));
+      } else {
+        aggStartMins = Math.round(sample.reduce((s, e) => s + e.startMinutes, 0) / sample.length);
+        aggUnwrappedEndMins = Math.round(sample.reduce((s, e) => s + e.unwrappedEndMinutes, 0) / sample.length);
+        aggDurationSecs = Math.round(sample.reduce((s, e) => s + e.durationSecs, 0) / sample.length);
+        aggPausedMs = Math.round(sample.reduce((s, e) => s + e.pausedMs, 0) / sample.length);
+      }
+
+      const aggMins = Math.round(aggDurationSecs / 60);
+      const aggName = COMPARE_AGGREGATION_LABELS[resolvedAggregation];
+      const baseLabel = resolvedAggregation === 'last'
+        ? `Dernière (${sample[0].date}${withinWindowFlag && matchTimeWindow && tolNum !== null ? ` · ±${tolNum} min` : ''})`
+        : (windowed.length > 0 && matchTimeWindow && tolNum !== null
+            ? `${aggName} (${sample.length} sess. ±${tolNum} min)`
+            : `${aggName} période (${sample.length} session${sample.length > 1 ? 's' : ''})`);
+
       baseline = {
         kind: 'periodAvg',
-        label: windowed.length > 0 && matchTimeWindow && tolNum !== null
-          ? `Moyenne (${sample.length} sess. ±${tolNum} min)`
-          : `Moyenne période (${sample.length} session${sample.length > 1 ? 's' : ''})`,
+        aggregation: resolvedAggregation,
+        aggregationLabel: aggName,
+        label: baseLabel,
         sampleCount: sample.length,
-        withinTimeWindow: windowed.length > 0 || !matchTimeWindow || tolNum === null,
-        start: formatTime(avgStartMins),
-        end: formatTime(avgUnwrappedEndMins),
-        startMinutes: avgStartMins,
-        unwrappedEndMinutes: avgUnwrappedEndMins,
-        mins: avgMins,
-        durationSecs: avgDurationSecs,
-        formattedDuration: formatDuration(avgMins, { durationSecs: avgDurationSecs }),
+        withinTimeWindow: withinWindowFlag,
+        ...(resolvedAggregation === 'last' ? { date: sample[0].date, entryId: sample[0].id } : {}),
+        start: formatTime(aggStartMins),
+        end: formatTime(aggUnwrappedEndMins),
+        startMinutes: aggStartMins,
+        unwrappedEndMinutes: aggUnwrappedEndMins,
+        mins: aggMins,
+        durationSecs: aggDurationSecs,
+        formattedDuration: formatDuration(aggMins, { durationSecs: aggDurationSecs }),
         formattedMinDuration: formatDuration(Math.round(minSecs / 60), { durationSecs: minSecs }),
         formattedMaxDuration: formatDuration(Math.round(maxSecs / 60), { durationSecs: maxSecs }),
-        pausedMs: avgPausedMs,
-        formattedPauseDuration: avgPausedMs > 0
-          ? formatDuration(Math.floor(avgPausedMs / 60000), { durationSecs: Math.max(1, Math.floor(avgPausedMs / 1000)) })
+        pausedMs: aggPausedMs,
+        formattedPauseDuration: aggPausedMs > 0
+          ? formatDuration(Math.floor(aggPausedMs / 60000), { durationSecs: Math.max(1, Math.floor(aggPausedMs / 1000)) })
           : '',
       };
     }
@@ -2388,9 +2519,11 @@ export function compareWithSimilarSessions({
     if (yesterdayMatches.length > 0) {
       const best = yesterdayMatches[0];
       const distMins = Math.abs(best.startMinutes - resolvedTarget.startMinutes);
-      const withinTimeWindow = tolNum === null || distMins <= tolNum;
+      const withinTimeWindow = !matchTimeWindow || tolNum === null || distMins <= tolNum;
       baseline = {
         kind: 'yesterday',
+        aggregation: 'yesterday',
+        aggregationLabel: 'Hier',
         label: withinTimeWindow ? `Hier (${best.date})` : `Hier (${best.date} · autre heure)`,
         date: best.date,
         entryId: best.id,
@@ -2415,6 +2548,8 @@ export function compareWithSimilarSessions({
       hasTarget: true,
       hasBaseline: false,
       mode: mode === 'periodAvg' ? 'periodAvg' : 'yesterday',
+      aggregation: resolvedAggregation,
+      aggregationLabel: COMPARE_AGGREGATION_LABELS[resolvedAggregation],
       activity: resolvedTarget.activity,
       availableActivities,
       candidateEntries,
@@ -2457,6 +2592,8 @@ export function compareWithSimilarSessions({
     hasTarget: true,
     hasBaseline: true,
     mode: mode === 'periodAvg' ? 'periodAvg' : 'yesterday',
+    aggregation: resolvedAggregation,
+    aggregationLabel: COMPARE_AGGREGATION_LABELS[resolvedAggregation],
     activity: resolvedTarget.activity,
     availableActivities,
     candidateEntries,
@@ -2481,8 +2618,10 @@ export function buildAutomaticSessionComparison({
   refDate = today(),
   nowTs = Date.now(),
   timeToleranceMins = 60,
+  matchTimeWindow = true,
   period = PERIODS.DAYS_30,
   preferredMode = null,
+  aggregation = 'avg',
 } = {}) {
   let effectiveTarget = targetEntry;
   let isLive = false;
@@ -2523,14 +2662,16 @@ export function buildAutomaticSessionComparison({
     };
   }
 
+  const resolvedTol = matchTimeWindow ? timeToleranceMins : null;
+
   const yesterday = compareWithSimilarSessions({
     entries,
     categories,
     targetEntry: effectiveTarget,
     mode: 'yesterday',
     refDate,
-    timeToleranceMins,
-    matchTimeWindow: true,
+    timeToleranceMins: resolvedTol,
+    matchTimeWindow,
   });
 
   const periodAvg = compareWithSimilarSessions({
@@ -2538,10 +2679,11 @@ export function buildAutomaticSessionComparison({
     categories,
     targetEntry: effectiveTarget,
     mode: 'periodAvg',
+    aggregation,
     period,
     refDate,
-    timeToleranceMins,
-    matchTimeWindow: true,
+    timeToleranceMins: resolvedTol,
+    matchTimeWindow,
   });
 
   let primary = null;

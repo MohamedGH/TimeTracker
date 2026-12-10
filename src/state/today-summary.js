@@ -3,6 +3,9 @@ import { partitionEntriesByKind, isAppObservationEntry } from '../core/entry-pro
 import { today } from '../core/time.js';
 import { elapsedSeconds, computePauseSummary } from '../core/timer.js';
 import { normalizeAsyncTimersList, computeAsyncTimerProgress } from './async-timer-actions.js';
+import { normalizeEntryTagRefs } from '../core/tags.js';
+import { normalizeEntryMilestones } from '../core/milestones.js';
+import { normalizeReferenceLinks, normalizeReferencePhases } from '../core/reference-times.js';
 import {
   computeActivityRollups,
   getActivityRoots,
@@ -150,6 +153,9 @@ export function buildTodaySummary({
       categoryColor: catInfo.color,
       elapsedSecs: secs,
       startTime: activeTimer.startTime || '',
+      tags: normalizeEntryTagRefs(activeTimer.tags),
+      milestones: normalizeEntryMilestones(activeTimer.milestones),
+      referenceLinks: normalizeReferenceLinks(activeTimer.referenceLinks),
     });
   }
 
@@ -166,6 +172,9 @@ export function buildTodaySummary({
       categoryColor: catInfo.color,
       elapsedSecs: progress.elapsedSecs,
       startTime: asyncTimer.startTime || '',
+      tags: normalizeEntryTagRefs(asyncTimer.tags),
+      milestones: normalizeEntryMilestones(asyncTimer.milestones),
+      referenceLinks: normalizeReferenceLinks(asyncTimer.referenceLinks),
     });
   }
 
@@ -271,12 +280,16 @@ export function buildTodaySummary({
       const pauseSum = computePauseSummary(seg.pauseHistory, { pausedMs: seg.pausedMs });
       return {
         id: seg.id,
+        date: seg.date || resolvedRefDate,
+        endDate: seg.endDate || seg.date || resolvedRefDate,
         activity: seg.activity,
         categoryId: catInfo.id,
         categoryLabel: catInfo.label,
         categoryColor: catInfo.color,
         start: seg.start,
         end: seg.end,
+        startMinutes: seg.startMinutes,
+        endMinutes: seg.endMinutes,
         mins: Math.max(0, Number(seg.mins) || 0),
         durationSecs: segSecs,
         formattedDuration: formatDuration(seg.mins, { durationSecs: segSecs }),
@@ -293,6 +306,11 @@ export function buildTodaySummary({
         content: String(seg.content || savedMatch?.content || '').trim(),
         startContent: String(seg.startContent || savedMatch?.startContent || '').trim(),
         endContent: String(seg.endContent || savedMatch?.endContent || '').trim(),
+        tags: normalizeEntryTagRefs(seg.tags),
+        milestones: normalizeEntryMilestones(seg.milestones),
+        isReference: Boolean(seg.isReference),
+        referencePhases: normalizeReferencePhases(seg.referencePhases),
+        referenceLinks: normalizeReferenceLinks(seg.referenceLinks),
       };
     });
 

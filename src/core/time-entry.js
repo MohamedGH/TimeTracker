@@ -7,6 +7,13 @@ import {
   normalizeProvenance,
 } from './entry-provenance.js';
 import { isValidEntryTagsField, normalizeEntryTagRefs } from './tags.js';
+import { isValidEntryMilestonesField, normalizeEntryMilestones } from './milestones.js';
+import {
+  isValidReferenceLinksField,
+  isValidReferencePhasesField,
+  normalizeReferenceLinks,
+  normalizeReferencePhases,
+} from './reference-times.js';
 
 function computeDurationWithEndDate(date, start, endDate, end) {
   if (
@@ -69,6 +76,10 @@ export function createTimeEntry({
   startContent,
   endContent,
   tags,
+  milestones,
+  isReference,
+  referencePhases,
+  referenceLinks,
   updatedAt,
 } = {}) {
   const duration = Number.isFinite(mins)
@@ -117,6 +128,10 @@ export function createTimeEntry({
   });
   const resolvedNavContext = normalizeNavigationContext(navigationContext);
   const resolvedTags = normalizeEntryTagRefs(tags);
+  const resolvedMilestones = normalizeEntryMilestones(milestones);
+  const resolvedIsReference = isReference === true;
+  const resolvedReferencePhases = resolvedIsReference ? normalizeReferencePhases(referencePhases) : [];
+  const resolvedReferenceLinks = normalizeReferenceLinks(referenceLinks);
 
   return {
     id,
@@ -145,6 +160,10 @@ export function createTimeEntry({
     ...(resolvedStartContent ? { startContent: resolvedStartContent } : {}),
     ...(resolvedEndContent ? { endContent: resolvedEndContent } : {}),
     ...(resolvedTags.length > 0 ? { tags: resolvedTags } : {}),
+    ...(resolvedMilestones.length > 0 ? { milestones: resolvedMilestones } : {}),
+    ...(resolvedIsReference ? { isReference: true } : {}),
+    ...(resolvedReferencePhases.length > 0 ? { referencePhases: resolvedReferencePhases } : {}),
+    ...(resolvedReferenceLinks.length > 0 ? { referenceLinks: resolvedReferenceLinks } : {}),
     ...(Number.isFinite(Number(updatedAt)) && Number(updatedAt) > 0 ? { updatedAt: Number(updatedAt) } : {}),
   };
 }
@@ -186,6 +205,10 @@ export function isTimeEntry(value) {
     (value.content === undefined || value.content === null || typeof value.content === 'string') &&
     (value.startContent === undefined || value.startContent === null || typeof value.startContent === 'string') &&
     (value.endContent === undefined || value.endContent === null || typeof value.endContent === 'string') &&
-    isValidEntryTagsField(value.tags),
+    isValidEntryTagsField(value.tags) &&
+    isValidEntryMilestonesField(value.milestones) &&
+    (value.isReference === undefined || typeof value.isReference === 'boolean') &&
+    isValidReferencePhasesField(value.referencePhases) &&
+    isValidReferenceLinksField(value.referenceLinks),
   );
 }

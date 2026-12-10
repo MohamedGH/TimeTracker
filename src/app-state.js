@@ -28,6 +28,7 @@ import {
 import { normalizeTrashList } from './core/trash-manager.js';
 import { normalizeUiState } from './core/ui-state.js';
 import { normalizeTagsList } from './core/tags.js';
+import { normalizeMilestonesList } from './core/milestones.js';
 
 export async function createAppState() {
   await migratePersistedData();
@@ -37,6 +38,7 @@ export async function createAppState() {
     activities,
     storedCategories,
     storedTags,
+    storedMilestones,
     storedTemplates,
     storedActiveTemplateRun,
     activeTimer,
@@ -57,6 +59,7 @@ export async function createAppState() {
     getValue(STORAGE_KEYS.activities, []),
     getValue(STORAGE_KEYS.categories, []),
     getValue(STORAGE_KEYS.tags, []),
+    getValue(STORAGE_KEYS.milestones, []),
     getValue(STORAGE_KEYS.activityTemplates, []),
     getValue(STORAGE_KEYS.activeTemplateRun, null),
     getValue(STORAGE_KEYS.activeTimer, null),
@@ -121,6 +124,7 @@ export async function createAppState() {
     : [];
 
   const normalizedTags = normalizeTagsList(storedTags).map(t => stampItem(t, 1));
+  const normalizedMilestones = normalizeMilestonesList(storedMilestones).map(m => stampItem(m, 1));
   const normalizedEntries = normalizeEntries(entries, categories, []).map(e => stampItem(e, 1));
   const normalizedTemplates = normalizeTemplatesList(storedTemplates, categories).map(t => stampItem(t, 1));
   const normalizedActiveTemplateRun = normalizeActiveTemplateRun(storedActiveTemplateRun);
@@ -154,6 +158,7 @@ export async function createAppState() {
     activities: normalizedActivities.map(a => ({ ...a })),
     categories: [...categories],
     tags: [...normalizedTags],
+    milestones: [...normalizedMilestones],
     templates: [...normalizedTemplates],
   };
 
@@ -184,6 +189,7 @@ export async function createAppState() {
     activities: normalizedActivities,
     categories,
     tags: normalizedTags,
+    milestones: normalizedMilestones,
     activityTemplates: normalizedTemplates,
     deletedItems: normalizeTrashList(storedTrash),
     activeTemplateRun: normalizedActiveTemplateRun,
@@ -232,12 +238,14 @@ export async function createAppState() {
         const actDiff = diffAndStampCollection(lastPersistedSnapshot.activities, s.activities, currentTombstones.activities, nowMs);
         const catDiff = diffAndStampCollection(lastPersistedSnapshot.categories, s.categories, currentTombstones.categories, nowMs);
         const tagDiff = diffAndStampCollection(lastPersistedSnapshot.tags, s.tags || [], currentTombstones.tags, nowMs);
+        const milestoneDiff = diffAndStampCollection(lastPersistedSnapshot.milestones, s.milestones || [], currentTombstones.milestones, nowMs);
         const tplDiff = diffAndStampCollection(lastPersistedSnapshot.templates, s.activityTemplates || [], currentTombstones.templates, nowMs);
 
         s.entries = entryDiff.items;
         s.activities = actDiff.items;
         s.categories = catDiff.items;
         s.tags = tagDiff.items;
+        s.milestones = milestoneDiff.items;
         s.activityTemplates = tplDiff.items;
 
         const nextUiState = normalizeUiState({
@@ -255,6 +263,7 @@ export async function createAppState() {
           smState.activities = s.activities;
           smState.categories = s.categories;
           smState.tags = s.tags;
+          smState.milestones = s.milestones;
           smState.activityTemplates = s.activityTemplates;
           smState.deletedItems = s.deletedItems;
           smState.activeTemplateRun = s.activeTemplateRun;
@@ -279,6 +288,7 @@ export async function createAppState() {
           activities: actDiff.tombstones,
           categories: catDiff.tombstones,
           tags: tagDiff.tombstones,
+          milestones: milestoneDiff.tombstones,
           templates: tplDiff.tombstones,
         };
 
@@ -287,6 +297,7 @@ export async function createAppState() {
           activities: s.activities.map(a => ({ ...a })),
           categories: [...s.categories],
           tags: [...(s.tags || [])],
+          milestones: [...(s.milestones || [])],
           templates: [...s.activityTemplates],
         };
 
@@ -295,6 +306,7 @@ export async function createAppState() {
           setValue(STORAGE_KEYS.activities, s.activities),
           setValue(STORAGE_KEYS.categories, s.categories),
           setValue(STORAGE_KEYS.tags, s.tags),
+          setValue(STORAGE_KEYS.milestones, s.milestones),
           setValue(STORAGE_KEYS.activityTemplates, s.activityTemplates),
           setValue(STORAGE_KEYS.activeTemplateRun, s.activeTemplateRun || null),
           setValue(STORAGE_KEYS.activeTimer, s.activeTimer),
@@ -340,6 +352,7 @@ export async function createAppState() {
       activities: s.activities,
       categories: s.categories,
       tags: s.tags || [],
+      milestones: s.milestones || [],
       templates: s.activityTemplates || [],
       tombstones: currentTombstones,
       deviceId: currentSyncMeta.deviceId,
@@ -362,6 +375,9 @@ export async function createAppState() {
         if (Array.isArray(merged?.tags)) {
           s.tags = normalizeTagsList(merged.tags);
         }
+        if (Array.isArray(merged?.milestones)) {
+          s.milestones = normalizeMilestonesList(merged.milestones);
+        }
         if (Array.isArray(merged?.templates)) {
           s.activityTemplates = normalizeTemplatesList(merged.templates, s.categories);
         }
@@ -371,6 +387,7 @@ export async function createAppState() {
           activities: s.activities.map(a => ({ ...a })),
           categories: [...s.categories],
           tags: [...(s.tags || [])],
+          milestones: [...(s.milestones || [])],
           templates: [...(s.activityTemplates || [])],
         };
 
@@ -379,6 +396,7 @@ export async function createAppState() {
           setValue(STORAGE_KEYS.activities, s.activities),
           setValue(STORAGE_KEYS.categories, s.categories),
           setValue(STORAGE_KEYS.tags, s.tags || []),
+          setValue(STORAGE_KEYS.milestones, s.milestones || []),
           setValue(STORAGE_KEYS.activityTemplates, s.activityTemplates || []),
           setValue(STORAGE_KEYS.syncTombstones, nextTombstones),
         ]);
@@ -439,6 +457,7 @@ export async function createAppState() {
       activities: [],
       categories: DEFAULT_CATEGORIES.map(c => stampItem({ ...c }, 1)),
       tags: [],
+      milestones: [],
       templates: [],
     };
     currentSyncMeta = {

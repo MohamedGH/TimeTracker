@@ -152,6 +152,7 @@ export const STORAGE_KEYS = Object.freeze({
   activities: 'time-activities',
   categories: 'time-categories',
   tags: 'time-tags',
+  milestones: 'time-milestones',
   activityTemplates: 'time-activity-templates',
   activeTemplateRun: 'time-active-template-run',
   // Legacy key kept readable for one-way migration.

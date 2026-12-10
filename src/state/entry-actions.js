@@ -10,6 +10,12 @@ import {
   formatEntryTagsSummary,
   normalizeEntryTagRefs,
 } from '../core/tags.js';
+import {
+  entryMatchesMilestoneFilter,
+  formatEntryMilestonesSummary,
+  normalizeEntryMilestones,
+} from '../core/milestones.js';
+import { normalizeReferenceLinks } from '../core/reference-times.js';
 import { ensureSavedActivity, findSavedActivityMatch } from './activity-actions.js';
 
 function generateId() {
@@ -294,6 +300,8 @@ export function splitTimeEntryState(
   };
 
   const inheritedTags = normalizeEntryTagRefs(target.tags);
+  const inheritedMilestones = normalizeEntryMilestones(target.milestones);
+  const inheritedReferenceLinks = normalizeReferenceLinks(target.referenceLinks);
   const firstEntry = createTimeEntry({
     id: target.id,
     activity: check.firstActivity,
@@ -313,6 +321,8 @@ export function splitTimeEntryState(
     startContent: firstActivityChanged ? (savedFirst?.startContent || '') : target.startContent,
     endContent: firstActivityChanged ? (savedFirst?.endContent || '') : target.endContent,
     tags: inheritedTags,
+    milestones: inheritedMilestones,
+    referenceLinks: inheritedReferenceLinks,
   });
 
   const secondEntry = createTimeEntry({
@@ -331,6 +341,8 @@ export function splitTimeEntryState(
     startContent: savedSecond?.startContent || '',
     endContent: savedSecond?.endContent || '',
     tags: inheritedTags,
+    milestones: inheritedMilestones,
+    referenceLinks: inheritedReferenceLinks,
   });
 
   const nextEntries = [
@@ -494,11 +506,14 @@ export function filterEntriesForList({
   entries = [],
   categories = [],
   tags = [],
+  milestones = [],
   dateFilter = 'all',
   categoryFilter = 'all',
   activityFilter = 'all',
   tagFilter = 'all',
   tagPhaseFilter = 'all',
+  milestoneFilter = 'all',
+  milestonePhaseFilter = 'all',
   searchQuery = '',
   todayDate = '',
 } = {}) {
@@ -544,9 +559,14 @@ export function filterEntriesForList({
       return false;
     }
 
+    if (!entryMatchesMilestoneFilter(entry, milestoneFilter, milestonePhaseFilter)) {
+      return false;
+    }
+
     if (normalizedQuery) {
       const catPath = entry.categoryId ? formatCategoryPath(safeCategories, entry.categoryId) : 'sans categorie';
       const tagsSummary = formatEntryTagsSummary(entry, tags);
+      const milestonesSummary = formatEntryMilestonesSummary(entry, milestones);
       const haystack = normalizeSearchText([
         entry.activity,
         entry.date,
@@ -557,6 +577,7 @@ export function filterEntriesForList({
         entry.endContent,
         catPath,
         tagsSummary,
+        milestonesSummary,
       ].filter(Boolean).join(' '));
       if (!haystack.includes(normalizedQuery)) return false;
     }

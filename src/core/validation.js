@@ -2,12 +2,15 @@ import { isValidCoordinates } from './geo/geo-location.js';
 import { validateCategoryTree } from './category-tree.js';
 import { ENTRY_KINDS } from './entry-provenance.js';
 import { isValidEntryTagsField, isValidTag } from './tags.js';
+import { isValidEntryMilestonesField, isValidMilestone } from './milestones.js';
+import { isValidReferenceLinksField, isValidReferencePhasesField } from './reference-times.js';
 
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 export const MAX_IMPORT_ITEMS = 50000;
 export const MAX_IMPORT_CATEGORIES = 5000;
 export const MAX_IMPORT_TEMPLATES = 5000;
 export const MAX_IMPORT_TAGS = 2000;
+export const MAX_IMPORT_MILESTONES = 2000;
 export const MAX_OBJECT_DEPTH = 32;
 export const MAX_DURATION_MINS = 525600;
 
@@ -140,6 +143,10 @@ export function isTimeEntry(value) {
     && (value.endLocation === undefined || value.endLocation === null || isValidCoordinates(value.endLocation))
     && (value.location === undefined || value.location === null || isValidCoordinates(value.location))
     && isValidEntryTagsField(value.tags)
+    && isValidEntryMilestonesField(value.milestones)
+    && (value.isReference === undefined || typeof value.isReference === 'boolean')
+    && isValidReferencePhasesField(value.referencePhases)
+    && isValidReferenceLinksField(value.referenceLinks)
   );
 }
 
@@ -166,6 +173,10 @@ export function isSavedActivity(value) {
 
 export function isTag(value) {
   return isValidTag(value);
+}
+
+export function isMilestone(value) {
+  return isValidMilestone(value);
 }
 
 export function isCategory(value) {
@@ -294,6 +305,7 @@ export function validateImportData(value) {
   const savedActivities = value.savedActivities ?? [];
   const categories = value.categories ?? [];
   const tags = value.tags ?? [];
+  const milestones = value.milestones ?? [];
   const activityTemplates = value.activityTemplates ?? [];
 
   if (!Array.isArray(entries) || entries.length > MAX_IMPORT_ITEMS || !entries.every(isTimeEntry)) {
@@ -308,12 +320,16 @@ export function validateImportData(value) {
   if (!Array.isArray(tags) || tags.length > MAX_IMPORT_TAGS || !tags.every(isTag)) {
     throw new Error('Étiquettes invalides.');
   }
+  if (!Array.isArray(milestones) || milestones.length > MAX_IMPORT_MILESTONES || !milestones.every(isMilestone)) {
+    throw new Error('Jalons invalides.');
+  }
   if (!Array.isArray(activityTemplates) || activityTemplates.length > MAX_IMPORT_TEMPLATES || !activityTemplates.every(isActivityTemplate)) {
     throw new Error('Gabarits d’activité invalides.');
   }
 
   if (findDuplicateId(categories)) throw new Error('Identifiants de catégories dupliqués.');
   if (findDuplicateId(tags)) throw new Error('Identifiants d’étiquettes dupliqués.');
+  if (findDuplicateId(milestones)) throw new Error('Identifiants de jalons dupliqués.');
   if (findDuplicateId(entries)) throw new Error('Identifiants d’entrées dupliqués.');
   if (findDuplicateId(savedActivities)) throw new Error('Identifiants d’activités enregistrées dupliqués.');
   if (findDuplicateId(activityTemplates)) throw new Error('Identifiants de gabarits dupliqués.');
@@ -335,6 +351,7 @@ export function validateImportData(value) {
     savedActivities,
     categories,
     tags,
+    milestones,
     activityTemplates,
   };
 }

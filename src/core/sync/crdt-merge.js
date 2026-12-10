@@ -10,12 +10,14 @@ import {
   MAX_IMPORT_BYTES,
   MAX_IMPORT_CATEGORIES,
   MAX_IMPORT_ITEMS,
+  MAX_IMPORT_MILESTONES,
   MAX_IMPORT_TEMPLATES,
   MAX_IMPORT_TAGS,
   hasSafeObjectStructure,
 } from '../validation.js';
 import { ENTRY_KINDS } from '../entry-provenance.js';
 import { normalizeTagsList } from '../tags.js';
+import { normalizeMilestonesList } from '../milestones.js';
 
 export const SYNC_FORMAT = 'timetracker-sync-v1';
 
@@ -25,6 +27,7 @@ export function emptyTombstones() {
     activities: {},
     categories: {},
     tags: {},
+    milestones: {},
     templates: {},
   };
 }
@@ -45,6 +48,7 @@ export function normalizeTombstones(raw) {
     activities: cleanMap(src.activities),
     categories: cleanMap(src.categories),
     tags: cleanMap(src.tags),
+    milestones: cleanMap(src.milestones),
     templates: cleanMap(src.templates),
   };
 }
@@ -297,17 +301,27 @@ export function mergeSyncPayloads(localPayload, remotePayload) {
   );
   const repairedTags = normalizeTagsList(tagMerge.items);
 
+  const milestoneMerge = mergeCollectionLww(
+    localPayload?.milestones || [],
+    remotePayload?.milestones || [],
+    localT.milestones,
+    remoteT.milestones
+  );
+  const repairedMilestones = normalizeMilestonesList(milestoneMerge.items);
+
   return {
     entries: repairedEntries,
     activities: repairedActivities,
     categories: repairedCategories,
     tags: repairedTags,
+    milestones: repairedMilestones,
     templates: repairedTemplates,
     tombstones: {
       entries: entryMerge.tombstones,
       activities: actMerge.tombstones,
       categories: catMerge.tombstones,
       tags: tagMerge.tombstones,
+      milestones: milestoneMerge.tombstones,
       templates: tplMerge.tombstones,
     },
   };
@@ -319,6 +333,7 @@ export function serializeSyncPayload({
   savedActivities = [],
   categories = [],
   tags = [],
+  milestones = [],
   templates = [],
   activityTemplates = [],
   tombstones = emptyTombstones(),
@@ -336,6 +351,7 @@ export function serializeSyncPayload({
     savedActivities: actList.map(a => stampItem({ ...a, categoryId: a.categoryId ?? null })),
     categories: categories.map(c => stampItem({ ...c, parentId: c.parentId ?? null })),
     tags: normalizeTagsList(tags).map(t => stampItem({ ...t })),
+    milestones: normalizeMilestonesList(milestones).map(m => stampItem({ ...m })),
     templates: tplList.map(t => stampItem({ ...t })),
     tombstones: normalizeTombstones(tombstones),
   };
@@ -402,6 +418,12 @@ function isValidSyncTagShape(tag) {
   return true;
 }
 
+function isValidSyncMilestoneShape(milestone) {
+  if (milestone.label !== undefined && (typeof milestone.label !== 'string' || milestone.label.length > 200)) return false;
+  if (milestone.color !== undefined && milestone.color !== null && (typeof milestone.color !== 'string' || milestone.color.length > 50)) return false;
+  return true;
+}
+
 export function parseSyncPayload(raw) {
   let parsed = raw;
   if (typeof raw === 'string') {
@@ -428,6 +450,7 @@ export function parseSyncPayload(raw) {
   const activities = assertSyncItemsValid(rawActivities, 'activities', MAX_IMPORT_ITEMS);
   const categories = assertSyncItemsValid(parsed.categories, 'categories', MAX_IMPORT_CATEGORIES, isValidSyncCategoryShape);
   const tags = assertSyncItemsValid(parsed.tags, 'tags', MAX_IMPORT_TAGS, isValidSyncTagShape);
+  const milestones = assertSyncItemsValid(parsed.milestones, 'milestones', MAX_IMPORT_MILESTONES, isValidSyncMilestoneShape);
   const templates = assertSyncItemsValid(rawTemplates, 'templates', MAX_IMPORT_TEMPLATES, isValidSyncTemplateShape);
 
   return {
@@ -438,6 +461,7 @@ export function parseSyncPayload(raw) {
     activities,
     categories,
     tags,
+    milestones,
     templates,
     tombstones: normalizeTombstones(parsed.tombstones),
   };

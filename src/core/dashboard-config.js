@@ -7,6 +7,7 @@ export const DASHBOARD_WIDGET_KINDS = Object.freeze({
   KPI: 'kpi',
   COMPARE: 'compare',
   TAGS: 'tags',
+  MILESTONES: 'milestones',
   CHART: 'chart',
   MAP: 'map',
   CATEGORY_TREE: 'categoryTree',
@@ -49,6 +50,7 @@ export const DASHBOARD_DATA_SOURCES = Object.freeze({
   SUBCATEGORIES: 'subcategories',
   ACTIVITIES: 'activities',
   TAGS: 'tags',
+  MILESTONES: 'milestones',
   HOURLY: 'hourly',
   AGENDA: 'agenda',
   GANTT: 'gantt',
@@ -95,6 +97,14 @@ export const DASHBOARD_DATA_SOURCE_DEFS = Object.freeze([
     id: 'tags',
     label: 'Statistiques par étiquette',
     description: 'Répartition et temps par étiquette (avant, pendant, après)',
+    defaultChartType: 'horizontalBar',
+    compatibleCharts: ['horizontalBar', 'bar', 'donut', 'treemap', 'radar', 'table'],
+    compatibleMetrics: ['minutes', 'count', 'avg', 'max'],
+  },
+  {
+    id: 'milestones',
+    label: 'Statistiques par jalon',
+    description: 'Occurrences, durées et répartition par jalon (avant, pendant, après)',
     defaultChartType: 'horizontalBar',
     compatibleCharts: ['horizontalBar', 'bar', 'donut', 'treemap', 'radar', 'table'],
     compatibleMetrics: ['minutes', 'count', 'avg', 'max'],
@@ -227,6 +237,7 @@ export const BUILTIN_WIDGET_LABELS = Object.freeze({
   kpi: 'Indicateurs clés',
   compare: 'Comparaison (hier / moyenne)',
   tags: 'Statistiques par étiquette',
+  milestones: 'Statistiques par jalon',
   map: 'Carte des lieux d’activité',
   categoryTree: 'Arborescence Catégories & Activités',
   insights: 'Observations & Suggestions',
@@ -308,6 +319,7 @@ export const DASHBOARD_PRESETS = Object.freeze([
         visible: true,
       },
       { id: 'w-tags', kind: 'tags', width: 'full', visible: true },
+      { id: 'w-milestones', kind: 'milestones', width: 'full', visible: true },
       { id: 'w-map', kind: 'map', width: 'full', visible: true },
       { id: 'w-tree', kind: 'categoryTree', width: 'full', visible: true },
       { id: 'w-insights', kind: 'insights', width: 'full', visible: false },
@@ -421,6 +433,7 @@ export const DASHBOARD_PRESETS = Object.freeze([
         visible: true,
       },
       { id: 'w-tags', kind: 'tags', width: 'full', visible: true },
+      { id: 'w-milestones', kind: 'milestones', width: 'full', visible: true },
       { id: 'w-insights', kind: 'insights', width: 'full', visible: false },
     ],
   },
@@ -464,6 +477,7 @@ export const DASHBOARD_PRESETS = Object.freeze([
         visible: true,
       },
       { id: 'w-tags', kind: 'tags', width: 'full', visible: true },
+      { id: 'w-milestones', kind: 'milestones', width: 'full', visible: true },
     ],
   },
 ]);
@@ -584,6 +598,22 @@ export const QUICK_CHART_TEMPLATES = Object.freeze([
     id: 'tpl-tags-table',
     label: 'Tableau des étiquettes & phases',
     dataSource: 'tags',
+    chartType: 'table',
+    metric: 'minutes',
+    width: 'full',
+  },
+  {
+    id: 'tpl-milestones-bar',
+    label: 'Temps par jalon (Barres)',
+    dataSource: 'milestones',
+    chartType: 'horizontalBar',
+    metric: 'minutes',
+    width: 'half',
+  },
+  {
+    id: 'tpl-milestones-table',
+    label: 'Tableau des jalons & phases',
+    dataSource: 'milestones',
     chartType: 'table',
     metric: 'minutes',
     width: 'full',
@@ -732,6 +762,12 @@ function normalizeWidget(raw, idx) {
   const tagPhaseFilter = typeof raw.tagPhaseFilter === 'string' && raw.tagPhaseFilter.trim()
     ? raw.tagPhaseFilter.trim()
     : 'global';
+  const milestoneFilter = typeof raw.milestoneFilter === 'string' && raw.milestoneFilter.trim()
+    ? raw.milestoneFilter.trim()
+    : 'global';
+  const milestonePhaseFilter = typeof raw.milestonePhaseFilter === 'string' && raw.milestonePhaseFilter.trim()
+    ? raw.milestonePhaseFilter.trim()
+    : 'global';
   const timeFilter = normalizeWidgetTimeFilter(raw.timeFilter);
   const timeToleranceMins = normalizeWidgetTimeTolerance(raw.timeToleranceMins);
   const title = typeof raw.title === 'string' && raw.title.trim()
@@ -751,6 +787,8 @@ function normalizeWidget(raw, idx) {
     activityFilter,
     tagFilter,
     tagPhaseFilter,
+    milestoneFilter,
+    milestonePhaseFilter,
     timeFilter,
     timeToleranceMins,
     width,
@@ -800,6 +838,18 @@ export function normalizeDashboardConfig(raw) {
     widgets.splice(insertAt, 0, {
       id: 'w-tags',
       kind: DASHBOARD_WIDGET_KINDS.TAGS,
+      width: 'full',
+      visible: true,
+    });
+  }
+
+  if (!widgets.some(w => w.kind === DASHBOARD_WIDGET_KINDS.MILESTONES)) {
+    const tagsIdx = widgets.findIndex(w => w.kind === DASHBOARD_WIDGET_KINDS.TAGS);
+    const mapIdx = widgets.findIndex(w => w.kind === DASHBOARD_WIDGET_KINDS.MAP);
+    const insertAt = tagsIdx >= 0 ? tagsIdx + 1 : (mapIdx >= 0 ? mapIdx : widgets.length);
+    widgets.splice(insertAt, 0, {
+      id: 'w-milestones',
+      kind: DASHBOARD_WIDGET_KINDS.MILESTONES,
       width: 'full',
       visible: true,
     });
@@ -855,6 +905,12 @@ export function addChartWidget(config, widgetInput = {}) {
   const tagPhaseFilter = typeof widgetInput.tagPhaseFilter === 'string' && widgetInput.tagPhaseFilter.trim()
     ? widgetInput.tagPhaseFilter.trim()
     : 'global';
+  const milestoneFilter = typeof widgetInput.milestoneFilter === 'string' && widgetInput.milestoneFilter.trim()
+    ? widgetInput.milestoneFilter.trim()
+    : 'global';
+  const milestonePhaseFilter = typeof widgetInput.milestonePhaseFilter === 'string' && widgetInput.milestonePhaseFilter.trim()
+    ? widgetInput.milestonePhaseFilter.trim()
+    : 'global';
   const timeFilter = normalizeWidgetTimeFilter(widgetInput.timeFilter);
   const timeToleranceMins = normalizeWidgetTimeTolerance(widgetInput.timeToleranceMins);
 
@@ -871,6 +927,8 @@ export function addChartWidget(config, widgetInput = {}) {
     activityFilter,
     tagFilter,
     tagPhaseFilter,
+    milestoneFilter,
+    milestonePhaseFilter,
     timeFilter,
     timeToleranceMins,
     width,
@@ -966,6 +1024,12 @@ export function updateDashboardWidget(config, widgetId, patch = {}) {
       tagPhaseFilter: typeof patch.tagPhaseFilter === 'string' && patch.tagPhaseFilter.trim()
         ? patch.tagPhaseFilter.trim()
         : (w.tagPhaseFilter || 'global'),
+      milestoneFilter: typeof patch.milestoneFilter === 'string' && patch.milestoneFilter.trim()
+        ? patch.milestoneFilter.trim()
+        : (w.milestoneFilter || 'global'),
+      milestonePhaseFilter: typeof patch.milestonePhaseFilter === 'string' && patch.milestonePhaseFilter.trim()
+        ? patch.milestonePhaseFilter.trim()
+        : (w.milestonePhaseFilter || 'global'),
       timeFilter: nextTimeFilter,
       timeToleranceMins: nextTimeToleranceMins,
       width: DASHBOARD_WIDGET_WIDTHS.includes(patch.width) ? patch.width : w.width,

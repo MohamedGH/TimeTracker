@@ -8,6 +8,17 @@ import {
   normalizeProvenance,
 } from './entry-provenance.js';
 import { isValidEntryTagsField, normalizeEntryTagRefs, normalizeTagsList } from './tags.js';
+import {
+  isValidEntryMilestonesField,
+  normalizeEntryMilestones,
+  normalizeMilestonesList,
+} from './milestones.js';
+import {
+  isValidReferenceLinksField,
+  isValidReferencePhasesField,
+  normalizeReferenceLinks,
+  normalizeReferencePhases,
+} from './reference-times.js';
 
 export const DEFAULT_CATEGORIES = Object.freeze([
   { id: 'travail', label: 'Travail', color: '#4A5A75', parentId: null, builtin: true },
@@ -44,7 +55,11 @@ export function isValidEntry(entry) {
     (entry.content === undefined || entry.content === null || typeof entry.content === 'string') &&
     (entry.startContent === undefined || entry.startContent === null || typeof entry.startContent === 'string') &&
     (entry.endContent === undefined || entry.endContent === null || typeof entry.endContent === 'string') &&
-    isValidEntryTagsField(entry.tags));
+    isValidEntryTagsField(entry.tags) &&
+    isValidEntryMilestonesField(entry.milestones) &&
+    (entry.isReference === undefined || typeof entry.isReference === 'boolean') &&
+    isValidReferencePhasesField(entry.referencePhases) &&
+    isValidReferenceLinksField(entry.referenceLinks));
 }
 
 export function normalizeEntries(value, categories = [], legacySubCategories = []) {
@@ -72,6 +87,10 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
         && Number.isFinite(Number(entry.durationSecs)) && Number(entry.durationSecs) >= 0;
       const durationSecs = hasDurationSecs ? Math.round(Number(entry.durationSecs)) : null;
       const tags = normalizeEntryTagRefs(entry.tags);
+      const milestones = normalizeEntryMilestones(entry.milestones);
+      const isReference = entry.isReference === true;
+      const referencePhases = isReference ? normalizeReferencePhases(entry.referencePhases) : [];
+      const referenceLinks = normalizeReferenceLinks(entry.referenceLinks);
       const {
         location: _rawLocation,
         startLocation: _rawStart,
@@ -86,6 +105,10 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
         navigationContext: _rawNavContext,
         durationSecs: _rawDurationSecs,
         tags: _rawTags,
+        milestones: _rawMilestones,
+        isReference: _rawIsRef,
+        referencePhases: _rawRefPhases,
+        referenceLinks: _rawRefLinks,
         ...rest
       } = entry;
       return {
@@ -108,6 +131,10 @@ export function normalizeEntries(value, categories = [], legacySubCategories = [
         ...(startContent ? { startContent } : {}),
         ...(endContent ? { endContent } : {}),
         ...(tags.length > 0 ? { tags } : {}),
+        ...(milestones.length > 0 ? { milestones } : {}),
+        ...(isReference ? { isReference: true } : {}),
+        ...(referencePhases.length > 0 ? { referencePhases } : {}),
+        ...(referenceLinks.length > 0 ? { referenceLinks } : {}),
       };
     });
 }
@@ -127,6 +154,7 @@ export function validateBackup(data) {
     savedActivities: normalizeList(data.savedActivities),
     categories,
     tags: normalizeTagsList(data.tags),
+    milestones: normalizeMilestonesList(data.milestones),
     activityTemplates: normalizeList(data.activityTemplates),
   };
 }

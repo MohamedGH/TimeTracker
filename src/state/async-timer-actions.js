@@ -2,6 +2,8 @@ import { createTimeEntry } from '../core/time-entry.js';
 import { createTimerState, elapsedMinutes, elapsedSeconds, getTimerActiveMs } from '../core/timer.js';
 import { normalizeLocation } from '../core/geo/geo-location.js';
 import { normalizeEntryTagRefs, TAG_PHASES } from '../core/tags.js';
+import { MILESTONE_PHASES, normalizeEntryMilestones } from '../core/milestones.js';
+import { normalizeReferenceLinks } from '../core/reference-times.js';
 
 function cleanText(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -39,6 +41,8 @@ export function normalizeAsyncTimer(raw) {
   const startContent = cleanText(raw.startContent);
   const endContent = cleanText(raw.endContent);
   const tags = normalizeEntryTagRefs(raw.tags, { defaultPhase: TAG_PHASES.PENDANT });
+  const milestones = normalizeEntryMilestones(raw.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT });
+  const referenceLinks = normalizeReferenceLinks(raw.referenceLinks);
 
   return {
     id,
@@ -56,6 +60,8 @@ export function normalizeAsyncTimer(raw) {
     ...(startContent ? { startContent } : {}),
     ...(endContent ? { endContent } : {}),
     ...(tags.length > 0 ? { tags } : {}),
+    ...(milestones.length > 0 ? { milestones } : {}),
+    ...(referenceLinks.length > 0 ? { referenceLinks } : {}),
   };
 }
 
@@ -87,6 +93,8 @@ export function createAsyncTimer({
   startContent = '',
   endContent = '',
   tags = [],
+  milestones = [],
+  referenceLinks = [],
 } = {}) {
   const cleanActivity = cleanText(activity);
   const resolvedCategoryId = categoryId ?? cat ?? null;
@@ -107,6 +115,8 @@ export function createAsyncTimer({
     startContent,
     endContent,
     tags,
+    milestones,
+    referenceLinks,
   });
 }
 
@@ -162,6 +172,8 @@ export function stopAsyncTimerInList(
     startContent: target.startContent || '',
     endContent: target.endContent || '',
     tags: normalizeEntryTagRefs(target.tags, { defaultPhase: TAG_PHASES.PENDANT }),
+    milestones: normalizeEntryMilestones(target.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT }),
+    referenceLinks: normalizeReferenceLinks(target.referenceLinks),
   });
 
   return {
@@ -222,6 +234,8 @@ export function demoteActiveTimerToAsync(activeTimer, activeAsyncTimers = [], { 
     startContent: activeTimer.startContent || '',
     endContent: activeTimer.endContent || '',
     tags: normalizeEntryTagRefs(activeTimer.tags, { defaultPhase: TAG_PHASES.PENDANT }),
+    milestones: normalizeEntryMilestones(activeTimer.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT }),
+    referenceLinks: normalizeReferenceLinks(activeTimer.referenceLinks),
   });
 
   return {
@@ -262,6 +276,8 @@ export function promoteAsyncTimerToActive(activeTimer, activeAsyncTimers = [], t
     startContent: target.startContent || '',
     endContent: target.endContent || '',
     tags: normalizeEntryTagRefs(target.tags, { defaultPhase: TAG_PHASES.PENDANT }),
+    milestones: normalizeEntryMilestones(target.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT }),
+    referenceLinks: normalizeReferenceLinks(target.referenceLinks),
   });
 
   return {

@@ -159,6 +159,30 @@ export function findTagByLabel(tags = [], label = '') {
   return tags.find(t => t && normalizeSearch(t.label) === key) || null;
 }
 
+export function ensureTagByLabel(
+  tags = [],
+  { label = '', color = null, defaultPhase = null, nowMs = Date.now() } = {}
+) {
+  const cleanLabel = String(label || '').trim();
+  if (!cleanLabel) throw new Error('Le nom de l’étiquette est requis.');
+  const list = normalizeTagsList(tags);
+  const existing = findTagByLabel(list, cleanLabel);
+  if (existing) {
+    return { tag: existing, tags: list, created: false };
+  }
+  const tag = createTag({
+    label: cleanLabel,
+    color: color || DEFAULT_TAG_COLORS[list.length % DEFAULT_TAG_COLORS.length],
+    defaultPhase,
+    nowMs,
+  });
+  return {
+    tag,
+    tags: normalizeTagsList([...list, tag]),
+    created: true,
+  };
+}
+
 export function upsertTagInList(tags = [], tagInput = {}, nowMs = Date.now()) {
   const list = normalizeTagsList(tags);
   const safeNow = Number.isFinite(Number(nowMs)) && Number(nowMs) > 0 ? Number(nowMs) : Date.now();
@@ -317,9 +341,14 @@ export function entryMatchesTagFilter(entry, tagFilter = 'all', phaseFilter = 'a
     : normalizeTagPhase(phaseFilter, 'all');
   const refs = normalizeEntryTagRefs(entry?.tags);
 
-  if (normTag === '__untagged__') {
+  if (normTag === '__untagged__' || normTag === '__none__') {
     if (normPhase === 'all') return refs.length === 0;
     return !refs.some(ref => ref.phase === normPhase);
+  }
+
+  if (normTag === '__any__') {
+    if (normPhase === 'all') return refs.length > 0;
+    return refs.some(ref => ref.phase === normPhase);
   }
 
   if (normTag === 'all' || normTag === 'global') {

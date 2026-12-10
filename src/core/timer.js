@@ -4,6 +4,8 @@
 
 import { normalizeLocation } from './geo/geo-location.js';
 import { normalizeEntryTagRefs, TAG_PHASES } from './tags.js';
+import { MILESTONE_PHASES, normalizeEntryMilestones } from './milestones.js';
+import { normalizeReferenceLinks } from './reference-times.js';
 
 function cleanContent(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -35,6 +37,8 @@ export function createTimerState(timer = null) {
     ? timer.pausedTemplateRun
     : null;
   const tags = normalizeEntryTagRefs(timer.tags, { defaultPhase: TAG_PHASES.PENDANT });
+  const milestones = normalizeEntryMilestones(timer.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT });
+  const referenceLinks = normalizeReferenceLinks(timer.referenceLinks);
   const {
     location: _legacyLoc,
     content: _c,
@@ -46,6 +50,8 @@ export function createTimerState(timer = null) {
     pausedTemplateRun: _ptr,
     pauseHistory: _ph,
     tags: _tags,
+    milestones: _milestones,
+    referenceLinks: _refLinks,
     id: _id,
     ...rest
   } = timer;
@@ -63,6 +69,8 @@ export function createTimerState(timer = null) {
     ...(startContent ? { startContent } : {}),
     ...(endContent ? { endContent } : {}),
     ...(tags.length > 0 ? { tags } : {}),
+    ...(milestones.length > 0 ? { milestones } : {}),
+    ...(referenceLinks.length > 0 ? { referenceLinks } : {}),
   };
 }
 
@@ -84,6 +92,8 @@ export function createActiveTimer({
   startContent = '',
   endContent = '',
   tags = [],
+  milestones = [],
+  referenceLinks = [],
 }) {
   const resolvedCategoryId = categoryId ?? cat;
   if (!activity || !resolvedCategoryId || !Number.isFinite(startTs) || !startTime || !date) {
@@ -94,6 +104,8 @@ export function createActiveTimer({
   const cleanStartContent = cleanContent(startContent);
   const cleanEndContent = cleanContent(endContent);
   const resolvedTags = normalizeEntryTagRefs(tags, { defaultPhase: TAG_PHASES.AVANT });
+  const resolvedMilestones = normalizeEntryMilestones(milestones, { defaultPhase: MILESTONE_PHASES.AVANT });
+  const resolvedReferenceLinks = normalizeReferenceLinks(referenceLinks);
   const safePausedMs = Number.isFinite(Number(pausedMs)) && Number(pausedMs) > 0
     ? Math.round(Number(pausedMs))
     : 0;
@@ -127,6 +139,8 @@ export function createActiveTimer({
     ...(cleanStartContent ? { startContent: cleanStartContent } : {}),
     ...(cleanEndContent ? { endContent: cleanEndContent } : {}),
     ...(resolvedTags.length > 0 ? { tags: resolvedTags } : {}),
+    ...(resolvedMilestones.length > 0 ? { milestones: resolvedMilestones } : {}),
+    ...(resolvedReferenceLinks.length > 0 ? { referenceLinks: resolvedReferenceLinks } : {}),
   };
 }
 
@@ -449,6 +463,8 @@ export function timerToEntry(timer, endTime = null, endDate = null, id = crypto.
   const startContent = cleanContent(timer.startContent);
   const endContent = cleanContent(timer.endContent);
   const resolvedTags = normalizeEntryTagRefs(timer.tags, { defaultPhase: TAG_PHASES.PENDANT });
+  const resolvedMilestones = normalizeEntryMilestones(timer.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT });
+  const resolvedReferenceLinks = normalizeReferenceLinks(timer.referenceLinks);
   const activeMs = getTimerActiveMs(timer, effectiveNow);
   const mins = Math.max(0, Math.floor(activeMs / 60000));
   const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
@@ -487,6 +503,8 @@ export function timerToEntry(timer, endTime = null, endDate = null, id = crypto.
     ...(startContent ? { startContent } : {}),
     ...(endContent ? { endContent } : {}),
     ...(resolvedTags.length > 0 ? { tags: resolvedTags } : {}),
+    ...(resolvedMilestones.length > 0 ? { milestones: resolvedMilestones } : {}),
+    ...(resolvedReferenceLinks.length > 0 ? { referenceLinks: resolvedReferenceLinks } : {}),
   };
 }
 

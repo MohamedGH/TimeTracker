@@ -14,6 +14,7 @@ export const TRASH_ITEM_KINDS = Object.freeze({
   TEMPLATE: 'template',
   CATEGORY: 'category',
   TAG: 'tag',
+  MILESTONE: 'milestone',
 });
 
 export const DEFAULT_MAX_TRASH_ITEMS = 50;
@@ -49,6 +50,9 @@ function resolveRecordLabel(kind, item, related) {
   if (kind === TRASH_ITEM_KINDS.TAG) {
     return String(item?.label || 'Étiquette').trim();
   }
+  if (kind === TRASH_ITEM_KINDS.MILESTONE) {
+    return String(item?.label || 'Jalon').trim();
+  }
   return 'Élément';
 }
 
@@ -63,6 +67,9 @@ function resolveRecordSubtitle(kind, item) {
   }
   if (kind === TRASH_ITEM_KINDS.TAG) {
     return item?.defaultPhase ? `Phase par défaut : ${item.defaultPhase}` : 'Étiquette';
+  }
+  if (kind === TRASH_ITEM_KINDS.MILESTONE) {
+    return item?.defaultPhase ? `Phase par défaut : ${item.defaultPhase}` : 'Jalon';
   }
   return '';
 }
@@ -207,7 +214,9 @@ export function filterTrashRecords(trashList = [], { kindFilter = 'all', searchQ
               ? 'categorie'
               : rec.kind === TRASH_ITEM_KINDS.TAG
                 ? 'etiquette'
-                : '';
+                : rec.kind === TRASH_ITEM_KINDS.MILESTONE
+                  ? 'jalon'
+                  : '';
       const haystack = normalizeSearchText([
         rec.label,
         rec.subtitle,
@@ -252,6 +261,7 @@ export function restoreTrashRecord(stateSlice = {}, trashId, { nowMs = Date.now(
   const entries = Array.isArray(stateSlice.entries) ? stateSlice.entries : [];
   const activities = Array.isArray(stateSlice.activities) ? stateSlice.activities : [];
   const tags = Array.isArray(stateSlice.tags) ? stateSlice.tags : [];
+  const milestones = Array.isArray(stateSlice.milestones) ? stateSlice.milestones : [];
   const activityTemplates = Array.isArray(stateSlice.activityTemplates) ? stateSlice.activityTemplates : [];
   const categoryIdSet = new Set(categories.map(c => c.id));
 
@@ -409,6 +419,38 @@ export function restoreTrashRecord(stateSlice = {}, trashId, { nowMs = Date.now(
     };
   }
 
+  if (record.kind === TRASH_ITEM_KINDS.MILESTONE) {
+    const rawMilestone = cloneData(record.item);
+    const restoredMilestone = touchItem(rawMilestone, nowMs);
+    const nextMilestones = milestones.some(m => m.id === restoredMilestone.id)
+      ? milestones.map(m => (m.id === restoredMilestone.id ? restoredMilestone : m))
+      : [...milestones, restoredMilestone];
+
+    const restoredEntryRefs = record.related?.removedEntryMilestoneRefs || {};
+    const nextEntries = entries.map((entry) => {
+      const removedRefs = restoredEntryRefs[entry.id];
+      if (!Array.isArray(removedRefs) || !removedRefs.length) return entry;
+      const existing = Array.isArray(entry.milestones) ? entry.milestones : [];
+      const merged = [...existing];
+      for (const ref of removedRefs) {
+        if (!merged.some(r => r.id && ref.id && r.id === ref.id)) {
+          merged.push(ref);
+        }
+      }
+      return touchItem({ ...entry, milestones: merged }, nowMs);
+    });
+
+    return {
+      nextState: {
+        ...stateSlice,
+        milestones: nextMilestones,
+        entries: nextEntries,
+        deletedItems: remainingTrash,
+      },
+      restoredRecord: record,
+    };
+  }
+
   return {
     nextState: {
       ...stateSlice,
@@ -421,6 +463,7 @@ export function restoreTrashRecord(stateSlice = {}, trashId, { nowMs = Date.now(
 const RESTORE_KIND_PRIORITY = Object.freeze({
   [TRASH_ITEM_KINDS.CATEGORY]: 0,
   [TRASH_ITEM_KINDS.TAG]: 1,
+  [TRASH_ITEM_KINDS.MILESTONE]: 1,
   [TRASH_ITEM_KINDS.ACTIVITY]: 2,
   [TRASH_ITEM_KINDS.TEMPLATE]: 3,
   [TRASH_ITEM_KINDS.ENTRY]: 4,

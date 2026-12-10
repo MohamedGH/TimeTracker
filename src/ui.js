@@ -1,4 +1,55 @@
 import { formatCategoryPath, getDescendants } from './core/category-tree.js';
+import {
+  TAG_PHASES,
+  TAG_PHASE_LIST,
+  TAG_PHASE_LABELS,
+  TAG_PHASE_SHORT_LABELS,
+  DEFAULT_TAG_COLORS,
+  normalizeTagsList,
+  upsertTagInList,
+  deleteTagFromList,
+  ensureTagByLabel,
+  normalizeEntryTagRefs,
+  toggleEntryTagRef,
+  removeEntryTagRef,
+  resolveEntryTagItems,
+  filterEntriesByTag,
+  computeTagStatistics,
+} from './core/tags.js';
+import {
+  MILESTONE_PHASES,
+  MILESTONE_PHASE_LIST,
+  MILESTONE_PHASE_LABELS,
+  MILESTONE_PHASE_SHORT_LABELS,
+  DEFAULT_MILESTONE_COLORS,
+  normalizeMilestonesList,
+  upsertMilestoneInList,
+  deleteMilestoneFromList,
+  ensureMilestoneByLabel,
+  normalizeEntryMilestones,
+  addEntryMilestone,
+  removeEntryMilestone,
+  toggleEntryMilestone,
+  resolveEntryMilestoneItems,
+  expandEntriesByMilestones,
+  filterEntriesByMilestone,
+  computeMilestoneStatistics,
+} from './core/milestones.js';
+import {
+  REFERENCE_PHASES,
+  REFERENCE_PHASE_LABELS,
+  normalizeReferencePhases,
+  normalizeReferenceLinks,
+  addReferenceLink,
+  removeReferenceLink,
+  collectAvailableReferenceEntries,
+  compareWithReferenceLinks,
+} from './core/reference-times.js';
+import {
+  VALID_COALESCE_GAP_MINS,
+  normalizeCoalesceMaxGapMins,
+  coalesceNearbyEntries,
+} from './core/entry-coalesce.js';
 import { createTimeEntry } from './core/time-entry.js';
 import {
   createActiveTimer,
@@ -275,6 +326,8 @@ export function createUI({
     activities: state.activities,
     categories: state.categories,
     templates: state.activityTemplates || [],
+    tags: state.tags || [],
+    milestones: state.milestones || [],
     tombstones: {},
     deviceId: 'local',
   }),
@@ -284,6 +337,12 @@ export function createUI({
     state.categories = merged.categories;
     if (Array.isArray(merged?.templates)) {
       state.activityTemplates = normalizeTemplatesList(merged.templates, state.categories);
+    }
+    if (Array.isArray(merged?.tags)) {
+      state.tags = normalizeTagsList(merged.tags);
+    }
+    if (Array.isArray(merged?.milestones)) {
+      state.milestones = normalizeMilestonesList(merged.milestones);
     }
     await persistRaw?.(state);
   },
@@ -309,6 +368,8 @@ export function createUI({
       smState.activities = state.activities;
       smState.categories = state.categories;
       smState.activityTemplates = state.activityTemplates;
+      smState.tags = Array.isArray(state.tags) ? state.tags : [];
+      smState.milestones = Array.isArray(state.milestones) ? state.milestones : [];
       smState.deletedItems = state.deletedItems;
       smState.activeTemplateRun = state.activeTemplateRun;
       smState.activeTimer = state.activeTimer;
@@ -338,6 +399,8 @@ export function createUI({
       state.activities = smState.activities;
       state.categories = smState.categories;
       state.activityTemplates = smState.activityTemplates;
+      if (Array.isArray(smState.tags)) state.tags = smState.tags;
+      if (Array.isArray(smState.milestones)) state.milestones = smState.milestones;
       state.deletedItems = smState.deletedItems;
       state.pausedTimers = Array.isArray(smState.pausedTimers) ? smState.pausedTimers : [];
       state.activeAsyncTimers = smState.activeAsyncTimers;
@@ -486,6 +549,12 @@ export function createUI({
   let manualDurationMins = 30;
   let manualDurationAnchorSide = 'start'; // 'start' | 'end'
   let manualDurationEditingId = null;
+  let manualMetaEditingId = null;
+  let manualEntryTags = [];
+  let manualEntryMilestones = [];
+  let manualEntryReferenceLinks = [];
+  let manualEntryIsReference = false;
+  let manualEntryReferencePhases = [];
   let todaySummaryView = 'grouped'; // 'grouped' | 'timeline' | 'agenda' | 'gantt'
   let todaySummaryExpanded = false;
   let todayAgendaFullDay = false;
@@ -497,7 +566,19 @@ export function createUI({
   let comparePeriod = '30';
   let compareToleranceMins = 60;
   let compareMatchTimeWindow = true;
-  let timerCompareMode = 'auto'; // 'auto' | 'yesterday' | 'periodAvg'
+  let draftSearchTags = [];
+  let draftSearchMilestones = [];
+  let draftSearchReferenceLinks = [];
+  let entriesTagFilter = 'all';
+  let entriesTagPhaseFilter = 'all';
+  let entriesMilestoneFilter = 'all';
+  let entriesMilestonePhaseFilter = 'all';
+  let tagsCardPhaseFilter = 'all';
+  let entriesQuickAttachId = null;
+  let timerQuickAttachOpen = false;
+  let pausedQuickAttachId = null;
+  let asyncQuickAttachId = null;
+  const expandedCoalescedGroupKeys = new Set();
   let entriesDateFilter = 'all'; // 'all' | 'today' | '7d'
   let entriesCategoryFilter = 'all';
   let entriesActivityFilter = 'all';
@@ -921,6 +1002,8 @@ export function createUI({
     state.activities = nextState.activities;
     state.categories = nextState.categories;
     state.activityTemplates = nextState.activityTemplates;
+    state.tags = normalizeTagsList(nextState.tags || []);
+    state.milestones = normalizeMilestonesList(nextState.milestones || []);
     state.deletedItems = nextState.deletedItems;
     state.activeTimer = nextState.activeTimer;
     state.activeAsyncTimers = Array.isArray(nextState.activeAsyncTimers) ? nextState.activeAsyncTimers : [];
@@ -1978,6 +2061,8 @@ export function createUI({
     state.activities = nextState.activities;
     state.categories = nextState.categories;
     state.activityTemplates = nextState.activityTemplates;
+    if (Array.isArray(nextState.tags)) state.tags = normalizeTagsList(nextState.tags);
+    if (Array.isArray(nextState.milestones)) state.milestones = normalizeMilestonesList(nextState.milestones);
     state.deletedItems = nextState.deletedItems;
     syncCollectionRefsToStateManager();
     await persist();
@@ -2009,6 +2094,8 @@ export function createUI({
     state.activities = nextState.activities;
     state.categories = nextState.categories;
     state.activityTemplates = nextState.activityTemplates;
+    if (Array.isArray(nextState.tags)) state.tags = normalizeTagsList(nextState.tags);
+    if (Array.isArray(nextState.milestones)) state.milestones = normalizeMilestonesList(nextState.milestones);
     state.deletedItems = nextState.deletedItems;
     for (const rec of restoredRecords) {
       selectedTrashIds.delete(rec.id);
@@ -2195,6 +2282,9 @@ export function createUI({
       content,
       startContent,
       endContent,
+      tags: normalizeEntryTagRefs(t.tags),
+      milestones: normalizeEntryMilestones(t.milestones),
+      referenceLinks: normalizeReferenceLinks(t.referenceLinks),
     });
     if (!startLocation && t.startTs) {
       pendingStartEntryByStartTs.set(t.startTs, entry.id);
@@ -2715,6 +2805,7 @@ export function createUI({
       state.tab === 'dashboard' ? dashboardPage() :
       state.tab === 'categories' ? categoriesPage() :
       state.tab === 'pages' ? pagesHubPage() :
+      state.tab === 'tags' ? renderWidgetSubpage('tags', tagsCard()) :
       state.tab === 'templates' ? renderWidgetSubpage('templates', templatesCard()) :
       state.tab === 'activities' ? renderWidgetSubpage('activities', activitiesCard()) :
       state.tab === 'entries' ? entriesPage() :
@@ -3133,7 +3224,672 @@ export function createUI({
       <rect x="3" y="13" width="8" height="8" rx="1"/>
       <rect x="13" y="13" width="8" height="8" rx="1"/>
     </svg>`,
+    tags: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/>
+      <line x1="7" y1="7" x2="7.01" y2="7"/>
+    </svg>`,
   };
+
+  function getTimerCompareConfig() {
+    const ui = state.uiState || DEFAULT_UI_STATE;
+    return {
+      mode: ui.timerCompareMode || 'auto',
+      aggregation: ui.timerCompareAggregation || 'avg',
+      period: ui.timerComparePeriod || '30',
+      matchTimeWindow: ui.timerCompareMatchTimeWindow !== undefined ? Boolean(ui.timerCompareMatchTimeWindow) : true,
+      toleranceMins: Number(ui.timerCompareToleranceMins) || 60,
+    };
+  }
+
+  function getEntriesDisplayPrefs() {
+    const ui = state.uiState || DEFAULT_UI_STATE;
+    return {
+      expandMilestones: Boolean(ui.entriesExpandMilestones),
+      coalesceSimilar: Boolean(ui.entriesCoalesceSimilar),
+      coalesceMaxGapMins: normalizeCoalesceMaxGapMins(ui.entriesCoalesceMaxGapMins ?? 15),
+    };
+  }
+
+  function getTodayDisplayPrefs() {
+    const ui = state.uiState || DEFAULT_UI_STATE;
+    return {
+      expandMilestones: Boolean(ui.todayExpandMilestones),
+      coalesceSimilar: Boolean(ui.todayCoalesceSimilar),
+      coalesceMaxGapMins: normalizeCoalesceMaxGapMins(ui.todayCoalesceMaxGapMins ?? 15),
+    };
+  }
+
+  async function handleUpdateEntryMeta(entryId, patch = {}, checkpointLabel = 'Modification des métadonnées') {
+    if (!entryId) return false;
+    const idx = (state.entries || []).findIndex(e => e.id === entryId);
+    if (idx < 0) return false;
+    recordUndoCheckpoint(checkpointLabel);
+    const current = state.entries[idx];
+    const nextTags = patch.tags !== undefined ? normalizeEntryTagRefs(patch.tags) : normalizeEntryTagRefs(current.tags);
+    const nextMilestones = patch.milestones !== undefined ? normalizeEntryMilestones(patch.milestones) : normalizeEntryMilestones(current.milestones);
+    const nextRefLinks = patch.referenceLinks !== undefined ? normalizeReferenceLinks(patch.referenceLinks) : normalizeReferenceLinks(current.referenceLinks);
+    const nextIsRef = patch.isReference !== undefined ? Boolean(patch.isReference) : Boolean(current.isReference);
+    const nextRefPhases = patch.referencePhases !== undefined
+      ? normalizeReferencePhases(patch.referencePhases)
+      : normalizeReferencePhases(current.referencePhases);
+
+    state.entries = state.entries.map((entry, i) => (
+      i !== idx
+        ? entry
+        : {
+            ...entry,
+            tags: nextTags,
+            milestones: nextMilestones,
+            referenceLinks: nextRefLinks,
+            ...(nextIsRef ? { isReference: true, referencePhases: nextRefPhases } : { isReference: false, referencePhases: [] }),
+          }
+    ));
+    syncCollectionRefsToStateManager();
+    await persistSafelyForAction('entry-meta');
+    rerender();
+    return true;
+  }
+
+  async function handleUpdateActiveTimerMeta(patch = {}) {
+    if (!state.activeTimer) return false;
+    recordUndoCheckpoint('Mise à jour chrono (étiquettes / jalons)');
+    const next = {
+      ...state.activeTimer,
+      ...(patch.tags !== undefined ? { tags: normalizeEntryTagRefs(patch.tags) } : {}),
+      ...(patch.milestones !== undefined ? { milestones: normalizeEntryMilestones(patch.milestones) } : {}),
+      ...(patch.referenceLinks !== undefined ? { referenceLinks: normalizeReferenceLinks(patch.referenceLinks) } : {}),
+    };
+    state.activeTimer = next;
+    state.timerUpdatedAt = Date.now();
+    dispatchStateAction(() => _stateManager?.actions?.patchActiveTimerMeta?.(patch));
+    await persistSafelyForAction('timer-meta');
+    rerender();
+    return true;
+  }
+
+  async function handleUpdatePausedTimerMeta(timerId, patch = {}) {
+    if (!timerId || !Array.isArray(state.pausedTimers)) return false;
+    recordUndoCheckpoint('Mise à jour chrono en pause');
+    state.pausedTimers = state.pausedTimers.map((p) => (
+      p.id !== timerId
+        ? p
+        : {
+            ...p,
+            ...(patch.tags !== undefined ? { tags: normalizeEntryTagRefs(patch.tags) } : {}),
+            ...(patch.milestones !== undefined ? { milestones: normalizeEntryMilestones(patch.milestones) } : {}),
+            ...(patch.referenceLinks !== undefined ? { referenceLinks: normalizeReferenceLinks(patch.referenceLinks) } : {}),
+          }
+    ));
+    syncCollectionRefsToStateManager();
+    await persistSafelyForAction('paused-timer-meta');
+    rerender();
+    return true;
+  }
+
+  async function handleUpdateAsyncTimerMeta(timerId, patch = {}) {
+    const list = normalizeAsyncTimersList(state.activeAsyncTimers);
+    if (!timerId || !list.length) return false;
+    recordUndoCheckpoint('Mise à jour chrono parallèle');
+    state.activeAsyncTimers = list.map((item) => (
+      item.id !== timerId
+        ? item
+        : {
+            ...item,
+            ...(patch.tags !== undefined ? { tags: normalizeEntryTagRefs(patch.tags) } : {}),
+            ...(patch.milestones !== undefined ? { milestones: normalizeEntryMilestones(patch.milestones) } : {}),
+            ...(patch.referenceLinks !== undefined ? { referenceLinks: normalizeReferenceLinks(patch.referenceLinks) } : {}),
+          }
+    ));
+    syncCollectionRefsToStateManager();
+    await persistSafelyForAction('async-timer-meta');
+    rerender();
+    return true;
+  }
+
+  function renderEntryMetaTokens({
+    entry = null,
+    tagsValue = null,
+    milestonesValue = null,
+    referenceLinksValue = null,
+    isReferenceValue = null,
+    referencePhasesValue = null,
+    compact = false,
+    centered = false,
+    onRemoveTag = null,
+    onRemoveMilestone = null,
+  } = {}) {
+    const tagItems = resolveEntryTagItems(tagsValue ?? entry?.tags ?? [], state.tags || []);
+    const milestoneItems = resolveEntryMilestoneItems(milestonesValue ?? entry?.milestones ?? [], state.milestones || []);
+    const refLinks = normalizeReferenceLinks(referenceLinksValue ?? entry?.referenceLinks ?? []);
+    const isRef = isReferenceValue !== null ? Boolean(isReferenceValue) : Boolean(entry?.isReference);
+    const refPhases = normalizeReferencePhases(referencePhasesValue ?? entry?.referencePhases ?? []);
+
+    if (!tagItems.length && !milestoneItems.length && !refLinks.length && !isRef) {
+      return null;
+    }
+
+    const row = node('div', `meta-tokens-row ${centered ? 'is-centered' : ''}`.trim());
+    row.dataset.metaTokensRow = 'true';
+
+    for (const item of tagItems) {
+      const tok = node('span', 'meta-token is-tag');
+      tok.dataset.tagToken = item.tagId;
+      tok.dataset.tagPhase = item.phase;
+      const swatch = node('span', 'meta-token-swatch');
+      swatch.style.backgroundColor = item.color;
+      tok.append(
+        swatch,
+        node('span', 'meta-token-phase', compact ? item.phaseShortLabel : item.phaseLabel),
+        node('span', 'meta-token-label', item.label)
+      );
+      if (typeof onRemoveTag === 'function') {
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'meta-token-remove';
+        rm.textContent = '×';
+        rm.setAttribute('aria-label', `Retirer l’étiquette ${item.label}`);
+        rm.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onRemoveTag(item);
+        };
+        tok.appendChild(rm);
+      }
+      row.appendChild(tok);
+    }
+
+    for (const ms of milestoneItems) {
+      const tok = node('span', 'meta-token is-milestone');
+      tok.dataset.milestoneToken = ms.milestoneId;
+      tok.dataset.milestonePhase = ms.phase;
+      const swatch = node('span', 'meta-token-swatch');
+      swatch.style.backgroundColor = ms.color;
+      tok.append(
+        swatch,
+        node('span', 'meta-token-phase', `Jalon · ${compact ? ms.phaseShortLabel : ms.phaseLabel}`),
+        node('span', 'meta-token-label', ms.label)
+      );
+      if (ms.atTime) {
+        tok.appendChild(node('span', 'meta-token-time', ms.atTime));
+      }
+      if (typeof onRemoveMilestone === 'function') {
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'meta-token-remove';
+        rm.textContent = '×';
+        rm.setAttribute('aria-label', `Retirer le jalon ${ms.label}`);
+        rm.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onRemoveMilestone(ms);
+        };
+        tok.appendChild(rm);
+      }
+      row.appendChild(tok);
+    }
+
+    if (isRef) {
+      const tok = node('span', 'meta-token is-reference');
+      tok.dataset.referenceBadge = 'true';
+      const phasesText = refPhases.length
+        ? refPhases.map(p => REFERENCE_PHASE_LABELS[p] || p).join('/')
+        : 'Temps de réf.';
+      tok.append(
+        node('span', 'meta-token-phase', 'Réf.'),
+        node('span', 'meta-token-label', phasesText)
+      );
+      row.appendChild(tok);
+    }
+
+    if (refLinks.length > 0 && compact) {
+      const tok = node('span', 'meta-token is-reference');
+      tok.dataset.referenceLinksCount = String(refLinks.length);
+      tok.append(
+        node('span', 'meta-token-phase', 'Vs réf.'),
+        node('span', 'meta-token-label', `${refLinks.length}`)
+      );
+      row.appendChild(tok);
+    }
+
+    return row;
+  }
+
+  function renderReferenceComparisonList({
+    targetEntry = null,
+    activeTimer = null,
+    referenceLinks = null,
+    nowTs = Date.now(),
+    compact = false,
+  } = {}) {
+    const cmp = compareWithReferenceLinks({
+      targetEntry,
+      activeTimer,
+      entries: state.entries || [],
+      referenceLinks,
+      refDate: today(),
+      nowTs,
+    });
+    if (!cmp.hasLinks) return null;
+
+    const list = node('div', 'reference-comparison-list');
+    list.dataset.referenceComparisonList = 'true';
+    for (const item of cmp.items) {
+      const row = node('div', 'reference-comparison-row');
+      row.dataset.refComparePhase = item.phase;
+      row.dataset.refEntryId = item.refEntryId;
+
+      const main = node('div', 'reference-comparison-main');
+      main.appendChild(node('span', 'meta-token-phase', item.phaseLabel));
+      if (item.missing || !item.refSnapshot) {
+        main.appendChild(node('span', 'muted', 'Entrée de référence introuvable'));
+      } else {
+        const refLabel = `${item.refSnapshot.activity} (${item.refSnapshot.date} ${item.refSnapshot.start}–${item.refSnapshot.end} · ${item.refSnapshot.formattedDuration})`;
+        main.appendChild(node('strong', null, refLabel));
+        if (item.note) main.appendChild(node('span', 'muted', `· ${item.note}`));
+      }
+      row.appendChild(main);
+
+      if (!item.missing && item.refSnapshot && cmp.targetSnapshot) {
+        const deltas = node('div', 'reference-comparison-main');
+        deltas.append(
+          node('span', 'reference-delta-chip', `Début ${item.startLabel}`),
+          node('span', 'reference-delta-chip', `Durée ${item.durationLabel}`)
+        );
+        if (!compact) {
+          deltas.appendChild(node('span', 'reference-delta-chip', `Fin ${item.endLabel}`));
+        }
+        row.appendChild(deltas);
+      }
+
+      list.appendChild(row);
+    }
+    return list;
+  }
+
+  function renderTagAndMilestonePicker({
+    title = 'Étiquettes & Jalons',
+    tagsValue = [],
+    milestonesValue = [],
+    defaultPhase = TAG_PHASES.PENDANT,
+    showMilestoneAtTime = true,
+    onChange = () => {},
+  } = {}) {
+    const wrap = node('div', 'picker-panel');
+    wrap.dataset.tagMilestonePicker = 'true';
+    let currentPhase = TAG_PHASE_LIST.includes(defaultPhase) ? defaultPhase : TAG_PHASES.PENDANT;
+    let currentTags = normalizeEntryTagRefs(tagsValue);
+    let currentMilestones = normalizeEntryMilestones(milestonesValue);
+
+    const headerRow = node('div', 'picker-header-row');
+    headerRow.appendChild(node('span', 'picker-title', title));
+
+    const phaseControl = node('div', 'phase-segmented-control');
+    phaseControl.setAttribute('role', 'group');
+    phaseControl.setAttribute('aria-label', 'Phase temporelle');
+    const phaseButtons = new Map();
+    for (const p of TAG_PHASE_LIST) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `phase-segment-btn ${currentPhase === p ? 'active' : ''}`.trim();
+      btn.dataset.behaviorTarget = `picker-phase-${p}`;
+      btn.textContent = TAG_PHASE_LABELS[p];
+      phaseButtons.set(p, btn);
+      phaseControl.appendChild(btn);
+    }
+    headerRow.appendChild(phaseControl);
+    wrap.appendChild(headerRow);
+
+    const attachedHost = node('div', 'picker-attached-host');
+    const tagsChoicesHost = node('div', 'picker-chips-row');
+    const milestonesChoicesHost = node('div', 'picker-chips-row');
+
+    const emitChange = (nextTags, nextMilestones) => {
+      currentTags = normalizeEntryTagRefs(nextTags);
+      currentMilestones = normalizeEntryMilestones(nextMilestones);
+      onChange({ tags: currentTags, milestones: currentMilestones });
+      refreshPickerDom();
+    };
+
+    const refreshPickerDom = () => {
+      for (const [p, btn] of phaseButtons.entries()) {
+        const active = p === currentPhase;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+
+      attachedHost.replaceChildren();
+      const attachedTokens = renderEntryMetaTokens({
+        tagsValue: currentTags,
+        milestonesValue: currentMilestones,
+        onRemoveTag: (item) => {
+          emitChange(removeEntryTagRef(currentTags, item.tagId, item.phase), currentMilestones);
+        },
+        onRemoveMilestone: (ms) => {
+          emitChange(currentTags, removeEntryMilestone(currentMilestones, ms.id || ms.milestoneId, ms.phase));
+        },
+      });
+      if (attachedTokens) attachedHost.appendChild(attachedTokens);
+
+      tagsChoicesHost.replaceChildren();
+      const catalogTags = normalizeTagsList(state.tags || []);
+      if (!catalogTags.length) {
+        tagsChoicesHost.appendChild(node('span', 'muted', 'Aucune étiquette — créez-en une ci-dessous'));
+      } else {
+        for (const tag of catalogTags) {
+          const isAttached = currentTags.some(ref => ref.tagId === tag.id && ref.phase === currentPhase);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `picker-choice-btn ${isAttached ? 'active' : ''}`.trim();
+          btn.dataset.tagChoiceId = tag.id;
+          const sw = node('span', 'meta-token-swatch');
+          sw.style.backgroundColor = tag.color;
+          btn.append(sw, document.createTextNode(`${isAttached ? '✓ ' : ''}${tag.label}`));
+          btn.onclick = () => {
+            emitChange(toggleEntryTagRef(currentTags, tag.id, currentPhase), currentMilestones);
+          };
+          tagsChoicesHost.appendChild(btn);
+        }
+      }
+
+      milestonesChoicesHost.replaceChildren();
+      const catalogMilestones = normalizeMilestonesList(state.milestones || []);
+      if (!catalogMilestones.length) {
+        milestonesChoicesHost.appendChild(node('span', 'muted', 'Aucun jalon — créez-en un ci-dessous'));
+      } else {
+        for (const ms of catalogMilestones) {
+          const isAttached = currentMilestones.some(att => att.milestoneId === ms.id && att.phase === currentPhase);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `picker-choice-btn ${isAttached ? 'active' : ''}`.trim();
+          btn.dataset.milestoneChoiceId = ms.id;
+          const sw = node('span', 'meta-token-swatch');
+          sw.style.backgroundColor = ms.color;
+          btn.append(sw, document.createTextNode(`${isAttached ? '✓ ' : ''}${ms.label}`));
+          btn.onclick = () => {
+            emitChange(currentTags, toggleEntryMilestone(currentMilestones, ms.id, currentPhase, { label: ms.label }));
+          };
+          milestonesChoicesHost.appendChild(btn);
+        }
+      }
+    };
+
+    for (const [p, btn] of phaseButtons.entries()) {
+      btn.onclick = () => {
+        currentPhase = p;
+        refreshPickerDom();
+      };
+    }
+
+    const tagsGroup = node('div', 'picker-group');
+    tagsGroup.append(node('span', 'picker-group-label', 'Étiquettes (Avant / Pendant / Après)'), tagsChoicesHost);
+    const tagCreateRow = node('div', 'picker-create-row');
+    const tagInput = document.createElement('input');
+    tagInput.type = 'text';
+    tagInput.className = 'picker-create-input';
+    tagInput.placeholder = 'Créer ou associer une étiquette…';
+    tagInput.dataset.behaviorTarget = 'picker-tag-input';
+    const addTagAction = async () => {
+      const clean = tagInput.value.trim();
+      if (!clean) return;
+      const ensured = ensureTagByLabel(state.tags || [], {
+        label: clean,
+        defaultPhase: currentPhase,
+      });
+      if (ensured.created) {
+        state.tags = ensured.tags;
+        syncCollectionRefsToStateManager();
+        await persistSafelyForAction('tag-auto-create');
+      }
+      tagInput.value = '';
+      const nextTags = currentTags.some(ref => ref.tagId === ensured.tag.id && ref.phase === currentPhase)
+        ? currentTags
+        : [...currentTags, { tagId: ensured.tag.id, phase: currentPhase }];
+      emitChange(nextTags, currentMilestones);
+    };
+    tagInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addTagAction();
+      }
+    });
+    const addTagBtn = button('+ Étiquette', 'small secondary', 'picker-tag-add');
+    addTagBtn.onclick = () => addTagAction();
+    tagCreateRow.append(tagInput, addTagBtn);
+    tagsGroup.appendChild(tagCreateRow);
+
+    const milestonesGroup = node('div', 'picker-group');
+    milestonesGroup.append(node('span', 'picker-group-label', 'Jalons (auto-créés si nouveaux)'), milestonesChoicesHost);
+    const msCreateRow = node('div', 'picker-create-row');
+    const msInput = document.createElement('input');
+    msInput.type = 'text';
+    msInput.className = 'picker-create-input';
+    msInput.placeholder = 'Nom du jalon (ex : Préparation, Point mi-parcours…)';
+    msInput.dataset.behaviorTarget = 'picker-milestone-input';
+
+    let msTimeInput = null;
+    if (showMilestoneAtTime) {
+      msTimeInput = document.createElement('input');
+      msTimeInput.type = 'time';
+      msTimeInput.className = 'picker-time-input';
+      msTimeInput.title = 'Heure du jalon (optionnelle)';
+      msTimeInput.setAttribute('aria-label', 'Heure du jalon');
+    }
+
+    const msNoteInput = document.createElement('input');
+    msNoteInput.type = 'text';
+    msNoteInput.className = 'picker-note-input';
+    msNoteInput.placeholder = 'Note (opt.)';
+
+    const addMsAction = async () => {
+      const clean = msInput.value.trim();
+      if (!clean) return;
+      const ensured = ensureMilestoneByLabel(state.milestones || [], {
+        label: clean,
+        defaultPhase: currentPhase,
+      });
+      if (ensured.created) {
+        state.milestones = ensured.milestones;
+        syncCollectionRefsToStateManager();
+        await persistSafelyForAction('milestone-auto-create');
+      }
+      const atTimeVal = msTimeInput ? msTimeInput.value.trim() : '';
+      const noteVal = msNoteInput.value.trim();
+      msInput.value = '';
+      if (msTimeInput) msTimeInput.value = '';
+      msNoteInput.value = '';
+      const nextMilestones = addEntryMilestone(currentMilestones, {
+        milestoneId: ensured.milestone.id,
+        label: ensured.milestone.label,
+        phase: currentPhase,
+        atTime: atTimeVal,
+        note: noteVal,
+      });
+      emitChange(currentTags, nextMilestones);
+    };
+    msInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addMsAction();
+      }
+    });
+    const addMsBtn = button('+ Jalon', 'small secondary', 'picker-milestone-add');
+    addMsBtn.onclick = () => addMsAction();
+    msCreateRow.append(msInput);
+    if (msTimeInput) msCreateRow.appendChild(msTimeInput);
+    msCreateRow.append(msNoteInput, addMsBtn);
+    milestonesGroup.appendChild(msCreateRow);
+
+    wrap.append(attachedHost, tagsGroup, milestonesGroup);
+    refreshPickerDom();
+    return wrap;
+  }
+
+  function renderReferenceLinksPanel({
+    targetId = null,
+    activity = null,
+    referenceLinksValue = [],
+    isReferenceValue = false,
+    referencePhasesValue = [],
+    showMarkAsReference = true,
+    defaultPhase = 'pendant',
+    targetEntry = null,
+    activeTimer = null,
+    onChangeLinks = () => {},
+    onChangeReferenceFlags = null,
+  } = {}) {
+    const wrap = node('div', 'reference-links-panel');
+    wrap.dataset.referenceLinksPanel = 'true';
+    let currentLinks = normalizeReferenceLinks(referenceLinksValue);
+    let currentIsRef = Boolean(isReferenceValue);
+    let currentRefPhases = normalizeReferencePhases(referencePhasesValue);
+
+    if (showMarkAsReference && typeof onChangeReferenceFlags === 'function') {
+      const markBox = node('div', 'reference-mark-box');
+      const toggleLabel = document.createElement('label');
+      toggleLabel.className = 'reference-mark-toggle';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = currentIsRef;
+      cb.dataset.behaviorTarget = 'entry-mark-reference';
+      toggleLabel.append(cb, document.createTextNode('Marquer comme temps de référence'));
+
+      const phasesBox = node('div', 'reference-mark-phases');
+      const phaseInputs = new Map();
+      for (const p of REFERENCE_PHASES) {
+        const pLbl = document.createElement('label');
+        pLbl.className = 'reference-phase-check';
+        const pCb = document.createElement('input');
+        pCb.type = 'checkbox';
+        pCb.checked = currentRefPhases.includes(p);
+        pCb.disabled = !currentIsRef;
+        pCb.dataset.referencePhaseCheck = p;
+        pCb.onchange = () => {
+          const nextPhases = REFERENCE_PHASES.filter(ph => phaseInputs.get(ph)?.checked);
+          currentRefPhases = nextPhases;
+          onChangeReferenceFlags({ isReference: currentIsRef, referencePhases: currentRefPhases });
+        };
+        phaseInputs.set(p, pCb);
+        pLbl.append(pCb, document.createTextNode(REFERENCE_PHASE_LABELS[p]));
+        phasesBox.appendChild(pLbl);
+      }
+
+      cb.onchange = () => {
+        currentIsRef = cb.checked;
+        if (currentIsRef && currentRefPhases.length === 0) {
+          currentRefPhases = ['pendant'];
+          const penCb = phaseInputs.get('pendant');
+          if (penCb) penCb.checked = true;
+        }
+        for (const pCb of phaseInputs.values()) pCb.disabled = !currentIsRef;
+        onChangeReferenceFlags({ isReference: currentIsRef, referencePhases: currentRefPhases });
+      };
+
+      markBox.append(toggleLabel, phasesBox);
+      wrap.appendChild(markBox);
+    }
+
+    const candidates = collectAvailableReferenceEntries(state.entries || [], {
+      activity,
+      excludeId: targetId,
+      preferSameActivity: true,
+      limit: 60,
+    });
+
+    const builderRow = node('div', 'reference-link-builder');
+    const phaseSelect = document.createElement('select');
+    phaseSelect.className = 'timer-compare-select';
+    phaseSelect.dataset.behaviorTarget = 'reference-link-phase-select';
+    for (const p of REFERENCE_PHASES) {
+      const opt = document.createElement('option');
+      opt.value = p;
+      opt.textContent = REFERENCE_PHASE_LABELS[p];
+      opt.selected = p === defaultPhase;
+      phaseSelect.appendChild(opt);
+    }
+
+    const refSelect = document.createElement('select');
+    refSelect.className = 'reference-link-select';
+    refSelect.dataset.behaviorTarget = 'reference-link-entry-select';
+    const placeholderOpt = document.createElement('option');
+    placeholderOpt.value = '';
+    placeholderOpt.textContent = candidates.length
+      ? 'Mentionner une entrée comme référence…'
+      : 'Aucune entrée disponible comme référence';
+    refSelect.appendChild(placeholderOpt);
+    for (const c of candidates) {
+      const opt = document.createElement('option');
+      opt.value = c.entry.id;
+      const star = c.isReference ? '★ ' : '';
+      opt.textContent = `${star}${c.entry.activity} · ${c.entry.date} ${c.entry.start}–${c.entry.end} (${formatDuration(c.entry.mins, { durationSecs: c.entry.durationSecs })})`;
+      refSelect.appendChild(opt);
+    }
+
+    const noteInput = document.createElement('input');
+    noteInput.type = 'text';
+    noteInput.className = 'picker-note-input';
+    noteInput.placeholder = 'Note (opt.)';
+
+    const linkBtn = button('+ Lier réf.', 'small secondary', 'reference-link-add');
+    linkBtn.disabled = candidates.length === 0;
+
+    const linksHost = node('div', 'reference-links-host');
+    const refreshLinksHost = () => {
+      linksHost.replaceChildren();
+      if (!currentLinks.length) return;
+      const tokensRow = node('div', 'meta-tokens-row');
+      for (const link of currentLinks) {
+        const refEntry = (state.entries || []).find(e => e.id === link.refEntryId);
+        const label = refEntry
+          ? `${refEntry.activity} (${refEntry.date} ${refEntry.start})`
+          : 'Référence supprimée';
+        const tok = node('span', 'meta-token is-reference');
+        tok.append(
+          node('span', 'meta-token-phase', REFERENCE_PHASE_LABELS[link.phase] || link.phase),
+          node('span', 'meta-token-label', label)
+        );
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'meta-token-remove';
+        rm.textContent = '×';
+        rm.setAttribute('aria-label', `Retirer la référence ${label}`);
+        rm.onclick = () => {
+          currentLinks = removeReferenceLink(currentLinks, link.id || link.refEntryId, link.phase);
+          onChangeLinks(currentLinks);
+          refreshLinksHost();
+        };
+        tok.appendChild(rm);
+        tokensRow.appendChild(tok);
+      }
+      linksHost.appendChild(tokensRow);
+      if (targetEntry || activeTimer) {
+        const cmpList = renderReferenceComparisonList({
+          targetEntry,
+          activeTimer,
+          referenceLinks: currentLinks,
+        });
+        if (cmpList) linksHost.appendChild(cmpList);
+      }
+    };
+
+    linkBtn.onclick = () => {
+      const refEntryId = refSelect.value;
+      if (!refEntryId) return;
+      currentLinks = addReferenceLink(currentLinks, {
+        refEntryId,
+        phase: phaseSelect.value || 'pendant',
+        note: noteInput.value.trim(),
+      });
+      refSelect.value = '';
+      noteInput.value = '';
+      onChangeLinks(currentLinks);
+      refreshLinksHost();
+    };
+
+    builderRow.append(phaseSelect, refSelect, noteInput, linkBtn);
+    wrap.append(builderRow, linksHost);
+    refreshLinksHost();
+    return wrap;
+  }
 
   function navigationBar(navProfile) {
     const nav = node('nav', navProfile.navClass);
@@ -3556,7 +4312,315 @@ export function createUI({
       const configured = slots.filter(s => Boolean(s.activity)).length;
       return `${configured} / ${slots.length || 6} tuiles`;
     }
+    if (pageId === 'tags') {
+      const tCount = state.tags?.length || 0;
+      const mCount = state.milestones?.length || 0;
+      return `${tCount} étiquette${tCount > 1 ? 's' : ''} · ${mCount} jalon${mCount > 1 ? 's' : ''}`;
+    }
     return '';
+  }
+
+  function tagsCard() {
+    const tags = normalizeTagsList(state.tags || []);
+    const milestones = normalizeMilestonesList(state.milestones || []);
+    const tagStats = computeTagStatistics({
+      entries: state.entries || [],
+      tags,
+      phaseFilter: tagsCardPhaseFilter,
+    });
+    const milestoneStats = computeMilestoneStatistics({
+      entries: state.entries || [],
+      milestones,
+      phaseFilter: tagsCardPhaseFilter,
+    });
+    const refEntries = (state.entries || []).filter(e => Boolean(e?.isReference));
+
+    const { card: c, body: cardBody } = createCollapsibleCard({
+      key: 'tags-card',
+      title: 'Étiquettes, Jalons & Temps de référence (Avant, Pendant, Après)',
+      compactLabel: 'Étiquettes',
+      iconSvg: NAV_ICONS.tags,
+      badgeText: String(tags.length + milestones.length),
+      className: 'tags-card',
+      forceOpen: true,
+    });
+
+    // Global Phase Filter Bar
+    const phaseBar = node('div', 'tags-phase-bar');
+    const phaseCtrl = node('div', 'phase-segmented-control');
+    for (const opt of [
+      { id: 'all', label: 'Toutes phases' },
+      { id: TAG_PHASES.AVANT, label: 'Avant' },
+      { id: TAG_PHASES.PENDANT, label: 'Pendant' },
+      { id: TAG_PHASES.APRES, label: 'Après' },
+    ]) {
+      const pBtn = document.createElement('button');
+      pBtn.type = 'button';
+      pBtn.className = `phase-segment-btn ${tagsCardPhaseFilter === opt.id ? 'active' : ''}`.trim();
+      pBtn.dataset.behaviorTarget = `tags-phase-tab-${opt.id}`;
+      pBtn.textContent = opt.label;
+      pBtn.onclick = () => {
+        tagsCardPhaseFilter = opt.id;
+        rerender();
+      };
+      phaseCtrl.appendChild(pBtn);
+    }
+    phaseBar.append(
+      node('span', 'muted', 'Filtrer les statistiques par phase temporelle :'),
+      phaseCtrl
+    );
+    cardBody.appendChild(phaseBar);
+
+    // ─── Section 1: Étiquettes ───────────────────────────────────────────────
+    const tagSec = node('div', 'tags-subcard');
+    tagSec.appendChild(node('h3', 'template-subsection-title', 'Étiquettes (Avant, Pendant, Après)'));
+
+    const addBox = node('div', 'tags-create-box');
+    const inputRow = node('div', 'tags-create-input-row');
+    const labelInput = document.createElement('input');
+    labelInput.type = 'text';
+    labelInput.className = 'tags-create-label-input';
+    labelInput.placeholder = 'Nom de l’étiquette (ex : Focus, Préparation, Débrief…)';
+    labelInput.dataset.behaviorTarget = 'tags-create-input';
+
+    const defaultPhaseSelect = document.createElement('select');
+    defaultPhaseSelect.className = 'timer-compare-select';
+    for (const p of TAG_PHASE_LIST) {
+      const opt = document.createElement('option');
+      opt.value = p;
+      opt.textContent = TAG_PHASE_LABELS[p];
+      opt.selected = p === TAG_PHASES.APRES;
+      defaultPhaseSelect.appendChild(opt);
+    }
+
+    const colorInput = document.createElement('input');
+    colorInput.type = 'color';
+    colorInput.className = 'tags-create-color-input';
+    colorInput.value = DEFAULT_TAG_COLORS[tags.length % DEFAULT_TAG_COLORS.length];
+
+    const addBtn = button('Créer l’étiquette', 'primary tags-create-btn', 'tags-create-submit');
+    addBtn.onclick = async () => {
+      const val = labelInput.value.trim();
+      if (!val) {
+        errorManager.handleError(new Error('Veuillez saisir un nom d’étiquette.'), 'tags');
+        return;
+      }
+      recordUndoCheckpoint(`Création étiquette « ${val} »`);
+      state.tags = upsertTagInList(state.tags || [], {
+        id: crypto.randomUUID(),
+        label: val,
+        color: colorInput.value,
+        defaultPhase: defaultPhaseSelect.value || TAG_PHASES.APRES,
+      });
+      labelInput.value = '';
+      syncCollectionRefsToStateManager();
+      await persist();
+      errorManager.notifySuccess(`Étiquette « ${val} » créée !`);
+      rerender();
+    };
+    inputRow.append(labelInput, defaultPhaseSelect, colorInput, addBtn);
+    addBox.appendChild(inputRow);
+    tagSec.appendChild(addBox);
+
+    const tagSummary = node('div', 'tags-summary-strip');
+    for (const boxData of [
+      { label: 'Sessions étiquetées', val: `${tagStats.taggedSessions} / ${tagStats.totalSessions}` },
+      { label: 'Temps étiqueté', val: tagStats.formattedTagged },
+      { label: 'Avant / Pendant / Après', val: `${tagStats.phaseTotals.avant.count} · ${tagStats.phaseTotals.pendant.count} · ${tagStats.phaseTotals.apres.count}` },
+    ]) {
+      const b = node('div', 'tags-summary-box');
+      b.append(node('span', 'tags-summary-label', boxData.label), node('strong', 'tags-summary-val', boxData.val));
+      tagSummary.appendChild(b);
+    }
+    tagSec.appendChild(tagSummary);
+
+    if (!tagStats.allItems.length) {
+      tagSec.appendChild(node('p', 'empty', 'Aucune étiquette créée.'));
+    } else {
+      const table = node('div', 'tags-stats-table');
+      for (const item of tagStats.allItems) {
+        const row = node('div', 'tags-stat-row');
+        row.dataset.tagStatId = item.id;
+        const main = node('div', 'tags-stat-main');
+        const titleLine = node('div', 'tags-stat-title-line');
+        const swatch = node('span', 'meta-token-swatch');
+        swatch.style.backgroundColor = item.color;
+        titleLine.append(
+          swatch,
+          node('strong', 'tag-name', item.label)
+        );
+        if (item.defaultPhase) {
+          titleLine.appendChild(node('span', 'meta-token-phase', TAG_PHASE_LABELS[item.defaultPhase] || item.defaultPhase));
+        }
+        main.appendChild(titleLine);
+
+        const phaseBreakdown = `Av. ${item.phases.avant.count} (${item.phases.avant.formattedTotal}) · Pend. ${item.phases.pendant.count} (${item.phases.pendant.formattedTotal}) · Ap. ${item.phases.apres.count} (${item.phases.apres.formattedTotal})`;
+        main.appendChild(node('div', 'tags-stat-phases-line', phaseBreakdown));
+        if (item.topActivities.length > 0) {
+          main.appendChild(
+            node('div', 'muted', `Activités : ${item.topActivities.map(a => `${a.name} (${a.formattedTotal})`).join(', ')}`)
+          );
+        }
+
+        const metrics = node('div', 'tags-stat-metrics');
+        metrics.append(
+          node('span', null, `${item.count}× · ${item.formattedTotal}`),
+          node('span', 'muted', `${item.percentageFormatted}`)
+        );
+        const delBtn = button('×', 'small danger', `tag-delete-${item.id}`);
+        delBtn.title = 'Supprimer cette étiquette';
+        delBtn.onclick = async () => {
+          const existing = (state.tags || []).find(x => x.id === item.id);
+          recordUndoCheckpoint(`Suppression étiquette « ${item.label} »`);
+          if (existing) recordDeletedItem({ kind: TRASH_ITEM_KINDS.TAG, item: existing });
+          state.tags = deleteTagFromList(state.tags || [], item.id);
+          syncCollectionRefsToStateManager();
+          await persist();
+          errorManager.notifyInfo(`Étiquette « ${item.label} » supprimée.`);
+          rerender();
+        };
+        metrics.appendChild(delBtn);
+        row.append(main, metrics);
+        table.appendChild(row);
+      }
+      tagSec.appendChild(table);
+    }
+    cardBody.appendChild(tagSec);
+
+    // ─── Section 2: Jalons ──────────────────────────────────────────────────
+    const msSec = node('div', 'tags-subcard');
+    msSec.appendChild(node('h3', 'template-subsection-title', 'Jalons (Avant, Pendant, Après) & Statistiques'));
+
+    const msAddRow = node('div', 'tags-create-input-row');
+    const msLabelInput = document.createElement('input');
+    msLabelInput.type = 'text';
+    msLabelInput.className = 'tags-create-label-input';
+    msLabelInput.placeholder = 'Nom du jalon (ex : Ouverture, Relecture, Livraison…)';
+    msLabelInput.dataset.behaviorTarget = 'milestones-create-input';
+
+    const msPhaseSelect = document.createElement('select');
+    msPhaseSelect.className = 'timer-compare-select';
+    for (const p of MILESTONE_PHASE_LIST) {
+      const opt = document.createElement('option');
+      opt.value = p;
+      opt.textContent = MILESTONE_PHASE_LABELS[p];
+      opt.selected = p === MILESTONE_PHASES.PENDANT;
+      msPhaseSelect.appendChild(opt);
+    }
+
+    const msColorInput = document.createElement('input');
+    msColorInput.type = 'color';
+    msColorInput.className = 'tags-create-color-input';
+    msColorInput.value = DEFAULT_MILESTONE_COLORS[milestones.length % DEFAULT_MILESTONE_COLORS.length];
+
+    const addMsBtn = button('Créer le jalon', 'primary tags-create-btn', 'milestones-create-submit');
+    addMsBtn.onclick = async () => {
+      const val = msLabelInput.value.trim();
+      if (!val) {
+        errorManager.handleError(new Error('Veuillez saisir un nom de jalon.'), 'milestones');
+        return;
+      }
+      recordUndoCheckpoint(`Création jalon « ${val} »`);
+      state.milestones = upsertMilestoneInList(state.milestones || [], {
+        id: crypto.randomUUID(),
+        label: val,
+        color: msColorInput.value,
+        defaultPhase: msPhaseSelect.value || MILESTONE_PHASES.PENDANT,
+      });
+      msLabelInput.value = '';
+      syncCollectionRefsToStateManager();
+      await persist();
+      errorManager.notifySuccess(`Jalon « ${val} » créé !`);
+      rerender();
+    };
+    msAddRow.append(msLabelInput, msPhaseSelect, msColorInput, addMsBtn);
+    msSec.appendChild(msAddRow);
+
+    const msSummary = node('div', 'tags-summary-strip');
+    for (const boxData of [
+      { label: 'Sessions jalonnées', val: `${milestoneStats.milestoneSessions} / ${milestoneStats.totalSessions}` },
+      { label: 'Occurrences de jalons', val: `${milestoneStats.totalAttachments} (${milestoneStats.formattedMilestoneTime})` },
+      { label: 'Avant / Pendant / Après', val: `${milestoneStats.phaseTotals.avant.count} · ${milestoneStats.phaseTotals.pendant.count} · ${milestoneStats.phaseTotals.apres.count}` },
+    ]) {
+      const b = node('div', 'tags-summary-box');
+      b.append(node('span', 'tags-summary-label', boxData.label), node('strong', 'tags-summary-val', boxData.val));
+      msSummary.appendChild(b);
+    }
+    msSec.appendChild(msSummary);
+
+    if (!milestoneStats.allItems.length) {
+      msSec.appendChild(node('p', 'empty', 'Aucun jalon créé. Ajoutez-en ici ou directement sur une activité/entrée.'));
+    } else {
+      const msTable = node('div', 'tags-stats-table');
+      for (const item of milestoneStats.allItems) {
+        const row = node('div', 'tags-stat-row');
+        row.dataset.milestoneStatId = item.id;
+        const main = node('div', 'tags-stat-main');
+        const titleLine = node('div', 'tags-stat-title-line');
+        const swatch = node('span', 'meta-token-swatch');
+        swatch.style.backgroundColor = item.color;
+        titleLine.append(swatch, node('strong', 'tag-name', item.label));
+        main.appendChild(titleLine);
+
+        const phaseBreakdown = `Av. ${item.phases.avant.count} (${item.phases.avant.formattedTotal}) · Pend. ${item.phases.pendant.count} (${item.phases.pendant.formattedTotal}) · Ap. ${item.phases.apres.count} (${item.phases.apres.formattedTotal})`;
+        main.appendChild(node('div', 'tags-stat-phases-line', phaseBreakdown));
+        if (item.topActivities.length > 0) {
+          main.appendChild(
+            node('div', 'muted', `Activités : ${item.topActivities.map(a => `${a.name} (${a.formattedTotal})`).join(', ')}`)
+          );
+        }
+
+        const metrics = node('div', 'tags-stat-metrics');
+        metrics.append(
+          node('span', null, `${item.occurrenceCount} occ. (${item.count} sess.) · ${item.formattedTotal}`),
+          node('span', 'muted', `${item.percentageFormatted}`)
+        );
+        const delBtn = button('×', 'small danger', `milestone-delete-${item.id}`);
+        delBtn.title = 'Supprimer ce jalon';
+        delBtn.onclick = async () => {
+          const existing = (state.milestones || []).find(x => x.id === item.id);
+          recordUndoCheckpoint(`Suppression jalon « ${item.label} »`);
+          if (existing) recordDeletedItem({ kind: TRASH_ITEM_KINDS.MILESTONE, item: existing });
+          state.milestones = deleteMilestoneFromList(state.milestones || [], item.id);
+          syncCollectionRefsToStateManager();
+          await persist();
+          errorManager.notifyInfo(`Jalon « ${item.label} » supprimé.`);
+          rerender();
+        };
+        metrics.appendChild(delBtn);
+        row.append(main, metrics);
+        msTable.appendChild(row);
+      }
+      msSec.appendChild(msTable);
+    }
+    cardBody.appendChild(msSec);
+
+    // ─── Section 3: Temps de référence ──────────────────────────────────────
+    const refSec = node('div', 'tags-subcard');
+    refSec.appendChild(node('h3', 'template-subsection-title', `Temps de référence enregistrés (${refEntries.length})`));
+    if (!refEntries.length) {
+      refSec.appendChild(node('p', 'empty', 'Aucune entrée marquée comme temps de référence. Cochez « Marquer comme temps de référence » sur une entrée existante ou lors de la saisie.'));
+    } else {
+      const refList = node('div', 'tags-stats-table');
+      for (const refE of refEntries) {
+        const row = node('div', 'tags-stat-row');
+        row.dataset.referenceEntryRow = refE.id;
+        const main = node('div', 'tags-stat-main');
+        const phases = normalizeReferencePhases(refE.referencePhases);
+        main.append(
+          node('strong', null, `${refE.activity} · ${refE.date} ${refE.start}–${refE.end} (${formatDuration(refE.mins, { durationSecs: refE.durationSecs })})`),
+          node('div', 'muted', `Phases : ${phases.length ? phases.map(p => REFERENCE_PHASE_LABELS[p] || p).join(', ') : 'Toutes'}`)
+        );
+        const unmarkBtn = button('Retirer réf.', 'small secondary', 'reference-unmark');
+        unmarkBtn.onclick = () => handleUpdateEntryMeta(refE.id, { isReference: false, referencePhases: [] }, 'Retrait du statut référence');
+        row.append(main, unmarkBtn);
+        refList.appendChild(row);
+      }
+      refSec.appendChild(refList);
+    }
+    cardBody.appendChild(refSec);
+
+    return c;
   }
 
   function pagesHubPage() {
@@ -3764,7 +4828,18 @@ export function createUI({
       );
       info.append(titleLine, meta);
 
+      const pausedTokens = renderEntryMetaTokens({ entry: p, compact: true });
+      if (pausedTokens) info.appendChild(pausedTokens);
+
       const actionsRow = node('div', 'paused-timer-actions');
+      const attachBtn = button('🏷️', 'small secondary', 'paused-timer-attach');
+      attachBtn.title = 'Étiquettes, jalons & références';
+      attachBtn.setAttribute('aria-label', `Étiquettes et jalons pour ${p.activity}`);
+      attachBtn.onclick = () => {
+        pausedQuickAttachId = pausedQuickAttachId === p.id ? null : p.id;
+        rerender();
+      };
+
       const resumeBtn = button('▶ Reprendre', 'small primary', 'paused-timer-resume');
       resumeBtn.title = state.activeTimer
         ? `Mettre « ${state.activeTimer.activity} » en pause et reprendre « ${p.activity} »`
@@ -3780,8 +4855,30 @@ export function createUI({
       discardBtn.setAttribute('aria-label', `Supprimer le chrono en pause ${p.activity}`);
       discardBtn.onclick = () => discardPausedTimer(p.id);
 
-      actionsRow.append(resumeBtn, finishBtn, discardBtn);
+      actionsRow.append(attachBtn, resumeBtn, finishBtn, discardBtn);
       row.append(info, actionsRow);
+      if (pausedQuickAttachId === p.id) {
+        const drawer = node('div', 'entry-quick-attach-drawer');
+        drawer.appendChild(
+          renderTagAndMilestonePicker({
+            title: 'Étiquettes & Jalons (En pause)',
+            tagsValue: p.tags || [],
+            milestonesValue: p.milestones || [],
+            defaultPhase: TAG_PHASES.PENDANT,
+            onChange: ({ tags, milestones }) => handleUpdatePausedTimerMeta(p.id, { tags, milestones }),
+          })
+        );
+        drawer.appendChild(
+          renderReferenceLinksPanel({
+            activity: p.activity,
+            referenceLinksValue: p.referenceLinks || [],
+            showMarkAsReference: false,
+            defaultPhase: 'pendant',
+            onChangeLinks: (referenceLinks) => handleUpdatePausedTimerMeta(p.id, { referenceLinks }),
+          })
+        );
+        row.appendChild(drawer);
+      }
       listEl.appendChild(row);
     });
 
@@ -3837,6 +4934,9 @@ export function createUI({
       }
       infoCol.append(titleLine, metaLine);
 
+      const asyncTokens = renderEntryMetaTokens({ entry: item, compact: true });
+      if (asyncTokens) infoCol.appendChild(asyncTokens);
+
       const clockEl = node('div', 'async-timer-clock', clock(progress.elapsedSecs));
       clockEl.dataset.asyncTimerClock = item.id;
 
@@ -3863,6 +4963,14 @@ export function createUI({
       }
 
       const actionsRow = node('div', 'async-timer-actions');
+      const attachBtn = button('🏷️', 'small secondary', 'async-timer-attach');
+      attachBtn.title = 'Étiquettes, jalons & références';
+      attachBtn.setAttribute('aria-label', `Étiquettes et jalons pour ${item.activity}`);
+      attachBtn.onclick = () => {
+        asyncQuickAttachId = asyncQuickAttachId === item.id ? null : item.id;
+        rerender();
+      };
+
       const finishBtn = button('✓ Terminer', 'small primary', 'async-timer-stop');
       finishBtn.onclick = () => handleStopAsyncTimer(item.id);
 
@@ -3884,8 +4992,30 @@ export function createUI({
       cancelBtn.setAttribute('aria-label', `Annuler ${item.activity}`);
       cancelBtn.onclick = () => handleDiscardAsyncTimer(item.id);
 
-      actionsRow.append(finishBtn, promoteBtn, add5Btn, cancelBtn);
+      actionsRow.append(attachBtn, finishBtn, promoteBtn, add5Btn, cancelBtn);
       row.appendChild(actionsRow);
+      if (asyncQuickAttachId === item.id) {
+        const drawer = node('div', 'entry-quick-attach-drawer');
+        drawer.appendChild(
+          renderTagAndMilestonePicker({
+            title: 'Étiquettes & Jalons (En parallèle)',
+            tagsValue: item.tags || [],
+            milestonesValue: item.milestones || [],
+            defaultPhase: TAG_PHASES.PENDANT,
+            onChange: ({ tags, milestones }) => handleUpdateAsyncTimerMeta(item.id, { tags, milestones }),
+          })
+        );
+        drawer.appendChild(
+          renderReferenceLinksPanel({
+            activity: item.activity,
+            referenceLinksValue: item.referenceLinks || [],
+            showMarkAsReference: false,
+            defaultPhase: 'pendant',
+            onChangeLinks: (referenceLinks) => handleUpdateAsyncTimerMeta(item.id, { referenceLinks }),
+          })
+        );
+        row.appendChild(drawer);
+      }
       listEl.appendChild(row);
     }
 
@@ -4264,45 +5394,205 @@ export function createUI({
       geoRow.append(geoStatusEl, geoActionBtn);
     }
 
-    box.append(metaRow, clockNode, startMetaEl, shiftRow, endShiftRow);
+    box.append(metaRow, clockNode, startMetaEl);
 
+    const activeTokens = renderEntryMetaTokens({
+      entry: t,
+      centered: true,
+      onRemoveTag: (item) => handleUpdateActiveTimerMeta({
+        tags: removeEntryTagRef(t.tags || [], item.tagId, item.phase),
+      }),
+      onRemoveMilestone: (ms) => handleUpdateActiveTimerMeta({
+        milestones: removeEntryMilestone(t.milestones || [], ms.id || ms.milestoneId, ms.phase),
+      }),
+    });
+    if (activeTokens) box.appendChild(activeTokens);
+
+    box.append(shiftRow, endShiftRow);
+
+    const quickAttachBar = node('div', 'timer-quick-attach-bar');
+    const toggleAttachBtn = button(
+      timerQuickAttachOpen ? '▾ Masquer Étiquettes, Jalons & Références' : '🏷️ Étiquettes, Jalons & Références (Pendant / Après)',
+      'small secondary',
+      'timer-quick-attach-toggle'
+    );
+    toggleAttachBtn.onclick = () => {
+      timerQuickAttachOpen = !timerQuickAttachOpen;
+      rerender();
+    };
+    quickAttachBar.appendChild(toggleAttachBtn);
+    box.appendChild(quickAttachBar);
+
+    if (timerQuickAttachOpen) {
+      const drawer = node('div', 'timer-quick-attach-drawer');
+      drawer.appendChild(
+        renderTagAndMilestonePicker({
+          title: 'Étiquettes & Jalons de la session active',
+          tagsValue: t.tags || [],
+          milestonesValue: t.milestones || [],
+          defaultPhase: TAG_PHASES.PENDANT,
+          onChange: ({ tags, milestones }) => handleUpdateActiveTimerMeta({ tags, milestones }),
+        })
+      );
+      drawer.appendChild(
+        renderReferenceLinksPanel({
+          activity: t.activity,
+          referenceLinksValue: t.referenceLinks || [],
+          showMarkAsReference: false,
+          defaultPhase: 'pendant',
+          activeTimer: t,
+          onChangeLinks: (referenceLinks) => handleUpdateActiveTimerMeta({ referenceLinks }),
+        })
+      );
+      box.appendChild(drawer);
+    }
+
+    const cmpCfg = getTimerCompareConfig();
     const autoCmp = buildAutomaticSessionComparison({
       entries: state.entries,
       categories: state.categories,
       activeTimer: t,
       refDate: today(),
       nowTs: nowTsForView,
-      preferredMode: timerCompareMode === 'auto' ? null : timerCompareMode,
+      preferredMode: cmpCfg.mode === 'auto' ? null : cmpCfg.mode,
+      aggregation: cmpCfg.aggregation,
+      period: cmpCfg.period,
+      matchTimeWindow: cmpCfg.matchTimeWindow,
+      timeToleranceMins: cmpCfg.toleranceMins,
     });
-    if (autoCmp.hasComparison) {
-      const cmpBox = node('div', 'timer-auto-compare-box');
-      cmpBox.dataset.timerAutoComparison = 'true';
-      const cmpHead = node('div', 'timer-auto-compare-head');
-      cmpHead.appendChild(node('span', 'timer-auto-compare-title', `⇄ Comparaison auto · ${autoCmp.baselineTitle}`));
-      if (autoCmp.yesterday?.hasBaseline && autoCmp.periodAvg?.hasBaseline) {
-        const modeSwitch = node('div', 'timer-auto-compare-modes');
-        const yBtn = document.createElement('button');
-        yBtn.type = 'button';
-        yBtn.className = `btn small ${autoCmp.primary.mode === 'yesterday' ? 'active' : 'secondary'}`;
-        yBtn.dataset.behaviorTarget = 'timer-compare-yesterday';
-        yBtn.textContent = 'Hier';
-        yBtn.onclick = () => {
-          timerCompareMode = 'yesterday';
-          rerender();
-        };
-        const pBtn = document.createElement('button');
-        pBtn.type = 'button';
-        pBtn.className = `btn small ${autoCmp.primary.mode === 'periodAvg' ? 'active' : 'secondary'}`;
-        pBtn.dataset.behaviorTarget = 'timer-compare-periodAvg';
-        pBtn.textContent = 'Moy. 30 j';
-        pBtn.onclick = () => {
-          timerCompareMode = 'periodAvg';
-          rerender();
-        };
-        modeSwitch.append(yBtn, pBtn);
-        cmpHead.appendChild(modeSwitch);
-      }
 
+    const cmpBox = node('div', 'timer-auto-compare-box');
+    cmpBox.dataset.timerAutoComparison = 'true';
+    const cmpHead = node('div', 'timer-auto-compare-head');
+    cmpHead.appendChild(
+      node(
+        'span',
+        'timer-auto-compare-title',
+        autoCmp.hasComparison
+          ? `⇄ Comparaison · ${autoCmp.baselineTitle}`
+          : '⇄ Comparaison chrono (config.)'
+      )
+    );
+    const quickModeBtns = node('div', 'timer-auto-compare-toggles');
+    const yestBtn = button(
+      'Hier',
+      `small ${autoCmp.primary?.mode === 'yesterday' ? 'active' : 'secondary'}`,
+      'timer-compare-yesterday'
+    );
+    yestBtn.disabled = !autoCmp.yesterday?.hasBaseline;
+    yestBtn.onclick = () => {
+      updateUiState({ timerCompareMode: 'yesterday' });
+      rerender();
+    };
+    const avgBtn = button(
+      'Moy. 30 j',
+      `small ${autoCmp.primary?.mode === 'periodAvg' ? 'active' : 'secondary'}`,
+      'timer-compare-periodAvg'
+    );
+    avgBtn.disabled = !autoCmp.periodAvg?.hasBaseline;
+    avgBtn.onclick = () => {
+      updateUiState({ timerCompareMode: 'periodAvg' });
+      rerender();
+    };
+    quickModeBtns.append(yestBtn, avgBtn);
+    cmpHead.appendChild(quickModeBtns);
+    cmpBox.appendChild(cmpHead);
+
+    const cfgRow = node('div', 'timer-compare-config-row');
+    const modeSel = document.createElement('select');
+    modeSel.className = 'timer-compare-select';
+    modeSel.dataset.behaviorTarget = 'timer-compare-mode-select';
+    modeSel.setAttribute('aria-label', 'Source de comparaison chrono');
+    for (const optDef of [
+      { value: 'auto', label: 'Auto (Hier -> Agrég.)' },
+      { value: 'yesterday', label: 'Hier similaire' },
+      { value: 'periodAvg', label: 'Agrégation' },
+    ]) {
+      const o = document.createElement('option');
+      o.value = optDef.value;
+      o.textContent = optDef.label;
+      o.selected = cmpCfg.mode === optDef.value;
+      modeSel.appendChild(o);
+    }
+    modeSel.onchange = () => {
+      updateUiState({ timerCompareMode: modeSel.value });
+      rerender();
+    };
+
+    const aggSel = document.createElement('select');
+    aggSel.className = 'timer-compare-select';
+    aggSel.dataset.behaviorTarget = 'timer-compare-agg-select';
+    aggSel.setAttribute('aria-label', 'Agrégation');
+    for (const optDef of [
+      { value: 'avg', label: 'Moyenne' },
+      { value: 'median', label: 'Médiane' },
+      { value: 'last', label: 'Dernière' },
+    ]) {
+      const o = document.createElement('option');
+      o.value = optDef.value;
+      o.textContent = optDef.label;
+      o.selected = cmpCfg.aggregation === optDef.value;
+      aggSel.appendChild(o);
+    }
+    aggSel.onchange = () => {
+      updateUiState({ timerCompareAggregation: aggSel.value });
+      rerender();
+    };
+
+    const perSel = document.createElement('select');
+    perSel.className = 'timer-compare-select';
+    perSel.dataset.behaviorTarget = 'timer-compare-period-select';
+    perSel.setAttribute('aria-label', 'Période de comparaison');
+    for (const optDef of [
+      { value: '7', label: '7 j' },
+      { value: '14', label: '14 j' },
+      { value: '30', label: '30 j' },
+      { value: '90', label: '90 j' },
+      { value: 'all', label: 'Tout' },
+    ]) {
+      const o = document.createElement('option');
+      o.value = optDef.value;
+      o.textContent = optDef.label;
+      o.selected = String(cmpCfg.period) === optDef.value;
+      perSel.appendChild(o);
+    }
+    perSel.onchange = () => {
+      updateUiState({ timerComparePeriod: perSel.value });
+      rerender();
+    };
+
+    const winLbl = document.createElement('label');
+    winLbl.className = 'timer-compare-check-label';
+    const winCb = document.createElement('input');
+    winCb.type = 'checkbox';
+    winCb.checked = cmpCfg.matchTimeWindow;
+    winCb.dataset.behaviorTarget = 'timer-compare-window-check';
+    winCb.onchange = () => {
+      updateUiState({ timerCompareMatchTimeWindow: winCb.checked });
+      rerender();
+    };
+    winLbl.append(winCb, document.createTextNode('Même créneau'));
+
+    const tolSel = document.createElement('select');
+    tolSel.className = 'timer-compare-select';
+    tolSel.dataset.behaviorTarget = 'timer-compare-tolerance-select';
+    tolSel.disabled = !cmpCfg.matchTimeWindow;
+    for (const minsOpt of [15, 30, 60, 120]) {
+      const o = document.createElement('option');
+      o.value = String(minsOpt);
+      o.textContent = `±${minsOpt} min`;
+      o.selected = cmpCfg.toleranceMins === minsOpt;
+      tolSel.appendChild(o);
+    }
+    tolSel.onchange = () => {
+      updateUiState({ timerCompareToleranceMins: Number(tolSel.value) || 60 });
+      rerender();
+    };
+
+    cfgRow.append(modeSel, aggSel, perSel, winLbl, tolSel);
+    cmpBox.appendChild(cfgRow);
+
+    if (autoCmp.hasComparison) {
       const b = autoCmp.primary.baseline;
       const d = autoCmp.primary.deltas;
       const cmpGrid = node('div', 'timer-auto-compare-grid');
@@ -4340,9 +5630,24 @@ export function createUI({
       );
 
       cmpGrid.append(startItem, durItem, endItem);
-      cmpBox.append(cmpHead, cmpGrid);
-      box.appendChild(cmpBox);
+      cmpBox.appendChild(cmpGrid);
+    } else {
+      cmpBox.appendChild(
+        node(
+          'p',
+          'muted compare-empty-note',
+          'Aucune session similaire trouvée sur la veille ou la période avec ces critères (décochez « Même créneau » ou élargissez la période).'
+        )
+      );
     }
+
+    const refCmpNodes = renderReferenceComparisonList({
+      activeTimer: t,
+      nowTs: nowTsForView,
+    });
+    if (refCmpNodes) cmpBox.appendChild(refCmpNodes);
+
+    box.appendChild(cmpBox);
 
     const alwaysBlock = renderTimerContentBlock('Contenu de l’activité', activeContent, 'always');
     if (alwaysBlock) box.appendChild(alwaysBlock);
@@ -4799,43 +6104,173 @@ export function createUI({
         });
         listEl.appendChild(agendaWrap);
       } else {
-        const limit = todaySummaryExpanded ? summary.timeline.length : 8;
-        const visibleTimeline = summary.timeline.slice(0, limit);
-        for (const item of visibleTimeline) {
-          const row = node('div', 'today-timeline-row');
-          row.dataset.todayTimelineId = item.id;
+        const todayPrefs = getTodayDisplayPrefs();
+        const todayTools = node('div', 'today-timeline-tools');
+
+        const coalLbl = document.createElement('label');
+        coalLbl.className = 'display-toggle-check';
+        const coalCb = document.createElement('input');
+        coalCb.type = 'checkbox';
+        coalCb.checked = todayPrefs.coalesceSimilar;
+        coalCb.dataset.behaviorTarget = 'today-coalesce-toggle';
+        coalCb.onchange = () => {
+          updateUiState({ todayCoalesceSimilar: coalCb.checked });
+          rerender();
+        };
+        coalLbl.append(coalCb, document.createTextNode('Regrouper peu espacées'));
+
+        const gapSel = document.createElement('select');
+        gapSel.className = 'display-gap-select';
+        gapSel.disabled = !todayPrefs.coalesceSimilar;
+        gapSel.dataset.behaviorTarget = 'today-coalesce-gap';
+        for (const gm of VALID_COALESCE_GAP_MINS) {
+          const o = document.createElement('option');
+          o.value = String(gm);
+          o.textContent = `≤ ${gm} min`;
+          o.selected = todayPrefs.coalesceMaxGapMins === gm;
+          gapSel.appendChild(o);
+        }
+        gapSel.onchange = () => {
+          updateUiState({ todayCoalesceMaxGapMins: Number(gapSel.value) || 15 });
+          rerender();
+        };
+
+        const splitMsLbl = document.createElement('label');
+        splitMsLbl.className = 'display-toggle-check';
+        const splitMsCb = document.createElement('input');
+        splitMsCb.type = 'checkbox';
+        splitMsCb.checked = todayPrefs.expandMilestones;
+        splitMsCb.dataset.behaviorTarget = 'today-expand-milestones';
+        splitMsCb.onchange = () => {
+          updateUiState({ todayExpandMilestones: splitMsCb.checked });
+          rerender();
+        };
+        splitMsLbl.append(splitMsCb, document.createTextNode('Par jalons'));
+
+        todayTools.append(coalLbl, gapSel, splitMsLbl);
+        listEl.appendChild(todayTools);
+
+        const entriesById = new Map((state.entries || []).map(e => [e.id, e]));
+        const categoryMetaById = new Map(summary.timeline.map(it => [it.id, { color: it.categoryColor, label: it.categoryLabel, parallelWith: it.parallelWith, formattedPauseDuration: it.formattedPauseDuration }]));
+        let workingTimeline = summary.timeline.map((item) => {
+          const rawEntry = entriesById.get(item.id);
+          return rawEntry
+            ? {
+                ...rawEntry,
+                start: item.start,
+                end: item.end,
+                mins: item.mins,
+                durationSecs: item.durationSecs,
+                content: rawEntry.content || item.content || '',
+                _timelineItem: item,
+              }
+            : {
+                id: item.id,
+                activity: item.activity,
+                categoryId: item.categoryId ?? null,
+                date: todayStr,
+                start: item.start,
+                end: item.end,
+                mins: item.mins,
+                durationSecs: item.durationSecs,
+                content: item.content || '',
+                _timelineItem: item,
+              };
+        });
+
+        if (todayPrefs.coalesceSimilar) {
+          workingTimeline = coalesceNearbyEntries(workingTimeline, {
+            maxGapMins: todayPrefs.coalesceMaxGapMins,
+            matchCategory: true,
+            preserveOrder: 'asc',
+          });
+        }
+
+        const displayRows = todayPrefs.expandMilestones
+          ? expandEntriesByMilestones(workingTimeline, state.milestones || [])
+          : workingTimeline.map(item => ({ kind: 'entry', key: item.groupKey || item.id, entry: item, parentEntry: item, isMilestoneSplit: false }));
+
+        const limit = todaySummaryExpanded ? displayRows.length : 12;
+        const visibleRows = displayRows.slice(0, limit);
+        for (const rowSpec of visibleRows) {
+          const item = rowSpec.entry;
+          const catMeta = categoryMetaById.get(item.id) || {};
+          const catColor = item._timelineItem?.categoryColor || catMeta.color || '#3F7068';
+          const catLabel = item._timelineItem?.categoryLabel || catMeta.label || formatCategoryPath(state.categories, item.categoryId) || 'Autre';
+
+          const row = node(
+            'div',
+            `today-timeline-row${rowSpec.isMilestoneSplit ? ' is-milestone-split' : ''}${item.isCoalesced ? ' is-coalesced' : ''}`
+          );
+          row.dataset.todayTimelineId = rowSpec.key || item.id;
 
           const timeCol = node('span', 'today-timeline-time', `${item.start}–${item.end}`);
           const infoCol = node('div', 'today-timeline-info');
           const nameLine = node('div', 'today-timeline-title-line');
           const colorMark = node('span', 'today-row-swatch');
-          colorMark.style.backgroundColor = item.categoryColor;
+          colorMark.style.backgroundColor = catColor;
           colorMark.setAttribute('aria-hidden', 'true');
           nameLine.append(
             colorMark,
             node('strong', 'today-activity-name', item.activity)
           );
+          if (rowSpec.isMilestoneSplit && rowSpec.milestoneAttachment) {
+            const msB = node('span', 'entry-milestone-split-badge');
+            msB.textContent = `Jalon ${rowSpec.milestoneIndex + 1}/${rowSpec.milestoneTotal} · ${rowSpec.milestoneAttachment.phaseLabel} : ${rowSpec.milestoneAttachment.label}${rowSpec.milestoneAttachment.atTime ? ` (${rowSpec.milestoneAttachment.atTime})` : ''}`;
+            nameLine.appendChild(msB);
+          }
+
           const detailParts = [
-            item.categoryLabel,
-            item.isAsync ? (item.parallelWith ? `En parallèle avec « ${item.parallelWith} »` : 'En parallèle') : null,
-            item.formattedPauseDuration ? `⏸ Pause : ${item.formattedPauseDuration}` : null,
+            catLabel,
+            item.isAsync ? (catMeta.parallelWith ? `En parallèle avec « ${catMeta.parallelWith} »` : 'En parallèle') : null,
+            catMeta.formattedPauseDuration ? `⏸ Pause : ${catMeta.formattedPauseDuration}` : null,
             item.appUsage ? 'Temps actif app' : null,
           ].filter(Boolean);
           infoCol.append(nameLine, node('div', 'today-activity-meta', detailParts.join(' · ')));
-          const timelineEntry = state.entries.find(entry => entry.id === item.id) || {
-            id: item.id,
-            activity: item.activity,
-            categoryId: item.categoryId ?? null,
-            date: todayStr,
-            start: item.start,
-            end: item.end,
-            mins: item.mins,
-            durationSecs: item.durationSecs,
-          };
+
+          if (item.isCoalesced) {
+            const coalLine = node('div', 'entry-coalesced-meta');
+            coalLine.appendChild(
+              node(
+                'span',
+                null,
+                `Regroupé : ${item.mergedCount} occurrences · pauses cumulées ${formatDuration(item.totalGapMins)}`
+              )
+            );
+            const expKey = `today:${item.groupKey}`;
+            const isGroupExp = expandedCoalescedGroupKeys.has(expKey);
+            const inspectBtn = button(isGroupExp ? '▾ Masquer détails' : '▸ Voir détails', 'small secondary', 'today-coalesce-expand');
+            inspectBtn.onclick = () => {
+              if (expandedCoalescedGroupKeys.has(expKey)) expandedCoalescedGroupKeys.delete(expKey);
+              else expandedCoalescedGroupKeys.add(expKey);
+              rerender();
+            };
+            coalLine.appendChild(inspectBtn);
+            infoCol.appendChild(coalLine);
+            if (isGroupExp) {
+              const childrenBox = node('div', 'entry-coalesced-children');
+              for (const child of (item.mergedEntries || [])) {
+                const cRow = node('div', 'entry-coalesced-child-row');
+                cRow.append(
+                  node('span', null, `${child.start}–${child.end} · ${child.activity}`),
+                  node('strong', null, formatDuration(child.mins, { durationSecs: child.durationSecs }))
+                );
+                childrenBox.appendChild(cRow);
+              }
+              infoCol.appendChild(childrenBox);
+            }
+          }
+
+          const rowTokens = renderEntryMetaTokens({ entry: item, compact: true });
+          if (rowTokens) infoCol.appendChild(rowTokens);
+
+          const refNodes = renderReferenceComparisonList({ targetEntry: item, compact: true });
+          if (refNodes) infoCol.appendChild(refNodes);
+
           const timelineAutoCmp = buildAutomaticSessionComparison({
             entries: state.entries,
             categories: state.categories,
-            targetEntry: timelineEntry,
+            targetEntry: item,
             refDate: todayStr,
           });
           if (timelineAutoCmp.hasComparison) {
@@ -4853,7 +6288,9 @@ export function createUI({
           if (timelineContent) infoCol.appendChild(timelineContent);
 
           const rightCol = node('div', 'today-timeline-right');
-          rightCol.appendChild(node('strong', 'today-activity-duration', item.formattedDuration));
+          rightCol.appendChild(
+            node('strong', 'today-activity-duration', formatDuration(item.mins, { durationSecs: item.durationSecs }))
+          );
           const editBtn = button('✎', 'small secondary today-timeline-edit-btn', 'today-timeline-edit');
           editBtn.title = `Modifier « ${item.activity} »`;
           editBtn.setAttribute('aria-label', `Modifier ${item.activity}`);
@@ -4868,11 +6305,11 @@ export function createUI({
           listEl.appendChild(row);
         }
 
-        if (summary.timeline.length > 8) {
+        if (displayRows.length > 12) {
           const moreBtn = button(
             todaySummaryExpanded
               ? 'Réduire la chronologie'
-              : `Voir les ${summary.timeline.length} sessions du jour`,
+              : `Voir les ${displayRows.length} éléments du jour`,
             'small secondary today-expand-btn',
             'today-toggle-expand'
           );
@@ -5255,6 +6692,37 @@ export function createUI({
     searchOptionsBody.append(modeBar, subBar, quickChipsWrap);
     cardBody.appendChild(searchOptionsDetails);
 
+    const { details: searchMetaDetails, body: searchMetaBody } = createCollapsibleSubpanel({
+      key: 'search-meta',
+      summaryText: 'Étiquettes, Jalons & Références (Avant)',
+      className: 'activity-search-options-details',
+      behaviorTarget: 'search-meta-toggle',
+    });
+    searchMetaBody.appendChild(
+      renderTagAndMilestonePicker({
+        title: 'Préparer avant le lancement',
+        tagsValue: draftSearchTags,
+        milestonesValue: draftSearchMilestones,
+        defaultPhase: TAG_PHASES.AVANT,
+        onChange: ({ tags, milestones }) => {
+          draftSearchTags = tags;
+          draftSearchMilestones = milestones;
+        },
+      })
+    );
+    searchMetaBody.appendChild(
+      renderReferenceLinksPanel({
+        activity: activitySearchQuery.trim() || null,
+        referenceLinksValue: draftSearchReferenceLinks,
+        showMarkAsReference: false,
+        defaultPhase: 'avant',
+        onChangeLinks: (links) => {
+          draftSearchReferenceLinks = links;
+        },
+      })
+    );
+    cardBody.appendChild(searchMetaDetails);
+
     const resultsList = node('div', 'activity-search-results');
     resultsList.dataset.activitySearchResults = 'true';
     cardBody.appendChild(resultsList);
@@ -5276,15 +6744,24 @@ export function createUI({
         ? catFilterSelect.value
         : null;
       const targetCatId = item.categoryId || explicitCatFilter || null;
+      const preTags = [...draftSearchTags];
+      const preMilestones = [...draftSearchMilestones];
+      const preRefs = [...draftSearchReferenceLinks];
       trackEvent('saved_activity_started');
       startTimer(item.name, targetCatId, today(), nowTime(), {
         activityId: item.activityId || null,
         content: item.content || '',
         startContent: item.startContent || '',
         endContent: item.endContent || '',
+        tags: preTags,
+        milestones: preMilestones,
+        referenceLinks: preRefs,
         pauseCurrent,
         onStarted: () => {
           activitySearchQuery = '';
+          draftSearchTags = [];
+          draftSearchMilestones = [];
+          draftSearchReferenceLinks = [];
         },
       });
     };
@@ -5292,15 +6769,24 @@ export function createUI({
     const launchSearchParallel = (item, { createIfMissing = false } = {}) => {
       const targetCatId = item.categoryId || getDefaultCreateCategoryId();
       const chosenMins = normalizeTargetMins(minsInput.value) ?? normalizeTargetMins(item.defaultTargetMins);
+      const preTags = [...draftSearchTags];
+      const preMilestones = [...draftSearchMilestones];
+      const preRefs = [...draftSearchReferenceLinks];
       trackEvent('saved_activity_started');
       activitySearchQuery = '';
       searchTargetMins = '';
+      draftSearchTags = [];
+      draftSearchMilestones = [];
+      draftSearchReferenceLinks = [];
       handleStartAsyncTimer(item.name, targetCatId, {
         activityId: item.activityId || null,
         targetMins: chosenMins,
         content: item.content || '',
         startContent: item.startContent || '',
         endContent: item.endContent || '',
+        tags: preTags,
+        milestones: preMilestones,
+        referenceLinks: preRefs,
         createIfMissing,
       });
     };
@@ -5505,11 +6991,20 @@ export function createUI({
             'search-pause-and-start-new'
           );
           pauseAndNewBtn.onclick = () => {
+            const preTags = [...draftSearchTags];
+            const preMilestones = [...draftSearchMilestones];
+            const preRefs = [...draftSearchReferenceLinks];
             startTimer(trimmed, createCatId, today(), nowTime(), {
               pauseCurrent: true,
               createIfMissing: true,
+              tags: preTags,
+              milestones: preMilestones,
+              referenceLinks: preRefs,
               onStarted: () => {
                 activitySearchQuery = '';
+                draftSearchTags = [];
+                draftSearchMilestones = [];
+                draftSearchReferenceLinks = [];
               },
             });
           };
@@ -5521,10 +7016,19 @@ export function createUI({
           'search-launch-chrono-new'
         );
         startNewBtn.onclick = () => {
+          const preTags = [...draftSearchTags];
+          const preMilestones = [...draftSearchMilestones];
+          const preRefs = [...draftSearchReferenceLinks];
           startTimer(trimmed, createCatId, today(), nowTime(), {
             createIfMissing: true,
+            tags: preTags,
+            milestones: preMilestones,
+            referenceLinks: preRefs,
             onStarted: () => {
               activitySearchQuery = '';
+              draftSearchTags = [];
+              draftSearchMilestones = [];
+              draftSearchReferenceLinks = [];
             },
           });
         };
@@ -5613,11 +7117,20 @@ export function createUI({
         if (matches.length > 0) {
           launchSearchResult(matches[0], { pauseCurrent });
         } else {
+          const preTags = [...draftSearchTags];
+          const preMilestones = [...draftSearchMilestones];
+          const preRefs = [...draftSearchReferenceLinks];
           startTimer(trimmed, getDefaultCreateCategoryId(), today(), nowTime(), {
             pauseCurrent,
             createIfMissing: true,
+            tags: preTags,
+            milestones: preMilestones,
+            referenceLinks: preRefs,
             onStarted: () => {
               activitySearchQuery = '';
+              draftSearchTags = [];
+              draftSearchMilestones = [];
+              draftSearchReferenceLinks = [];
             },
           });
         }
@@ -5940,6 +7453,14 @@ export function createUI({
       manualDurationMode = 'range';
       manualDurationMins = old?.mins && old.mins > 0 ? old.mins : 30;
       manualDurationAnchorSide = 'start';
+    }
+    if (manualMetaEditingId !== targetEditingId) {
+      manualMetaEditingId = targetEditingId;
+      manualEntryTags = normalizeEntryTagRefs(old?.tags || []);
+      manualEntryMilestones = normalizeEntryMilestones(old?.milestones || []);
+      manualEntryReferenceLinks = normalizeReferenceLinks(old?.referenceLinks || []);
+      manualEntryIsReference = Boolean(old?.isReference);
+      manualEntryReferencePhases = normalizeReferencePhases(old?.referencePhases || []);
     }
 
     let initialDate = old?.date || today();
@@ -6912,6 +8433,50 @@ export function createUI({
       );
     };
 
+    const { details: entryMetaDetails, body: entryMetaBody } = createCollapsibleSubpanel({
+      key: 'entry-meta-details',
+      summaryText: 'Étiquettes, Jalons & Temps de référence (Avant / Pendant / Après)',
+      className: 'entry-meta-details',
+      behaviorTarget: 'entry-meta-toggle',
+    });
+    const entryPicker = renderTagAndMilestonePicker({
+      title: 'Étiquettes & Jalons de la session',
+      tagsValue: manualEntryTags,
+      milestonesValue: manualEntryMilestones,
+      defaultPhase: TAG_PHASES.PENDANT,
+      onChange: ({ tags, milestones }) => {
+        manualEntryTags = normalizeEntryTagRefs(tags);
+        manualEntryMilestones = normalizeEntryMilestones(milestones);
+      },
+    });
+    const entryRefPanel = renderReferenceLinksPanel({
+      targetId: old?.id || null,
+      activity: activity.input.value.trim() || old?.activity || '',
+      referenceLinksValue: manualEntryReferenceLinks,
+      isReferenceValue: manualEntryIsReference,
+      referencePhasesValue: manualEntryReferencePhases,
+      showMarkAsReference: true,
+      defaultPhase: 'pendant',
+      targetEntry: {
+        id: old?.id || '__draft__',
+        activity: activity.input.value.trim() || old?.activity || '',
+        date: date.input.value,
+        start: start.input.value,
+        end: end.input.value,
+        mins: old?.mins || manualDurationMins || 30,
+        referenceLinks: manualEntryReferenceLinks,
+      },
+      onChangeLinks: (nextLinks) => {
+        manualEntryReferenceLinks = normalizeReferenceLinks(nextLinks);
+      },
+      onChangeReferenceFlags: ({ isReference, referencePhases }) => {
+        manualEntryIsReference = Boolean(isReference);
+        manualEntryReferencePhases = normalizeReferencePhases(referencePhases);
+      },
+    });
+    entryMetaBody.append(entryPicker, entryRefPanel);
+    form.appendChild(entryMetaDetails);
+
     const saveBtn = button(old ? 'Enregistrer les modifications' : 'Enregistrer la session', 'primary', 'entry-save');
     saveBtn.type = 'submit';
     form.appendChild(saveBtn);
@@ -6923,6 +8488,12 @@ export function createUI({
         manualStartLocationOverride = undefined;
         manualEndLocationOverride = undefined;
         manualLocationsOverride = undefined;
+        manualMetaEditingId = null;
+        manualEntryTags = [];
+        manualEntryMilestones = [];
+        manualEntryReferenceLinks = [];
+        manualEntryIsReference = false;
+        manualEntryReferencePhases = [];
         rerender();
       };
       form.appendChild(cancel);
@@ -6999,6 +8570,12 @@ export function createUI({
         content: old?.content || '',
         startContent: typedStart,
         endContent: typedEnd,
+        tags: normalizeEntryTagRefs(manualEntryTags),
+        milestones: normalizeEntryMilestones(manualEntryMilestones),
+        referenceLinks: normalizeReferenceLinks(manualEntryReferenceLinks),
+        ...(manualEntryIsReference
+          ? { isReference: true, referencePhases: normalizeReferencePhases(manualEntryReferencePhases) }
+          : { isReference: false, referencePhases: [] }),
       });
 
       if (!value.activity || value.mins <= 0) {
@@ -7010,6 +8587,12 @@ export function createUI({
       manualDurationEditingId = null;
       manualDurationMode = 'range';
       manualDurationAnchorSide = 'start';
+      manualMetaEditingId = null;
+      manualEntryTags = [];
+      manualEntryMilestones = [];
+      manualEntryReferenceLinks = [];
+      manualEntryIsReference = false;
+      manualEntryReferencePhases = [];
 
       recordUndoCheckpoint(old ? `Modification « ${value.activity} »` : `Ajout « ${value.activity} »`);
       let createdActivity = false;
@@ -7030,6 +8613,7 @@ export function createUI({
       state.editingEntryId = null;
       manualStartLocationOverride = undefined;
       manualEndLocationOverride = undefined;
+      manualLocationsOverride = undefined;
       state.error = null;
       const saved = await persistSafelyForAction('entry');
       if (!saved) return;
@@ -7804,6 +9388,87 @@ export function createUI({
 
     searchRow.append(searchInput, catSelect, actSelect);
 
+    const metaFilterRow = node('div', 'entries-search-row entries-meta-filter-row');
+    const tagSelect = document.createElement('select');
+    tagSelect.className = 'entries-category-select';
+    tagSelect.dataset.behaviorField = 'entries-tag-filter';
+    tagSelect.setAttribute('aria-label', 'Filtrer par étiquette');
+    buildDashboardTagOptions(tagSelect, false);
+    if (![...tagSelect.options].some(o => o.value === entriesTagFilter)) {
+      entriesTagFilter = 'all';
+    }
+    tagSelect.value = entriesTagFilter;
+
+    const tagPhaseSelect = document.createElement('select');
+    tagPhaseSelect.className = 'entries-category-select';
+    tagPhaseSelect.dataset.behaviorField = 'entries-tag-phase-filter';
+    tagPhaseSelect.setAttribute('aria-label', 'Filtrer par phase d’étiquette');
+    buildDashboardPhaseOptions(tagPhaseSelect, false);
+    tagPhaseSelect.value = entriesTagPhaseFilter;
+
+    const milestoneSelect = document.createElement('select');
+    milestoneSelect.className = 'entries-category-select';
+    milestoneSelect.dataset.behaviorField = 'entries-milestone-filter';
+    milestoneSelect.setAttribute('aria-label', 'Filtrer par jalon');
+    buildDashboardMilestoneOptions(milestoneSelect, false);
+    if (![...milestoneSelect.options].some(o => o.value === entriesMilestoneFilter)) {
+      entriesMilestoneFilter = 'all';
+    }
+    milestoneSelect.value = entriesMilestoneFilter;
+
+    const milestonePhaseSelect = document.createElement('select');
+    milestonePhaseSelect.className = 'entries-category-select';
+    milestonePhaseSelect.dataset.behaviorField = 'entries-milestone-phase-filter';
+    milestonePhaseSelect.setAttribute('aria-label', 'Filtrer par phase de jalon');
+    buildDashboardPhaseOptions(milestonePhaseSelect, false);
+    milestonePhaseSelect.value = entriesMilestonePhaseFilter;
+
+    metaFilterRow.append(tagSelect, tagPhaseSelect, milestoneSelect, milestonePhaseSelect);
+
+    const displayPrefs = getEntriesDisplayPrefs();
+    const displayToolbar = node('div', 'entries-display-toolbar');
+    const splitMsLbl = document.createElement('label');
+    splitMsLbl.className = 'display-toggle-check';
+    const splitMsCb = document.createElement('input');
+    splitMsCb.type = 'checkbox';
+    splitMsCb.checked = displayPrefs.expandMilestones;
+    splitMsCb.dataset.behaviorTarget = 'entries-expand-milestones';
+    splitMsCb.onchange = () => {
+      updateUiState({ entriesExpandMilestones: splitMsCb.checked });
+      rerender();
+    };
+    splitMsLbl.append(splitMsCb, document.createTextNode('Afficher selon jalons'));
+
+    const coalesceLbl = document.createElement('label');
+    coalesceLbl.className = 'display-toggle-check';
+    const coalesceCb = document.createElement('input');
+    coalesceCb.type = 'checkbox';
+    coalesceCb.checked = displayPrefs.coalesceSimilar;
+    coalesceCb.dataset.behaviorTarget = 'entries-coalesce-toggle';
+    coalesceCb.onchange = () => {
+      updateUiState({ entriesCoalesceSimilar: coalesceCb.checked });
+      rerender();
+    };
+    coalesceLbl.append(coalesceCb, document.createTextNode('Regrouper peu espacées'));
+
+    const coalesceGapSel = document.createElement('select');
+    coalesceGapSel.className = 'display-gap-select';
+    coalesceGapSel.disabled = !displayPrefs.coalesceSimilar;
+    coalesceGapSel.dataset.behaviorTarget = 'entries-coalesce-gap';
+    coalesceGapSel.setAttribute('aria-label', 'Écart max entre sessions similaires');
+    for (const gm of VALID_COALESCE_GAP_MINS) {
+      const opt = document.createElement('option');
+      opt.value = String(gm);
+      opt.textContent = `≤ ${gm} min`;
+      opt.selected = displayPrefs.coalesceMaxGapMins === gm;
+      coalesceGapSel.appendChild(opt);
+    }
+    coalesceGapSel.onchange = () => {
+      updateUiState({ entriesCoalesceMaxGapMins: Number(coalesceGapSel.value) || 15 });
+      rerender();
+    };
+    displayToolbar.append(splitMsLbl, coalesceLbl, coalesceGapSel);
+
     const filterRow = node('div', 'entries-filter-bar');
     const toggleWrap = node('div', 'entry-mode-toggle entries-filter-toggle');
     const allBtn = document.createElement('button');
@@ -7840,8 +9505,9 @@ export function createUI({
       className: 'entries-filters-details',
       behaviorTarget: 'entries-filters-toggle',
     });
-    entriesFiltersBody.append(searchRow, filterRow);
+    entriesFiltersBody.append(searchRow, metaFilterRow, filterRow);
     cardBody.appendChild(entriesFiltersDetails);
+    cardBody.appendChild(displayToolbar);
 
     const bulkBarHost = node('div', 'entries-bulk-bar-host');
     cardBody.appendChild(bulkBarHost);
@@ -7853,9 +9519,15 @@ export function createUI({
       const filteredAll = filterEntriesForList({
         entries: state.entries,
         categories: state.categories,
+        tags: state.tags || [],
+        milestones: state.milestones || [],
         dateFilter: entriesDateFilter,
         categoryFilter: entriesCategoryFilter,
         activityFilter: entriesActivityFilter,
+        tagFilter: entriesTagFilter,
+        tagPhaseFilter: entriesTagPhaseFilter,
+        milestoneFilter: entriesMilestoneFilter,
+        milestonePhaseFilter: entriesMilestonePhaseFilter,
         searchQuery: entriesSearchQuery,
         todayDate: todayStr,
       });
@@ -7863,12 +9535,33 @@ export function createUI({
         entriesSearchQuery.trim()
         || entriesCategoryFilter !== 'all'
         || entriesActivityFilter !== 'all'
+        || entriesTagFilter !== 'all'
+        || entriesTagPhaseFilter !== 'all'
+        || entriesMilestoneFilter !== 'all'
+        || entriesMilestonePhaseFilter !== 'all'
         || entriesDateFilter !== 'all'
       );
-      const visibleEntries = (!hasCustomFilter && !entriesShowAllUnfiltered)
+      const visibleBase = (!hasCustomFilter && !entriesShowAllUnfiltered)
         ? filteredAll.slice(0, 20)
         : filteredAll;
-      return { filteredAll, visibleEntries, hasCustomFilter };
+      const prefs = getEntriesDisplayPrefs();
+      const coalesced = prefs.coalesceSimilar
+        ? coalesceNearbyEntries(visibleBase, {
+            maxGapMins: prefs.coalesceMaxGapMins,
+            matchCategory: true,
+            preserveOrder: 'desc',
+          })
+        : visibleBase;
+      const displayRows = prefs.expandMilestones
+        ? expandEntriesByMilestones(coalesced, state.milestones || [])
+        : coalesced.map(item => ({
+            kind: 'entry',
+            key: item.groupKey || item.id,
+            entry: item,
+            parentEntry: item,
+            isMilestoneSplit: false,
+          }));
+      return { filteredAll, visibleEntries: visibleBase, displayRows, hasCustomFilter };
     }
 
     function updateFilterButtonsState() {
@@ -7945,12 +9638,16 @@ export function createUI({
 
     function renderEntriesList() {
       updateFilterButtonsState();
-      const { filteredAll, visibleEntries, hasCustomFilter } = getFilteredAndVisible();
+      const { filteredAll, visibleEntries, displayRows, hasCustomFilter } = getFilteredAndVisible();
 
       if (
         entriesDateFilter === 'today'
         && entriesCategoryFilter === 'all'
         && entriesActivityFilter === 'all'
+        && entriesTagFilter === 'all'
+        && entriesTagPhaseFilter === 'all'
+        && entriesMilestoneFilter === 'all'
+        && entriesMilestonePhaseFilter === 'all'
         && !entriesSearchQuery.trim()
       ) {
         const todaySummary = buildTodaySummary({
@@ -7988,7 +9685,7 @@ export function createUI({
       renderBulkBar(visibleEntries);
       listHost.replaceChildren();
 
-      if (!visibleEntries.length) {
+      if (!displayRows.length) {
         listHost.appendChild(
           node(
             'p',
@@ -8001,10 +9698,18 @@ export function createUI({
         return;
       }
 
-      for (const e of visibleEntries) {
-        const isSelected = selectedEntryIds.has(e.id);
-        const r = node('div', `entry-row${isSelected ? ' is-selected' : ''}`);
+      for (const rowSpec of displayRows) {
+        const e = rowSpec.entry;
+        const realEntryIds = e.isCoalesced && Array.isArray(e.mergedEntryIds) && e.mergedEntryIds.length
+          ? e.mergedEntryIds
+          : [e.id];
+        const isSelected = realEntryIds.some(id => selectedEntryIds.has(id));
+        const r = node(
+          'div',
+          `entry-row${isSelected ? ' is-selected' : ''}${rowSpec.isMilestoneSplit ? ' is-milestone-split' : ''}${e.isCoalesced ? ' is-coalesced' : ''}`
+        );
         r.dataset.entryId = e.id;
+        r.dataset.entryRowKey = rowSpec.key || e.id;
 
         const rowLead = node('div', 'entry-row-lead');
         const checkbox = document.createElement('input');
@@ -8015,8 +9720,10 @@ export function createUI({
         checkbox.dataset.entryId = e.id;
         checkbox.setAttribute('aria-label', `Sélectionner ${e.activity}`);
         checkbox.onchange = () => {
-          if (checkbox.checked) selectedEntryIds.add(e.id);
-          else selectedEntryIds.delete(e.id);
+          for (const rid of realEntryIds) {
+            if (checkbox.checked) selectedEntryIds.add(rid);
+            else selectedEntryIds.delete(rid);
+          }
           r.classList.toggle('is-selected', checkbox.checked);
           const { visibleEntries: curVisible } = getFilteredAndVisible();
           const curIds = curVisible.map(item => item.id);
@@ -8029,6 +9736,15 @@ export function createUI({
         const headerRow = node('div', 'entry-header');
         headerRow.appendChild(node('strong', null, e.activity));
         headerRow.appendChild(createCategoryBadge(e.categoryId, state.categories, { showPath: true, size: 'small' }));
+        if (rowSpec.isMilestoneSplit && rowSpec.milestoneAttachment) {
+          const msBadge = node(
+            'span',
+            'entry-milestone-split-badge',
+            `Jalon ${rowSpec.milestoneIndex + 1}/${rowSpec.milestoneTotal} · ${rowSpec.milestoneAttachment.phaseLabel} : ${rowSpec.milestoneAttachment.label}${rowSpec.milestoneAttachment.atTime ? ` (${rowSpec.milestoneAttachment.atTime})` : ''}`
+          );
+          msBadge.dataset.entryMilestoneSplitBadge = 'true';
+          headerRow.appendChild(msBadge);
+        }
         info.appendChild(headerRow);
 
         const meta = node('div', 'entry-meta');
@@ -8167,22 +9883,119 @@ export function createUI({
           info.appendChild(navNote);
         }
 
+        if (e.isCoalesced) {
+          const coalRow = node('div', 'entry-coalesced-meta');
+          coalRow.appendChild(
+            node(
+              'span',
+              null,
+              `Regroupé : ${e.mergedCount} sessions · pauses ${formatDuration(e.totalGapMins)}`
+            )
+          );
+          const coalKey = `entries:${e.groupKey}`;
+          const isCoalOpen = expandedCoalescedGroupKeys.has(coalKey);
+          const coalBtn = button(
+            isCoalOpen ? '▾ Masquer détails' : '▸ Voir détails',
+            'small secondary',
+            'entries-coalesce-expand'
+          );
+          coalBtn.onclick = () => {
+            if (expandedCoalescedGroupKeys.has(coalKey)) expandedCoalescedGroupKeys.delete(coalKey);
+            else expandedCoalescedGroupKeys.add(coalKey);
+            renderEntriesList();
+          };
+          coalRow.appendChild(coalBtn);
+          info.appendChild(coalRow);
+          if (isCoalOpen) {
+            const cList = node('div', 'entry-coalesced-children');
+            for (const ch of (e.mergedEntries || [])) {
+              const chRow = node('div', 'entry-coalesced-child-row');
+              chRow.append(
+                node('span', null, `${ch.start}–${ch.end} · ${ch.activity}`),
+                node('strong', null, formatDuration(ch.mins, { durationSecs: ch.durationSecs }))
+              );
+              cList.appendChild(chRow);
+            }
+            info.appendChild(cList);
+          }
+        }
+
+        const entryMetaTokensNode = renderEntryMetaTokens({
+          entry: e,
+          compact: false,
+          onRemoveTag: e.isCoalesced ? null : (item) => {
+            handleUpdateEntryMeta(e.id, { tags: removeEntryTagRef(e.tags || [], item.tagId, item.phase) }, 'Retrait d’étiquette');
+          },
+          onRemoveMilestone: e.isCoalesced ? null : (ms) => {
+            handleUpdateEntryMeta(e.id, { milestones: removeEntryMilestone(e.milestones || [], ms.id || ms.milestoneId, ms.phase) }, 'Retrait de jalon');
+          },
+        });
+        if (entryMetaTokensNode) info.appendChild(entryMetaTokensNode);
+
+        const entryRefCmpNode = renderReferenceComparisonList({ targetEntry: e, compact: true });
+        if (entryRefCmpNode) info.appendChild(entryRefCmpNode);
+
+        if (!e.isCoalesced && entriesQuickAttachId === e.id) {
+          const quickDrawer = node('div', 'picker-panel entry-quick-attach-drawer');
+          quickDrawer.dataset.entryQuickAttach = e.id;
+          const quickPicker = renderTagAndMilestonePicker({
+            title: `Étiquettes & Jalons — « ${e.activity} »`,
+            tagsValue: e.tags || [],
+            milestonesValue: e.milestones || [],
+            defaultPhase: TAG_PHASES.PENDANT,
+            onChange: ({ tags, milestones }) => {
+              handleUpdateEntryMeta(e.id, { tags, milestones }, 'Étiquettes & Jalons');
+            },
+          });
+          const quickRefPanel = renderReferenceLinksPanel({
+            targetId: e.id,
+            activity: e.activity,
+            referenceLinksValue: e.referenceLinks || [],
+            isReferenceValue: Boolean(e.isReference),
+            referencePhasesValue: e.referencePhases || [],
+            showMarkAsReference: true,
+            defaultPhase: 'pendant',
+            targetEntry: e,
+            onChangeLinks: (referenceLinks) => {
+              handleUpdateEntryMeta(e.id, { referenceLinks }, 'Temps de référence');
+            },
+            onChangeReferenceFlags: ({ isReference, referencePhases }) => {
+              handleUpdateEntryMeta(e.id, { isReference, referencePhases }, 'Marquer référence');
+            },
+          });
+          quickDrawer.append(quickPicker, quickRefPanel);
+          info.appendChild(quickDrawer);
+        }
+
         rowLead.append(checkbox, info);
 
         const rowActions = node('div', 'entry-row-actions');
         const bounds = resolveEntryTimeBounds(e);
-        const canSplit = bounds.valid && bounds.totalMins >= 2;
+        const canSplit = !e.isCoalesced && bounds.valid && bounds.totalMins >= 2;
         const splitBtn = iconActionButton({
           svgMarkup: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>',
           ariaLabel: 'Couper',
-          title: canSplit
-            ? 'Couper cette session en deux activités'
-            : 'Session trop courte pour être coupée (minimum 2 minutes)',
+          title: e.isCoalesced
+            ? 'Session regroupée (affichez en mode individuel pour couper)'
+            : (canSplit ? 'Couper cette session en deux activités' : 'Session trop courte pour être coupée (minimum 2 minutes)'),
           kind: 'small secondary',
           behaviorTarget: 'entry-split',
         });
         splitBtn.disabled = !canSplit;
         splitBtn.onclick = () => openEntrySplitModal(e.id);
+
+        const attachBtn = iconActionButton({
+          svgMarkup: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>',
+          ariaLabel: 'Étiquettes, jalons & références',
+          title: 'Associer étiquettes, jalons et temps de référence',
+          kind: `small ${entriesQuickAttachId === e.id ? 'active' : 'secondary'}`,
+          behaviorTarget: 'entry-attach-meta',
+        });
+        attachBtn.disabled = Boolean(e.isCoalesced);
+        attachBtn.onclick = () => {
+          entriesQuickAttachId = entriesQuickAttachId === e.id ? null : e.id;
+          renderEntriesList();
+        };
 
         const compareBtn = iconActionButton({
           svgMarkup: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
@@ -8220,6 +10033,10 @@ export function createUI({
           behaviorTarget: 'entry-delete',
         });
         del.onclick = async () => {
+          if (e.isCoalesced && realEntryIds.length > 1) {
+            await handleDeleteEntriesGroup(realEntryIds);
+            return;
+          }
           recordUndoCheckpoint(`Suppression « ${e.activity} »`);
           const trashRec = recordDeletedItem({ kind: TRASH_ITEM_KINDS.ENTRY, item: e });
           state.entries = state.entries.filter(x => x.id !== e.id);
@@ -8243,7 +10060,7 @@ export function createUI({
           rerender();
         };
 
-        rowActions.append(splitBtn, compareBtn, edit, del);
+        rowActions.append(attachBtn, splitBtn, compareBtn, edit, del);
         r.append(rowLead, rowActions);
         listHost.appendChild(r);
       }
@@ -8276,6 +10093,22 @@ export function createUI({
       entriesActivityFilter = actSelect.value || 'all';
       renderEntriesList();
     });
+    tagSelect.addEventListener('change', () => {
+      entriesTagFilter = tagSelect.value || 'all';
+      renderEntriesList();
+    });
+    tagPhaseSelect.addEventListener('change', () => {
+      entriesTagPhaseFilter = tagPhaseSelect.value || 'all';
+      renderEntriesList();
+    });
+    milestoneSelect.addEventListener('change', () => {
+      entriesMilestoneFilter = milestoneSelect.value || 'all';
+      renderEntriesList();
+    });
+    milestonePhaseSelect.addEventListener('change', () => {
+      entriesMilestonePhaseFilter = milestonePhaseSelect.value || 'all';
+      renderEntriesList();
+    });
     allBtn.onclick = () => {
       entriesDateFilter = 'all';
       rebuildActivitySelectOptions();
@@ -8295,9 +10128,17 @@ export function createUI({
       entriesDateFilter = 'all';
       entriesCategoryFilter = 'all';
       entriesActivityFilter = 'all';
+      entriesTagFilter = 'all';
+      entriesTagPhaseFilter = 'all';
+      entriesMilestoneFilter = 'all';
+      entriesMilestonePhaseFilter = 'all';
       entriesSearchQuery = '';
       searchInput.value = '';
       catSelect.value = 'all';
+      tagSelect.value = 'all';
+      tagPhaseSelect.value = 'all';
+      milestoneSelect.value = 'all';
+      milestonePhaseSelect.value = 'all';
       rebuildActivitySelectOptions();
       actSelect.value = 'all';
       renderEntriesList();
@@ -8496,6 +10337,22 @@ export function createUI({
     return state.uiState?.dashboardActivityFilter || 'all';
   }
 
+  function getDashboardTagFilter() {
+    return state.uiState?.dashboardTagFilter || 'all';
+  }
+
+  function getDashboardTagPhaseFilter() {
+    return state.uiState?.dashboardTagPhaseFilter || 'all';
+  }
+
+  function getDashboardMilestoneFilter() {
+    return state.uiState?.dashboardMilestoneFilter || 'all';
+  }
+
+  function getDashboardMilestonePhaseFilter() {
+    return state.uiState?.dashboardMilestonePhaseFilter || 'all';
+  }
+
   function getDashboardTimeFilter() {
     return state.uiState?.dashboardTimeFilter || 'all';
   }
@@ -8648,6 +10505,79 @@ export function createUI({
     }
   }
 
+  function buildDashboardTagOptions(selectEl, includeGlobalOption = false) {
+    if (includeGlobalOption) {
+      const globalOpt = document.createElement('option');
+      globalOpt.value = 'global';
+      globalOpt.textContent = 'Filtre global (étiquettes)';
+      selectEl.appendChild(globalOpt);
+    }
+    const allOpt = document.createElement('option');
+    allOpt.value = 'all';
+    allOpt.textContent = 'Toutes les étiquettes';
+    selectEl.appendChild(allOpt);
+    const taggedOpt = document.createElement('option');
+    taggedOpt.value = '__any__';
+    taggedOpt.textContent = 'Avec étiquette(s)';
+    selectEl.appendChild(taggedOpt);
+    const untaggedOpt = document.createElement('option');
+    untaggedOpt.value = '__none__';
+    untaggedOpt.textContent = 'Sans étiquette';
+    selectEl.appendChild(untaggedOpt);
+    for (const tag of normalizeTagsList(state.tags || [])) {
+      const opt = document.createElement('option');
+      opt.value = tag.id;
+      opt.textContent = `Étiquette · ${tag.label}`;
+      selectEl.appendChild(opt);
+    }
+  }
+
+  function buildDashboardMilestoneOptions(selectEl, includeGlobalOption = false) {
+    if (includeGlobalOption) {
+      const globalOpt = document.createElement('option');
+      globalOpt.value = 'global';
+      globalOpt.textContent = 'Filtre global (jalons)';
+      selectEl.appendChild(globalOpt);
+    }
+    const allOpt = document.createElement('option');
+    allOpt.value = 'all';
+    allOpt.textContent = 'Tous les jalons';
+    selectEl.appendChild(allOpt);
+    const anyOpt = document.createElement('option');
+    anyOpt.value = '__any__';
+    anyOpt.textContent = 'Avec jalon(s)';
+    selectEl.appendChild(anyOpt);
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '__none__';
+    noneOpt.textContent = 'Sans jalon';
+    selectEl.appendChild(noneOpt);
+    for (const ms of normalizeMilestonesList(state.milestones || [])) {
+      const opt = document.createElement('option');
+      opt.value = ms.id;
+      opt.textContent = `Jalon · ${ms.label}`;
+      selectEl.appendChild(opt);
+    }
+  }
+
+  function buildDashboardPhaseOptions(selectEl, includeGlobalOption = false) {
+    if (includeGlobalOption) {
+      const globalOpt = document.createElement('option');
+      globalOpt.value = 'global';
+      globalOpt.textContent = 'Phase globale';
+      selectEl.appendChild(globalOpt);
+    }
+    const allOpt = document.createElement('option');
+    allOpt.value = 'all';
+    allOpt.textContent = 'Toutes phases (Av/Pd/Ap)';
+    selectEl.appendChild(allOpt);
+    for (const p of TAG_PHASE_LIST) {
+      const opt = document.createElement('option');
+      opt.value = p;
+      opt.textContent = TAG_PHASE_LABELS[p];
+      selectEl.appendChild(opt);
+    }
+  }
+
   function renderWidgetCustomizeStrip(widget, config, labelText) {
     if (!dashboardCustomizeOpen) return null;
     const strip = node('div', 'dashboard-widget-customize-strip');
@@ -8695,9 +10625,11 @@ export function createUI({
     c.dataset.dashboardWidgetId = widget.id;
     c.dataset.widgetKind = widget.kind;
 
+    const title = node('h2', 'card-title dashboard-widget-card-title', widget.title);
+    c.appendChild(title);
+
     const head = node('div', 'dashboard-chart-card-head');
     const titleWrap = node('div', 'dashboard-chart-card-title-wrap');
-    const title = node('h2', 'card-title', widget.title);
     const srcDef = getDataSourceDef(widget.dataSource);
     const chartDef = getChartTypeDef(widget.chartType);
     const metricDef = getMetricDef(widget.metric);
@@ -8711,6 +10643,12 @@ export function createUI({
     const filterAct = widget.activityFilter && widget.activityFilter !== 'global' && widget.activityFilter !== 'all'
       ? widget.activityFilter
       : null;
+    const filterTag = widget.tagFilter && widget.tagFilter !== 'global' && widget.tagFilter !== 'all'
+      ? ((state.tags || []).find(t => t.id === widget.tagFilter)?.label || widget.tagFilter)
+      : null;
+    const filterMs = widget.milestoneFilter && widget.milestoneFilter !== 'global' && widget.milestoneFilter !== 'all'
+      ? ((state.milestones || []).find(m => m.id === widget.milestoneFilter)?.label || widget.milestoneFilter)
+      : null;
     const filterTimeText = widget.timeFilter && widget.timeFilter !== 'global' && widget.timeFilter !== 'all'
       ? formatTimeFilterLabel(widget.timeFilter, widget.timeToleranceMins ?? 30)
       : '';
@@ -8719,9 +10657,11 @@ export function createUI({
     if (grainDef) metaParts.push(grainDef.label);
     if (filterCat) metaParts.push(filterCat);
     if (filterAct) metaParts.push(`Activité : ${filterAct}`);
+    if (filterTag) metaParts.push(`Étiquette : ${filterTag}`);
+    if (filterMs) metaParts.push(`Jalon : ${filterMs}`);
     if (filterTimeText) metaParts.push(filterTimeText);
     const subtitle = node('div', 'dashboard-chart-meta', metaParts.join(' · '));
-    titleWrap.append(title, subtitle);
+    titleWrap.appendChild(subtitle);
 
     const headActions = node('div', 'dashboard-chart-head-actions');
 
@@ -8886,7 +10826,33 @@ export function createUI({
     timeField.appendChild(node('span', 'dashboard-quick-label', 'Heure :'));
     timeField.appendChild(timeControl.wrap);
 
-    quickControls.append(srcField, chartField, periodField, metricField, catField, actField);
+    const tagField = node('div', 'dashboard-quick-field');
+    tagField.appendChild(node('span', 'dashboard-quick-label', 'Étiquette :'));
+    const widgetTagSelect = document.createElement('select');
+    widgetTagSelect.className = 'dashboard-inline-select';
+    widgetTagSelect.dataset.behaviorTarget = `widget-tag-${widget.id}`;
+    buildDashboardTagOptions(widgetTagSelect, true);
+    widgetTagSelect.value = widget.tagFilter || 'global';
+    widgetTagSelect.onchange = () => {
+      setDashboardConfig(updateDashboardWidget(config, widget.id, { tagFilter: widgetTagSelect.value }));
+      rerender();
+    };
+    tagField.appendChild(widgetTagSelect);
+
+    const msField = node('div', 'dashboard-quick-field');
+    msField.appendChild(node('span', 'dashboard-quick-label', 'Jalon :'));
+    const widgetMsSelect = document.createElement('select');
+    widgetMsSelect.className = 'dashboard-inline-select';
+    widgetMsSelect.dataset.behaviorTarget = `widget-milestone-${widget.id}`;
+    buildDashboardMilestoneOptions(widgetMsSelect, true);
+    widgetMsSelect.value = widget.milestoneFilter || 'global';
+    widgetMsSelect.onchange = () => {
+      setDashboardConfig(updateDashboardWidget(config, widget.id, { milestoneFilter: widgetMsSelect.value }));
+      rerender();
+    };
+    msField.appendChild(widgetMsSelect);
+
+    quickControls.append(srcField, chartField, periodField, metricField, catField, actField, tagField, msField);
 
     let evolutionBar = null;
     // 7. Pas d'agrégation & filtre horaire directement visibles sur les graphiques d'évolution temporelle
@@ -8949,6 +10915,10 @@ export function createUI({
     const customRange = getDashboardCustomRange();
     const globalCategoryFilter = getDashboardCategoryFilter();
     const globalActivityFilter = getDashboardActivityFilter();
+    const globalTagFilter = getDashboardTagFilter();
+    const globalTagPhaseFilter = getDashboardTagPhaseFilter();
+    const globalMilestoneFilter = getDashboardMilestoneFilter();
+    const globalMilestonePhaseFilter = getDashboardMilestonePhaseFilter();
     const globalTimeFilter = getDashboardTimeFilter();
     const globalTimeToleranceMins = getDashboardTimeToleranceMins();
 
@@ -9091,7 +11061,68 @@ export function createUI({
     });
     globalTimeControl.wrap.classList.add('dashboard-toolbar-time-wrap');
 
-    filterGroup.append(catFilterSelect, actFilterSelect, globalTimeControl.wrap, presetSelect);
+    const tagFilterSelect = document.createElement('select');
+    tagFilterSelect.className = 'dashboard-toolbar-select';
+    tagFilterSelect.dataset.behaviorTarget = 'dashboard-tag-filter';
+    tagFilterSelect.setAttribute('aria-label', 'Filtrer le tableau de bord par étiquette');
+    buildDashboardTagOptions(tagFilterSelect, false);
+    if (![...tagFilterSelect.options].some(o => o.value === globalTagFilter)) {
+      updateUiState({ dashboardTagFilter: 'all' });
+    } else {
+      tagFilterSelect.value = globalTagFilter;
+    }
+    tagFilterSelect.onchange = () => {
+      updateUiState({ dashboardTagFilter: tagFilterSelect.value || 'all' });
+      rerender();
+    };
+
+    const tagPhaseSelect = document.createElement('select');
+    tagPhaseSelect.className = 'dashboard-toolbar-select';
+    tagPhaseSelect.dataset.behaviorTarget = 'dashboard-tag-phase-filter';
+    tagPhaseSelect.setAttribute('aria-label', 'Phase étiquette');
+    buildDashboardPhaseOptions(tagPhaseSelect, false);
+    tagPhaseSelect.value = globalTagPhaseFilter;
+    tagPhaseSelect.onchange = () => {
+      updateUiState({ dashboardTagPhaseFilter: tagPhaseSelect.value || 'all' });
+      rerender();
+    };
+
+    const msFilterSelect = document.createElement('select');
+    msFilterSelect.className = 'dashboard-toolbar-select';
+    msFilterSelect.dataset.behaviorTarget = 'dashboard-milestone-filter';
+    msFilterSelect.setAttribute('aria-label', 'Filtrer le tableau de bord par jalon');
+    buildDashboardMilestoneOptions(msFilterSelect, false);
+    if (![...msFilterSelect.options].some(o => o.value === globalMilestoneFilter)) {
+      updateUiState({ dashboardMilestoneFilter: 'all' });
+    } else {
+      msFilterSelect.value = globalMilestoneFilter;
+    }
+    msFilterSelect.onchange = () => {
+      updateUiState({ dashboardMilestoneFilter: msFilterSelect.value || 'all' });
+      rerender();
+    };
+
+    const msPhaseSelect = document.createElement('select');
+    msPhaseSelect.className = 'dashboard-toolbar-select';
+    msPhaseSelect.dataset.behaviorTarget = 'dashboard-milestone-phase-filter';
+    msPhaseSelect.setAttribute('aria-label', 'Phase jalon');
+    buildDashboardPhaseOptions(msPhaseSelect, false);
+    msPhaseSelect.value = globalMilestonePhaseFilter;
+    msPhaseSelect.onchange = () => {
+      updateUiState({ dashboardMilestonePhaseFilter: msPhaseSelect.value || 'all' });
+      rerender();
+    };
+
+    filterGroup.append(
+      catFilterSelect,
+      actFilterSelect,
+      tagFilterSelect,
+      tagPhaseSelect,
+      msFilterSelect,
+      msPhaseSelect,
+      globalTimeControl.wrap,
+      presetSelect
+    );
 
     const actionGroup = node('div', 'dashboard-toolbar-actions');
     const customizeBtn = button(
@@ -9118,7 +11149,15 @@ export function createUI({
     const activeTimeFilterLabel = globalTimeFilter !== 'all'
       ? formatTimeFilterLabel(globalTimeFilter, globalTimeToleranceMins)
       : '';
-    if (globalCategoryFilter !== 'all' || globalActivityFilter !== 'all' || activeTimeFilterLabel) {
+    if (
+      globalCategoryFilter !== 'all'
+      || globalActivityFilter !== 'all'
+      || globalTagFilter !== 'all'
+      || globalTagPhaseFilter !== 'all'
+      || globalMilestoneFilter !== 'all'
+      || globalMilestonePhaseFilter !== 'all'
+      || activeTimeFilterLabel
+    ) {
       const activeBar = node('div', 'dashboard-active-filters-bar');
       activeBar.dataset.dashboardActiveFilters = 'true';
       const activeLabel = node('div', 'dashboard-active-filters-list');
@@ -9132,6 +11171,24 @@ export function createUI({
       if (globalActivityFilter !== 'all') {
         activeLabel.appendChild(node('span', 'dashboard-active-filter-tag', `Activité · ${globalActivityFilter}`));
       }
+      if (globalTagFilter !== 'all') {
+        const tagLbl = globalTagFilter === '__any__'
+          ? 'Avec étiquette(s)'
+          : (globalTagFilter === '__none__' ? 'Sans étiquette' : ((state.tags || []).find(t => t.id === globalTagFilter)?.label || globalTagFilter));
+        activeLabel.appendChild(node('span', 'dashboard-active-filter-tag', `Étiquette · ${tagLbl}`));
+      }
+      if (globalTagPhaseFilter !== 'all') {
+        activeLabel.appendChild(node('span', 'dashboard-active-filter-tag', `Phase étiq. · ${TAG_PHASE_LABELS[globalTagPhaseFilter] || globalTagPhaseFilter}`));
+      }
+      if (globalMilestoneFilter !== 'all') {
+        const msLbl = globalMilestoneFilter === '__any__'
+          ? 'Avec jalon(s)'
+          : (globalMilestoneFilter === '__none__' ? 'Sans jalon' : ((state.milestones || []).find(m => m.id === globalMilestoneFilter)?.label || globalMilestoneFilter));
+        activeLabel.appendChild(node('span', 'dashboard-active-filter-tag', `Jalon · ${msLbl}`));
+      }
+      if (globalMilestonePhaseFilter !== 'all') {
+        activeLabel.appendChild(node('span', 'dashboard-active-filter-tag', `Phase jalon · ${MILESTONE_PHASE_LABELS[globalMilestonePhaseFilter] || globalMilestonePhaseFilter}`));
+      }
       if (activeTimeFilterLabel) {
         activeLabel.appendChild(node('span', 'dashboard-active-filter-tag', `Heure · ${activeTimeFilterLabel}`));
       }
@@ -9140,6 +11197,10 @@ export function createUI({
         updateUiState({
           dashboardCategoryFilter: 'all',
           dashboardActivityFilter: 'all',
+          dashboardTagFilter: 'all',
+          dashboardTagPhaseFilter: 'all',
+          dashboardMilestoneFilter: 'all',
+          dashboardMilestonePhaseFilter: 'all',
           dashboardTimeFilter: 'all',
           dashboardTimeToleranceMins: 30,
         });
@@ -9196,6 +11257,12 @@ export function createUI({
         customRange,
         categoryFilter: globalCategoryFilter,
         activityFilter: globalActivityFilter,
+        tagFilter: globalTagFilter,
+        tagPhaseFilter: globalTagPhaseFilter,
+        tags: state.tags || [],
+        milestoneFilter: globalMilestoneFilter,
+        milestonePhaseFilter: globalMilestonePhaseFilter,
+        milestones: state.milestones || [],
         timeFilter: globalTimeFilter,
         timeToleranceMins: globalTimeToleranceMins,
       }
@@ -9546,6 +11613,82 @@ export function createUI({
         if (customizeStrip) insWrap.appendChild(customizeStrip);
         insWrap.appendChild(insightsCard());
         grid.appendChild(insWrap);
+        continue;
+      }
+
+      if (widget.kind === DASHBOARD_WIDGET_KINDS.TAGS) {
+        const tagCard = node('section', `card dashboard-tags-widget${widget.width === 'full' ? ' is-full' : ''}`);
+        tagCard.dataset.dashboardWidgetId = widget.id;
+        tagCard.dataset.widgetKind = widget.kind;
+        tagCard.appendChild(node('h2', 'card-title dashboard-widget-card-title', BUILTIN_WIDGET_LABELS.tags || 'Étiquettes (Avant / Pendant / Après)'));
+        const customizeStrip = renderWidgetCustomizeStrip(widget, config, BUILTIN_WIDGET_LABELS.tags || 'Étiquettes');
+        if (customizeStrip) tagCard.appendChild(customizeStrip);
+
+        const tagStats = stats.tagStats || computeTagStatistics({ entries: state.entries, tags: state.tags || [], phaseFilter: globalTagPhaseFilter });
+        const statsList = node('div', 'tags-catalog-list');
+        if (!tagStats.items?.length) {
+          statsList.appendChild(node('p', 'empty', 'Aucune étiquette enregistrée sur cette période.'));
+        } else {
+          for (const item of tagStats.items.slice(0, 8)) {
+            const row = node('div', 'tags-stat-row');
+            const left = node('div', 'tags-catalog-row-main');
+            const sw = node('span', 'meta-token-swatch');
+            sw.style.backgroundColor = item.color;
+            left.append(sw, node('strong', null, item.label));
+            const right = node('div', 'tags-stat-metrics');
+            right.append(
+              node('strong', null, item.formattedTotal),
+              node('span', 'muted', `${item.count} sess. · Av ${item.phases?.avant?.count || 0} / Pd ${item.phases?.pendant?.count || 0} / Ap ${item.phases?.apres?.count || 0}`)
+            );
+            row.append(left, right);
+            statsList.appendChild(row);
+          }
+        }
+        const manageTagsBtn = button('Gérer les étiquettes & jalons', 'small secondary', 'dashboard-open-tags');
+        manageTagsBtn.onclick = () => {
+          routeManager.navigate('tags');
+          rerender();
+        };
+        tagCard.append(statsList, manageTagsBtn);
+        grid.appendChild(tagCard);
+        continue;
+      }
+
+      if (widget.kind === DASHBOARD_WIDGET_KINDS.MILESTONES) {
+        const msCard = node('section', `card dashboard-tags-widget dashboard-milestones-widget${widget.width === 'full' ? ' is-full' : ''}`);
+        msCard.dataset.dashboardWidgetId = widget.id;
+        msCard.dataset.widgetKind = widget.kind;
+        msCard.appendChild(node('h2', 'card-title dashboard-widget-card-title', BUILTIN_WIDGET_LABELS.milestones || 'Jalons (Avant / Pendant / Après)'));
+        const customizeStrip = renderWidgetCustomizeStrip(widget, config, BUILTIN_WIDGET_LABELS.milestones || 'Jalons');
+        if (customizeStrip) msCard.appendChild(customizeStrip);
+
+        const msStats = stats.milestoneStats || computeMilestoneStatistics({ entries: state.entries, milestones: state.milestones || [], phaseFilter: globalMilestonePhaseFilter });
+        const msList = node('div', 'tags-catalog-list');
+        if (!msStats.items?.length) {
+          msList.appendChild(node('p', 'empty', 'Aucun jalon enregistré sur cette période.'));
+        } else {
+          for (const item of msStats.items.slice(0, 8)) {
+            const row = node('div', 'tags-stat-row');
+            const left = node('div', 'tags-catalog-row-main');
+            const sw = node('span', 'meta-token-swatch');
+            sw.style.backgroundColor = item.color;
+            left.append(sw, node('strong', null, item.label));
+            const right = node('div', 'tags-stat-metrics');
+            right.append(
+              node('strong', null, item.formattedTotal),
+              node('span', 'muted', `${item.occurrenceCount} jalon${item.occurrenceCount > 1 ? 's' : ''} (${item.count} sess.) · Av ${item.phases?.avant?.count || 0} / Pd ${item.phases?.pendant?.count || 0} / Ap ${item.phases?.apres?.count || 0}`)
+            );
+            row.append(left, right);
+            msList.appendChild(row);
+          }
+        }
+        const manageMsBtn = button('Gérer les jalons', 'small secondary', 'dashboard-open-milestones');
+        manageMsBtn.onclick = () => {
+          routeManager.navigate('tags');
+          rerender();
+        };
+        msCard.append(msList, manageMsBtn);
+        grid.appendChild(msCard);
       }
     }
 
@@ -11004,6 +13147,38 @@ export function createUI({
       actSelect.value = existingActFilter;
       actWrap.appendChild(actSelect);
 
+      const tagWrap = node('div', 'field');
+      tagWrap.appendChild(label('Filtre étiquette du graphique'));
+      const tagSelect = document.createElement('select');
+      tagSelect.dataset.behaviorTarget = 'widget-editor-tag';
+      buildDashboardTagOptions(tagSelect, true);
+      tagSelect.value = existing?.tagFilter || 'global';
+      tagWrap.appendChild(tagSelect);
+
+      const tagPhaseWrap = node('div', 'field');
+      tagPhaseWrap.appendChild(label('Phase de l’étiquette'));
+      const tagPhaseSelect = document.createElement('select');
+      tagPhaseSelect.dataset.behaviorTarget = 'widget-editor-tag-phase';
+      buildDashboardPhaseOptions(tagPhaseSelect, true);
+      tagPhaseSelect.value = existing?.tagPhaseFilter || 'global';
+      tagPhaseWrap.appendChild(tagPhaseSelect);
+
+      const msWrap = node('div', 'field');
+      msWrap.appendChild(label('Filtre jalon du graphique'));
+      const msSelect = document.createElement('select');
+      msSelect.dataset.behaviorTarget = 'widget-editor-milestone';
+      buildDashboardMilestoneOptions(msSelect, true);
+      msSelect.value = existing?.milestoneFilter || 'global';
+      msWrap.appendChild(msSelect);
+
+      const msPhaseWrap = node('div', 'field');
+      msPhaseWrap.appendChild(label('Phase du jalon'));
+      const msPhaseSelect = document.createElement('select');
+      msPhaseSelect.dataset.behaviorTarget = 'widget-editor-milestone-phase';
+      buildDashboardPhaseOptions(msPhaseSelect, true);
+      msPhaseSelect.value = existing?.milestonePhaseFilter || 'global';
+      msPhaseWrap.appendChild(msPhaseSelect);
+
       const timeWrap = node('div', 'field');
       timeWrap.appendChild(label('Filtre horaire (heure précise / créneau)'));
       const modalTimeControl = buildDashboardTimeFilterControl({
@@ -11038,7 +13213,23 @@ export function createUI({
       );
       submitBtn.type = 'submit';
 
-      form.append(titleField.wrap, sourceWrap, chartWrap, periodWrap, grainWrap, metricWrap, catWrap, actWrap, timeWrap, widthWrap, submitBtn);
+      form.append(
+        titleField.wrap,
+        sourceWrap,
+        chartWrap,
+        periodWrap,
+        grainWrap,
+        metricWrap,
+        catWrap,
+        actWrap,
+        tagWrap,
+        tagPhaseWrap,
+        msWrap,
+        msPhaseWrap,
+        timeWrap,
+        widthWrap,
+        submitBtn
+      );
       form.onsubmit = (e) => {
         e.preventDefault();
         const { timeFilter, timeToleranceMins } = modalTimeControl.getValue();
@@ -11051,6 +13242,10 @@ export function createUI({
           timeGrain: grainSelect.value,
           categoryFilter: catSelect.value,
           activityFilter: actSelect.value,
+          tagFilter: tagSelect.value,
+          tagPhaseFilter: tagPhaseSelect.value,
+          milestoneFilter: msSelect.value,
+          milestonePhaseFilter: msPhaseSelect.value,
           timeFilter,
           timeToleranceMins,
           width: widthSelect.value,
@@ -11479,6 +13674,8 @@ export function createUI({
     activity: 'Activité',
     template: 'Gabarit',
     category: 'Catégorie',
+    tag: 'Étiquette',
+    milestone: 'Jalon',
   };
 
   function trashCard() {
@@ -11521,7 +13718,7 @@ export function createUI({
         node(
           'p',
           'empty',
-          'Aucune suppression récente. Les entrées, activités, gabarits ou catégories supprimés peuvent être annulés ou restaurés ici.'
+          'Aucune suppression récente. Les entrées, activités, gabarits, étiquettes, jalons ou catégories supprimés peuvent être annulés ou restaurés ici.'
         )
       );
       return c;
@@ -11543,6 +13740,8 @@ export function createUI({
       { id: TRASH_ITEM_KINDS.ACTIVITY, label: 'Activités', target: 'trash-filter-activity' },
       { id: TRASH_ITEM_KINDS.TEMPLATE, label: 'Gabarits', target: 'trash-filter-template' },
       { id: TRASH_ITEM_KINDS.CATEGORY, label: 'Catégories', target: 'trash-filter-category' },
+      { id: TRASH_ITEM_KINDS.TAG, label: 'Étiquettes', target: 'trash-filter-tag' },
+      { id: TRASH_ITEM_KINDS.MILESTONE, label: 'Jalons', target: 'trash-filter-milestone' },
     ];
     const kindBtns = new Map();
     for (const def of kindDefs) {
@@ -12730,6 +14929,8 @@ export function createUI({
         content = buildExportCsv({
           entries: state.entries,
           categories: state.categories,
+          tags: state.tags || [],
+          milestones: state.milestones || [],
         });
         mimeType = 'text/csv;charset=utf-8';
       } else {
@@ -12737,6 +14938,8 @@ export function createUI({
           entries: state.entries,
           savedActivities: state.activities,
           categories: state.categories,
+          tags: state.tags || [],
+          milestones: state.milestones || [],
           activityTemplates: state.activityTemplates || [],
         });
         content = JSON.stringify(payload, null, 2);
@@ -12797,6 +15000,12 @@ export function createUI({
       state.entries = data.entries;
       state.activities = data.savedActivities;
       state.categories = [...builtins, ...data.categories.filter(c => !ids.has(c.id))];
+      if (Array.isArray(data.tags)) {
+        state.tags = normalizeTagsList(data.tags);
+      }
+      if (Array.isArray(data.milestones)) {
+        state.milestones = normalizeMilestonesList(data.milestones);
+      }
       if (Array.isArray(data.activityTemplates) && data.activityTemplates.length) {
         state.activityTemplates = normalizeTemplatesList(data.activityTemplates, state.categories);
       }
@@ -12826,12 +15035,15 @@ export function createUI({
       selectedEntryIds.clear();
       selectedTrashIds.clear();
       collapsedActivityIds.clear();
+      expandedCoalescedGroupKeys.clear();
       exportDirectoryHandle = null;
       lastExportMeta = null;
       lastCompletedEndPrompt = null;
       state.entries = [];
       state.activities = [];
       state.categories = DEFAULT_CATEGORIES.map(c => ({ ...c }));
+      state.tags = [];
+      state.milestones = [];
       state.activityTemplates = [];
       state.deletedItems = [];
       state.activeTemplateRun = null;
@@ -12845,7 +15057,26 @@ export function createUI({
       state.appUsageSession = startAppUsageSession({ nowTs: Date.now(), date: today(), startTime: nowTime() });
       manualStartLocationOverride = undefined;
       manualEndLocationOverride = undefined;
+      manualLocationsOverride = undefined;
       manualLocationEditingId = null;
+      manualMetaEditingId = null;
+      manualEntryTags = [];
+      manualEntryMilestones = [];
+      manualEntryReferenceLinks = [];
+      manualEntryIsReference = false;
+      manualEntryReferencePhases = [];
+      draftSearchTags = [];
+      draftSearchMilestones = [];
+      draftSearchReferenceLinks = [];
+      entriesTagFilter = 'all';
+      entriesTagPhaseFilter = 'all';
+      entriesMilestoneFilter = 'all';
+      entriesMilestonePhaseFilter = 'all';
+      tagsCardPhaseFilter = 'all';
+      entriesQuickAttachId = null;
+      timerQuickAttachOpen = false;
+      pausedQuickAttachId = null;
+      asyncQuickAttachId = null;
       activitySearchQuery = '';
       searchLaunchMode = 'normal';
       searchCategoryFilter = 'all';
@@ -13037,6 +15268,9 @@ export function createUI({
         content: (typeof target.content === 'string' && target.content.trim()) ? target.content.trim() : resolvedContents.content,
         startContent: (typeof target.startContent === 'string' && target.startContent.trim()) ? target.startContent.trim() : resolvedContents.startContent,
         endContent: (typeof target.endContent === 'string' && target.endContent.trim()) ? target.endContent.trim() : resolvedContents.endContent,
+        tags: normalizeEntryTagRefs(target.tags),
+        milestones: normalizeEntryMilestones(target.milestones),
+        referenceLinks: normalizeReferenceLinks(target.referenceLinks),
       });
       const completedEndContent = entry.endContent || '';
       lastCompletedEndPrompt = completedEndContent
@@ -13258,6 +15492,9 @@ export function createUI({
       content,
       startContent,
       endContent,
+      tags: normalizeEntryTagRefs(options?.tags || []),
+      milestones: normalizeEntryMilestones(options?.milestones || []),
+      referenceLinks: normalizeReferenceLinks(options?.referenceLinks || []),
     });
     state.timerUpdatedAt = nowTs;
     options?.onStarted?.();
@@ -13598,6 +15835,9 @@ export function createUI({
       content: typedContent || resolved.content,
       startContent: typedStart || resolved.startContent,
       endContent: typedEnd || resolved.endContent,
+      tags: normalizeEntryTagRefs(options?.tags || []),
+      milestones: normalizeEntryMilestones(options?.milestones || []),
+      referenceLinks: normalizeReferenceLinks(options?.referenceLinks || []),
     });
     state.activeAsyncTimers = started.timers;
     if (state.geoTrackingEnabled) {
@@ -13755,17 +15995,29 @@ export function createUI({
     const customRange = getDashboardCustomRange();
     const globalCategoryFilter = getDashboardCategoryFilter();
     const globalActivityFilter = getDashboardActivityFilter();
+    const globalTagFilter = getDashboardTagFilter();
+    const globalTagPhaseFilter = getDashboardTagPhaseFilter();
+    const globalMilestoneFilter = getDashboardMilestoneFilter();
+    const globalMilestonePhaseFilter = getDashboardMilestonePhaseFilter();
     const globalTimeFilter = getDashboardTimeFilter();
     const globalTimeToleranceMins = getDashboardTimeToleranceMins();
     return filterEntriesByTimeFilter(
-      filterEntriesByPeriod(
-        filterEntriesByActivity(
-          filterEntriesByCategorySubtree(state.entries, state.categories, globalCategoryFilter),
-          globalActivityFilter
+      filterEntriesByMilestone(
+        filterEntriesByTag(
+          filterEntriesByPeriod(
+            filterEntriesByActivity(
+              filterEntriesByCategorySubtree(state.entries, state.categories, globalCategoryFilter),
+              globalActivityFilter
+            ),
+            state.period,
+            today(),
+            customRange
+          ),
+          globalTagFilter,
+          globalTagPhaseFilter
         ),
-        state.period,
-        today(),
-        customRange
+        globalMilestoneFilter,
+        globalMilestonePhaseFilter
       ),
       globalTimeFilter,
       globalTimeToleranceMins
@@ -13797,10 +16049,16 @@ export function createUI({
         customRange: getDashboardCustomRange(),
         globalCategoryFilter: getDashboardCategoryFilter(),
         globalActivityFilter: getDashboardActivityFilter(),
+        globalTagFilter: getDashboardTagFilter(),
+        globalTagPhaseFilter: getDashboardTagPhaseFilter(),
+        globalMilestoneFilter: getDashboardMilestoneFilter(),
+        globalMilestonePhaseFilter: getDashboardMilestonePhaseFilter(),
         globalTimeFilter: getDashboardTimeFilter(),
         globalTimeToleranceMins: getDashboardTimeToleranceMins(),
         categories: state.categories,
         activities: state.activities,
+        tags: state.tags || [],
+        milestones: state.milestones || [],
         activeTimer: state.activeTimer,
         activeAsyncTimers: state.activeAsyncTimers,
         pausedTimers: state.pausedTimers,
