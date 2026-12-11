@@ -346,3 +346,271 @@
     transition: none;
   }
 }
+
+
+/* -------------------------------------------------------------------------
+   Second pass — daily workflows, compact screens and touch ergonomics
+   ------------------------------------------------------------------------- */
+
+/* Keep the activity finder usable when the available width is tight. */
+.app-shell--desktop .activity-search-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(190px, 240px);
+  align-items: stretch;
+  gap: 9px;
+}
+
+.app-shell--desktop .activity-search-input-row .activity-chrono-search-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.app-shell--desktop .activity-search-input-row .activity-search-cat-select {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  flex: initial;
+}
+
+.app-shell--desktop .activity-search-input-row:has(.activity-search-clear-btn[hidden]) {
+  grid-template-columns: minmax(0, 1fr) minmax(190px, 240px);
+}
+
+.app-shell--desktop .activity-search-input-row:has(.activity-search-clear-btn[hidden]) .activity-search-cat-select {
+  grid-column: 2;
+}
+
+.app-shell--desktop .activity-search-input-row > datalist,
+.app-shell--mobile .activity-search-input-row > datalist,
+.app-shell--tablet .activity-search-input-row > datalist {
+  display: none;
+}
+
+/* Six period filters become two comfortable rows instead of narrow labels. */
+.app-shell--desktop .period-tabs {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  border-radius: 14px;
+}
+
+.app-shell--desktop .period-tabs button {
+  min-height: 42px;
+  padding-inline: 12px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+/* Search suggestions: clearer separation and predictable action placement. */
+.app-shell--desktop .activity-search-result-row {
+  padding: 12px 14px;
+  gap: 14px;
+}
+
+.app-shell--desktop .activity-search-result-name {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.app-shell--desktop .activity-search-launch-btn {
+  min-height: 44px;
+}
+
+.app-shell--mobile .activity-search-result-row {
+  align-items: center;
+  gap: 8px;
+  padding: 11px 10px;
+}
+
+.app-shell--mobile .activity-search-result-main {
+  overflow: hidden;
+}
+
+.app-shell--mobile .activity-search-result-name {
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.app-shell--mobile .activity-search-launch-btn {
+  min-height: 44px;
+  padding: 8px 11px;
+}
+
+@media (max-width: 767px) {
+  .app-shell--mobile .activity-search-input-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .app-shell--mobile .activity-search-input-row .activity-chrono-search-input {
+    grid-column: 1;
+    width: 100%;
+    min-width: 0;
+    min-height: 46px;
+    flex: initial;
+  }
+
+  .app-shell--mobile .activity-search-input-row .activity-search-clear-btn {
+    grid-column: 2;
+    grid-row: 1;
+    width: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+
+  .app-shell--mobile .activity-search-input-row .activity-search-cat-select {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    min-height: 46px;
+    flex: initial;
+  }
+
+  .app-shell--mobile .activity-search-input-row:has(.activity-search-clear-btn[hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell--mobile .activity-search-input-row:has(.activity-search-clear-btn[hidden]) .activity-chrono-search-input {
+    grid-column: 1;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar .mode-toggle-btn {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px 9px;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar .mode-toggle-btn:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar .mode-toggle-btn:nth-child(3) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .app-shell--mobile .period-tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+    padding: 5px;
+    margin-bottom: 12px;
+  }
+
+  .app-shell--mobile .period-tabs button {
+    min-width: 0;
+    min-height: 42px;
+    padding: 7px 5px;
+    font-size: 12px;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+
+  .app-shell--mobile .activity-search-quick-chips {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 2px 2px 8px;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .app-shell--mobile .activity-search-quick-chip {
+    flex: 0 0 auto;
+    min-height: 36px;
+  }
+
+  .app-shell--mobile .floating-timer-actions .btn,
+  .app-shell--mobile .floating-timer-stop-btn {
+    min-height: 40px;
+  }
+
+  .app-shell--mobile .floating-timer-bar {
+    gap: 8px;
+  }
+
+  .app-shell--mobile .entry-icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .app-shell--mobile .content .card {
+    padding: 14px;
+  }
+}
+
+@media (max-width: 420px) {
+  .app-shell--mobile .activity-search-result-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .app-shell--mobile .activity-search-launch-btn {
+    width: 100%;
+  }
+
+  .app-shell--mobile .manual-schedule-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .app-shell--mobile .today-summary-header {
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .app-shell--mobile .today-summary-header-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .app-shell--mobile .floating-timer-activity {
+    max-width: min(42vw, 170px);
+  }
+
+  .app-shell--mobile .floating-timer-actions {
+    gap: 5px;
+  }
+}
+
+/* More visible keyboard focus for custom controls and segmented navigation. */
+.app-shell :is(
+  .app-nav-item,
+  .mode-toggle-btn,
+  .period-tabs button,
+  .pages-hub-item,
+  .activity-search-launch-btn,
+  .activity-search-quick-chip
+):focus-visible {
+  outline: 3px solid rgba(134, 91, 28, 0.62);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 5px rgba(176, 125, 50, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell :is(
+    .activity-search-result-row,
+    .activity-search-quick-chip,
+    .floating-timer-bar
+  ) {
+    scroll-behavior: auto;
+    animation: none;
+    transition: none;
+  }
+}
