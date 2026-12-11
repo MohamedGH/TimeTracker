@@ -1,16 +1,18 @@
-name: UI branch validation
+name: TimeTracker validation
 
 on:
   push:
     branches:
+      - main
       - ui-refresh-desktop-layout
+      - improve/activity-name-normalization
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ui-refresh-${{ github.ref }}
+  group: timetracker-validation-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

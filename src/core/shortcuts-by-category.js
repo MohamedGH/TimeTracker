@@ -14,6 +14,11 @@ import {
 
 export const UNCATEGORIZED_SHORTCUT_KEY = 'uncategorized';
 
+// Keep activity identity consistent with Chrono search (case- and accent-insensitive).
+function activityKey(value) {
+  return normalizeSearchText(value);
+}
+
 /**
  * Resolves the canonical categoryId for a shortcut, validating against known categories.
  * Pure function.
@@ -25,10 +30,10 @@ export function resolveShortcutCategoryId(
   activities = [],
   categoryMap = new Map(),
 ) {
-  const key = String(activityName || '').trim().toLowerCase();
+  const key = activityKey(activityName);
   if (key) {
     const saved = activities.find(
-      a => String(a?.label || a?.name || a?.activity || '').trim().toLowerCase() === key,
+      a => activityKey(a?.label || a?.name || a?.activity) === key,
     );
     const savedCatId = saved?.categoryId ?? saved?.cat ?? null;
     if (savedCatId && categoryMap.has(savedCatId)) {
@@ -86,10 +91,10 @@ export function collectCategoryShortcuts({
   const frequentList = getFrequentActivities(entries, activities, 30);
 
   const recentByKey = new Map(
-    recentList.map((item, idx) => [item.name.toLowerCase(), { ...item, recentRank: idx }]),
+    recentList.map((item, idx) => [activityKey(item.name), { ...item, recentRank: idx }]),
   );
   const frequentByKey = new Map(
-    frequentList.map(item => [item.name.toLowerCase(), item]),
+    frequentList.map(item => [activityKey(item.name), item]),
   );
 
   const mergedByKey = new Map();
@@ -105,7 +110,7 @@ export function collectCategoryShortcuts({
   }) => {
     const trimmed = String(name || '').trim();
     if (!trimmed) return;
-    const key = trimmed.toLowerCase();
+    const key = activityKey(trimmed);
     const existing = mergedByKey.get(key);
 
     if (!existing) {
@@ -134,7 +139,7 @@ export function collectCategoryShortcuts({
   };
 
   for (const item of recentList) {
-    const freq = frequentByKey.get(item.name.toLowerCase());
+    const freq = frequentByKey.get(activityKey(item.name));
     upsertCandidate({
       name: item.name,
       preferredCategoryId: item.categoryId,
@@ -147,7 +152,7 @@ export function collectCategoryShortcuts({
   }
 
   for (const item of frequentList) {
-    const rec = recentByKey.get(item.name.toLowerCase());
+    const rec = recentByKey.get(activityKey(item.name));
     upsertCandidate({
       name: item.name,
       preferredCategoryId: item.categoryId,
@@ -162,7 +167,7 @@ export function collectCategoryShortcuts({
   for (const act of activities) {
     const name = String(act?.label || act?.name || act?.activity || '').trim();
     if (!name) continue;
-    const key = name.toLowerCase();
+    const key = activityKey(name);
     const freq = frequentByKey.get(key);
     const rec = recentByKey.get(key);
     upsertCandidate({

@@ -65,6 +65,24 @@ describe('shortcuts-by-category (pure functional module)', () => {
     expect(lastGroup.shortcuts.map(s => s.name)).toContain('Archive supprimée');
   });
 
+  it('merges activity shortcuts across case and accent variants and resolves the saved category', () => {
+    const result = collectCategoryShortcuts({
+      entries: [
+        { id: 'accent-entry', activity: 'Ecriture', categoryId: null, date: '2026-12-10', start: '09:00', end: '09:30', mins: 30 },
+      ],
+      activities: [
+        { id: 'saved-accent', label: 'ÉCRITURE', categoryId: 'travail', useCount: 1 },
+      ],
+      categories,
+    });
+
+    expect(result.totalShortcuts).toBe(1);
+    expect(result.groups).toHaveLength(1);
+    expect(result.groups[0].categoryId).toBe('travail');
+    expect(result.groups[0].shortcuts).toHaveLength(1);
+    expect(result.groups[0].shortcuts[0].name).toBe('Ecriture');
+  });
+
   it('supports rolling subcategories up to root category when groupBy="root"', () => {
     const { groups } = collectCategoryShortcuts({
       entries,
