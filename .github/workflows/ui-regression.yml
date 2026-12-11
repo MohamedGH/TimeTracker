@@ -1,0 +1,36 @@
+name: UI branch validation
+
+on:
+  push:
+    branches:
+      - ui-refresh-desktop-layout
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-refresh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Lint, tests and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Run unit and UI integration tests
+        run: npm test
+      - name: Build production bundle
+        run: npm run build
