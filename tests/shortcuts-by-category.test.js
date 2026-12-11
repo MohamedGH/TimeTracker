@@ -161,6 +161,12 @@ describe('stateManager shortcut category filter & UI integration', () => {
     expect(searchCard).toBeTruthy();
 
     const allChips = [...searchCard.querySelectorAll('[data-behavior-target="search-quick-chip"]')];
+    const searchOptions = searchCard.querySelector('[data-behavior-target="search-options-toggle"]');
+    const quickChipStrip = searchCard.querySelector('[data-search-quick-chips]');
+    expect(searchOptions).toBeTruthy();
+    expect(quickChipStrip).toBeTruthy();
+    expect(searchOptions.contains(quickChipStrip)).toBe(false);
+    expect(searchCard.querySelector('[data-behavior-target="search-mode-normal"]').closest('details')).toBeNull();
     expect(allChips.map(c => c.dataset.activityName)).toEqual(
       expect.arrayContaining(['Réunion', 'Codage', 'Course'])
     );

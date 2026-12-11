@@ -614,3 +614,417 @@
     transition: none;
   }
 }
+
+
+/* -------------------------------------------------------------------------
+   Third pass — one-tap timer workflows and an actionable daily dashboard
+   ------------------------------------------------------------------------- */
+
+/* Keep the ranked activity shortcuts and mode switch visible without opening
+   the optional delay/target settings disclosure. */
+.app-shell .activity-search-quick-chips:not(:empty) {
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0 12px;
+  margin: 2px 0 10px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.app-shell .activity-search-chips-label {
+  flex: 0 0 100%;
+  margin: 0 0 1px;
+  color: var(--ink-soft);
+  font-weight: 700;
+  letter-spacing: 0.015em;
+}
+
+.app-shell .activity-search-quick-chip {
+  min-height: 42px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid rgba(25, 29, 24, 0.11);
+  border-radius: 999px;
+  background: var(--paper-card);
+  box-shadow: 0 1px 3px rgba(25, 29, 24, 0.045);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.2;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.app-shell .activity-search-quick-chip:hover {
+  border-color: var(--brass);
+  background: #FFFFFF;
+}
+
+.app-shell .activity-search-quick-chip:active {
+  transform: scale(0.98);
+}
+
+.app-shell--desktop .activity-search-mode-bar,
+.app-shell--tablet .activity-search-mode-bar {
+  margin-bottom: 8px;
+}
+
+.app-shell--desktop .activity-search-quick-chips {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+.app-shell--desktop .activity-search-quick-chip {
+  flex: 0 1 auto;
+}
+
+/* The daily dashboard reuses the same day model as the entry screen so
+   recorded sessions and still-running timers stay consistent. */
+.dashboard-today-overview {
+  border-color: rgba(63, 107, 84, 0.22);
+  background:
+    linear-gradient(145deg, rgba(234, 242, 237, 0.54), transparent 54%),
+    var(--paper-raised);
+}
+
+.dashboard-today-overview .today-summary-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 18px;
+}
+
+.dashboard-today-overview .today-summary-title-wrap .card-title {
+  font-size: 21px;
+}
+
+.dashboard-today-overview .today-summary-total-wrap {
+  padding: 9px 13px;
+  border: 1px solid rgba(63, 107, 84, 0.18);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.76);
+}
+
+.dashboard-today-overview .today-summary-total {
+  font-size: clamp(22px, 2.2vw, 29px);
+}
+
+.dashboard-today-overview .today-summary-header-right {
+  width: auto;
+  justify-content: flex-end;
+}
+
+.dashboard-today-overview .today-live-strip {
+  border-color: rgba(63, 107, 84, 0.2);
+  background: rgba(234, 242, 237, 0.76);
+}
+
+.dashboard-today-overview .today-summary-toolbar {
+  align-items: flex-start;
+}
+
+.dashboard-today-overview .today-view-tabs {
+  flex-wrap: wrap;
+}
+
+.dashboard-today-overview .today-view-tabs .mode-toggle-btn {
+  min-height: 40px;
+  padding-inline: 13px;
+}
+
+.dashboard-today-overview .today-summary-links .btn {
+  min-height: 40px;
+}
+
+.dashboard-today-overview .today-activity-row {
+  padding-block: 13px;
+}
+
+.dashboard-today-overview .today-restart-btn {
+  min-width: 42px;
+  min-height: 42px;
+  width: 42px;
+  border-radius: 12px;
+}
+
+.dashboard-today-overview .today-activity-duration {
+  font-size: 14px;
+}
+
+.dashboard-today-overview .today-live-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dashboard-today-overview .today-live-label::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--moss);
+  box-shadow: 0 0 0 4px rgba(63, 107, 84, 0.1);
+}
+
+.app-shell--desktop .dashboard-today-overview .today-summary-toolbar {
+  align-items: center;
+}
+
+.app-shell--desktop .dashboard-today-overview .today-summary-links {
+  margin-left: auto;
+}
+
+/* Paused and parallel work remain scannable when several timers coexist. */
+.app-shell--desktop .paused-timer-row,
+.app-shell--desktop .async-timer-row {
+  border-radius: 15px;
+  padding: 14px 16px;
+}
+
+.app-shell--desktop .paused-timer-row.is-next-auto {
+  box-shadow: inset 3px 0 0 var(--brass);
+}
+
+.app-shell--desktop .async-timer-clock {
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: var(--paper-card);
+  border: 1px solid var(--line-subtle);
+}
+
+.app-shell--mobile .paused-timer-row {
+  align-items: stretch;
+}
+
+.app-shell--mobile .paused-timer-actions .btn,
+.app-shell--mobile .async-timer-actions .btn {
+  min-height: 42px;
+}
+
+/* Compact dock: activity name on its own line, then evenly sized controls. */
+.app-shell--mobile .floating-timer-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  bottom: calc(70px + env(safe-area-inset-bottom));
+  left: 10px;
+  right: 10px;
+  width: auto;
+  max-width: 560px;
+  padding: 10px;
+}
+
+.app-shell--mobile .floating-timer-info {
+  flex: 0 1 auto;
+  width: 100%;
+  min-height: 24px;
+  overflow: hidden;
+}
+
+.app-shell--mobile .floating-timer-activity {
+  max-width: none;
+}
+
+.app-shell--mobile .floating-timer-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
+  align-items: stretch;
+  width: 100%;
+  gap: 6px;
+  margin-left: 0;
+}
+
+.app-shell--mobile .floating-timer-actions .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: 6px;
+  font-size: 12px;
+}
+
+.app-shell--mobile .floating-timer-clock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: 5px;
+  font-size: 13px;
+}
+
+/* Parallel/paused cards use compact action grids instead of overflowing rows. */
+.app-shell--mobile .paused-timer-actions,
+.app-shell--mobile .async-timer-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 7px;
+}
+
+.app-shell--mobile .paused-timer-actions .btn,
+.app-shell--mobile .async-timer-actions .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 7px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.app-shell--mobile .async-timer-actions .btn:first-child {
+  flex: initial;
+}
+
+.app-shell--mobile .async-timer-row-top {
+  gap: 8px;
+}
+
+.app-shell--mobile .async-timer-clock {
+  font-size: 16px;
+}
+
+/* Today view: view tabs and navigation links never squeeze into a single row. */
+.app-shell--mobile .dashboard-today-overview .today-summary-header {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-summary-header-right {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-summary-total-wrap {
+  align-items: flex-start;
+  padding: 7px 10px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-summary-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-view-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 6px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-view-tabs .mode-toggle-btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 7px 6px;
+  white-space: normal;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-summary-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 6px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-summary-links .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 7px 6px;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-activity-row {
+  align-items: center;
+  gap: 8px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-activity-right {
+  gap: 7px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-activity-metrics {
+  min-width: 45px;
+}
+
+/* Exact 320px and other very narrow phones. */
+@media (max-width: 360px) {
+  #app.app-shell--mobile {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .app-shell--mobile .content .card {
+    padding: 11px;
+    border-radius: 14px;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar {
+    gap: 6px;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar .mode-toggle-btn {
+    min-height: 42px;
+    padding: 7px 5px;
+    font-size: 11.5px;
+  }
+
+  .app-shell--mobile .activity-search-quick-chip {
+    min-height: 40px;
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+
+  .app-shell--mobile .floating-timer-bar {
+    left: 8px;
+    right: 8px;
+    padding: 8px;
+    gap: 6px;
+  }
+
+  .app-shell--mobile .floating-timer-actions {
+    gap: 5px;
+  }
+
+  .app-shell--mobile .floating-timer-actions .btn {
+    min-height: 38px;
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+
+  .app-shell--mobile .timer-main-actions .btn {
+    flex: 1 1 120px;
+    min-width: 0;
+    padding-inline: 8px;
+    white-space: normal;
+  }
+
+  .app-shell--mobile .paused-timer-row,
+  .app-shell--mobile .async-timer-row {
+    padding: 9px;
+  }
+
+  .app-shell--mobile .today-activity-row {
+    gap: 6px;
+  }
+
+  .app-shell--mobile .today-activity-right {
+    gap: 5px;
+  }
+
+  .app-shell--mobile .today-activity-duration {
+    font-size: 12px;
+  }
+
+  .app-shell--mobile .today-restart-btn {
+    width: 38px;
+    min-width: 38px;
+    min-height: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .activity-search-quick-chip {
+    transition: none;
+  }
+}
