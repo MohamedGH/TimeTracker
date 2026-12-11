@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - ui-refresh-desktop-layout
+      - improve/main-ci-validation
   workflow_dispatch:
 
 permissions:
