@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   collectCategoryShortcuts,
   filterShortcutGroups,
+  searchLaunchableActivities,
   UNCATEGORIZED_SHORTCUT_KEY,
 } from '../src/core/shortcuts-by-category.js';
 import { createStateManager } from '../src/core/state-manager.js';
@@ -109,6 +110,75 @@ describe('shortcuts-by-category (pure functional module)', () => {
   });
 });
 
+describe('searchLaunchableActivities usage counts', () => {
+  const categories = [
+    { id: 'travail', label: 'Travail', color: '#4A5A75', parentId: null },
+    { id: 'perso', label: 'Personnel', color: '#5C7A5E', parentId: null },
+  ];
+
+  it('counts every recorded entry once across dates, categories and tracking modes', () => {
+    const activities = [
+      { id: 'saved-revision', label: 'Révision', categoryId: 'travail', useCount: 12 },
+    ];
+    const entries = [
+      { id: 'e1', activity: 'Révision', categoryId: 'travail', date: '2026-01-02', start: '09:00', end: '09:30', mins: 30, viaTimer: true },
+      { id: 'e2', activity: 'REVISION', categoryId: 'travail', date: '2026-02-03', start: '10:00', end: '10:30', mins: 30, isAsync: true },
+      { id: 'e3', activity: 'Révision', categoryId: 'perso', date: '2026-03-04', start: '11:00', end: '11:30', mins: 30, entryKind: 'app_observation', appUsage: true },
+      { id: 'e4', activity: 'Révision', categoryId: null, date: '2026-04-05', start: '12:00', end: '12:30', mins: 30 },
+      { id: 'other', activity: 'Autre', categoryId: 'travail', date: '2026-04-05', start: '13:00', end: '13:30', mins: 30 },
+    ];
+
+    const results = searchLaunchableActivities({
+      query: 'revision',
+      entries,
+      activities,
+      categories,
+    });
+
+    expect(results).toHaveLength(3);
+    expect(new Set(results.map(item => item.count))).toEqual(new Set([4]));
+
+    const workOnly = searchLaunchableActivities({
+      query: 'revision',
+      entries,
+      activities,
+      categories,
+      allowedCategoryIds: new Set(['travail']),
+    });
+    expect(workOnly).toHaveLength(1);
+    expect(workOnly[0].count).toBe(4);
+  });
+
+  it('does not present a catalogue useCount as a recorded session when no entry exists', () => {
+    const results = searchLaunchableActivities({
+      query: 'brouillon',
+      entries: [],
+      activities: [
+        { id: 'saved-draft', label: 'Brouillon', categoryId: 'travail', useCount: 8 },
+      ],
+      categories,
+    });
+
+    expect(results).toHaveLength(1);
+    expect(results[0].count).toBe(0);
+  });
+
+  it('counts unsaved activities from their complete history too', () => {
+    const results = searchLaunchableActivities({
+      query: 'marche',
+      entries: [
+        { id: 'm1', activity: 'Marche', categoryId: 'travail', date: '2026-01-01', mins: 20 },
+        { id: 'm2', activity: 'MARCHE', categoryId: 'perso', date: '2026-01-02', mins: 25 },
+      ],
+      activities: [],
+      categories,
+    });
+
+    expect(results).toHaveLength(2);
+    expect(results.every(item => item.count === 2)).toBe(true);
+  });
+});
+
 describe('stateManager shortcut category filter & UI integration', () => {
   beforeEach(() => {
     window.localStorage.setItem('time-analytics-consent', 'false');
@@ -130,9 +200,11 @@ describe('stateManager shortcut category filter & UI integration', () => {
       entries: [
         { id: 'e1', activity: 'Codage', categoryId: 'travail', date: '2026-11-18', start: '09:00', end: '10:00', mins: 60 },
         { id: 'e2', activity: 'Course', categoryId: 'sport', date: '2026-11-18', start: '18:00', end: '18:30', mins: 30 },
+        { id: 'e3', activity: 'Codage', categoryId: null, date: '2026-11-17', start: '14:00', end: '14:20', mins: 20 },
       ],
       activities: [
         { id: 'a1', label: 'Réunion', categoryId: 'travail', useCount: 2 },
+        { id: 'a2', label: 'Codage', categoryId: 'travail', useCount: 99 },
       ],
       categories: DEFAULT_CATEGORIES.map(c => ({ ...c })),
       activeTimer: null,
@@ -170,6 +242,10 @@ describe('stateManager shortcut category filter & UI integration', () => {
     expect(allChips.map(c => c.dataset.activityName)).toEqual(
       expect.arrayContaining(['Réunion', 'Codage', 'Course'])
     );
+    const codageChips = allChips.filter(c => c.dataset.activityName === 'Codage');
+    expect(codageChips).toHaveLength(2);
+    expect(codageChips.map(c => c.querySelector('.quick-chip-count')?.textContent))
+      .toEqual(['2×', '2×']);
 
     // Filter to Sport only via unified category filter
     const catFilter = searchCard.querySelector('[data-behavior-target="search-category-filter"]');
