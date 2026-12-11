@@ -8,6 +8,7 @@ import { isolateModalEvents } from '../../core/modal-events.js';
 import { renderCategoryActivityTree } from '../../charts/category-activity-tree.js';
 import { normalizeSearchText } from '../../core/ui-state.js';
 import { positionFloatingDropdown } from '../../core/viewport-keyboard.js';
+import { attachTooltip, createFeatureInfoButton } from '../../core/tooltips.js';
 
 export function createCategoryManager({
   state,
@@ -281,6 +282,7 @@ export function createCategoryManager({
     addRootBtn.className = 'btn category-add-btn';
     addRootBtn.dataset.behaviorTarget = 'category-add-root';
     addRootBtn.innerHTML = `<span class="btn-icon">+</span> Nouvelle catégorie racine`;
+    attachTooltip(addRootBtn, 'Créer une catégorie principale pouvant contenir des sous-catégories et activités');
     addRootBtn.onclick = () => {
       openCategoryModal({ mode: 'create', parentId: null });
     };
@@ -290,7 +292,7 @@ export function createCategoryManager({
     mergeBtn.className = 'btn secondary category-merge-open-btn';
     mergeBtn.dataset.behaviorTarget = 'category-merge-open';
     mergeBtn.textContent = '⇄ Fusionner';
-    mergeBtn.title = 'Fusionner deux catégories ou activités';
+    attachTooltip(mergeBtn, 'Fusionner deux catégories ou activités en conservant tout l’historique');
     mergeBtn.disabled = state.categories.length < 2;
     mergeBtn.onclick = () => {
       if (typeof onMergeCategory === 'function') {
@@ -300,7 +302,8 @@ export function createCategoryManager({
       }
     };
 
-    headerActions.append(addRootBtn, mergeBtn);
+    const catInfoBtn = createFeatureInfoButton('nav.categories', 'Aide sur la gestion des catégories');
+    headerActions.append(addRootBtn, mergeBtn, catInfoBtn);
     topRow.append(subtitle, headerActions);
     body.appendChild(topRow);
 
@@ -368,6 +371,7 @@ export function createCategoryManager({
     searchInput.placeholder = 'Rechercher une catégorie…';
     searchInput.value = searchQuery;
     searchInput.setAttribute('aria-label', 'Rechercher une catégorie');
+    attachTooltip(searchInput, 'Filtrer rapidement l’arbre et la liste des catégories');
 
     const suggestionsBox = document.createElement('div');
     suggestionsBox.className = 'cat-tree-search-suggestions category-search-suggestions';

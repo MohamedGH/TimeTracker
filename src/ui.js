@@ -133,6 +133,11 @@ import {
   computeEntrySpeedKmh,
   QUOTA_HELP_URL,
 } from './core/geo/index.js';
+import {
+  attachTooltip,
+  createFeatureInfoButton,
+  createTooltipController,
+} from './core/tooltips.js';
 import { isolateModalEvents } from './core/modal-events.js';
 import { createRouteManager } from './core/route-manager.js';
 import { createErrorManager } from './core/error-manager.js';
@@ -704,6 +709,7 @@ export function createUI({
   });
   state.deviceType = deviceNavController.getProfile().deviceType;
   const viewportKeyboardController = installViewportKeyboardManager({ root });
+  const tooltipController = createTooltipController(root);
 
   const p2pManager = p2pManagerFactory({
     getLocalPayload: getSyncPayload,
@@ -3094,6 +3100,7 @@ export function createUI({
     if (state.activeTimer) {
       const activeBadge = node('div', 'header-active-timer-badge');
       activeBadge.innerHTML = `<span class="pulse-dot"></span><span>Chrono en cours</span>`;
+      attachTooltip(activeBadge, 'header.activeTimer');
       activeBadge.onclick = () => {
         routeManager.navigate('entry');
       };
@@ -3106,6 +3113,7 @@ export function createUI({
       installBtn.type = 'button';
       installBtn.className = 'header-install-btn';
       installBtn.dataset.behaviorTarget = 'pwa-install-header';
+      attachTooltip(installBtn, 'header.installPwa');
       installBtn.setAttribute(
         'aria-label',
         mobileSnap.platform === 'desktop' ? 'Installer l’application' : 'Installer l’application mobile'
@@ -3126,6 +3134,7 @@ export function createUI({
     accountBtn.type = 'button';
     accountBtn.className = `header-account-btn ${state.authUser ? 'is-signed-in' : ''}`.trim();
     accountBtn.dataset.behaviorTarget = 'account-open';
+    attachTooltip(accountBtn, 'header.account');
     accountBtn.setAttribute(
       'aria-label',
       state.authUser ? `Compte connecté : ${state.authUser.name || state.authUser.email}` : 'Se connecter avec Google'
@@ -3537,6 +3546,8 @@ export function createUI({
       phaseControl.appendChild(btn);
     }
     headerRow.appendChild(phaseControl);
+    attachTooltip(phaseControl, 'Choisissez le moment de la session concerné : Avant, Pendant ou Après');
+    headerRow.appendChild(createFeatureInfoButton('tags.info', 'Aide sur les étiquettes et jalons'));
     wrap.appendChild(headerRow);
 
     const attachedHost = node('div', 'picker-attached-host');
@@ -3751,6 +3762,7 @@ export function createUI({
       cb.type = 'checkbox';
       cb.checked = currentIsRef;
       cb.dataset.behaviorTarget = 'entry-mark-reference';
+      attachTooltip(toggleLabel, 'manual.reference');
       toggleLabel.append(cb, document.createTextNode('Marquer comme temps de référence'));
 
       const phasesBox = node('div', 'reference-mark-phases');
@@ -3905,6 +3917,7 @@ export function createUI({
       b.className = `mobile-tab-item app-nav-item tab-btn ${isActive ? 'active' : ''}`.trim();
       b.dataset.behaviorTarget = `nav-${id}`;
       b.setAttribute('aria-label', label);
+      attachTooltip(b, `nav.${id}`);
       if (isActive) b.setAttribute('aria-current', 'page');
 
       const iconWrap = node('span', 'mobile-tab-icon');
@@ -3944,6 +3957,7 @@ export function createUI({
         b.className = `app-nav-item app-nav-item--secondary tab-btn ${isActive ? 'active' : ''}`.trim();
         b.dataset.behaviorTarget = `nav-${id}`;
         b.setAttribute('aria-label', pageLabel);
+        attachTooltip(b, `nav.${id}`);
         if (isActive) b.setAttribute('aria-current', 'page');
 
         const iconWrap = node('span', 'mobile-tab-icon');
@@ -3969,6 +3983,7 @@ export function createUI({
       hubBtn.className = `mobile-tab-item app-nav-item tab-btn ${isActive ? 'active' : ''}`.trim();
       hubBtn.dataset.behaviorTarget = `nav-${PAGES_HUB_ROUTE.id}`;
       hubBtn.setAttribute('aria-label', PAGES_HUB_ROUTE.label);
+      attachTooltip(hubBtn, 'nav.pages');
       if (isActive) hubBtn.setAttribute('aria-current', 'page');
 
       const iconWrap = node('span', 'mobile-tab-icon');
@@ -4244,7 +4259,7 @@ export function createUI({
     backEntryBtn.onclick = () => routeManager.navigate('entry');
     const allPagesBtn = button('Toutes les pages', 'small secondary subpage-hub-btn', 'subpage-open-hub');
     allPagesBtn.onclick = () => routeManager.navigate('pages');
-    navActions.append(backEntryBtn, allPagesBtn);
+    navActions.append(backEntryBtn, allPagesBtn, createFeatureInfoButton(`nav.${pageId}`, `À propos : ${meta?.label || pageId}`));
 
     const heading = node('div', 'subpage-heading');
     heading.appendChild(node('h2', 'subpage-title', meta?.label || pageId));
@@ -4365,9 +4380,11 @@ export function createUI({
       };
       phaseCtrl.appendChild(pBtn);
     }
+    attachTooltip(phaseCtrl, 'tags.phaseFilter');
     phaseBar.append(
       node('span', 'muted', 'Filtrer les statistiques par phase temporelle :'),
-      phaseCtrl
+      phaseCtrl,
+      createFeatureInfoButton('tags.info', 'Aide étiquettes, jalons et références')
     );
     cardBody.appendChild(phaseBar);
 
@@ -4650,6 +4667,7 @@ export function createUI({
       const summary = node('span', 'pages-hub-item-meta', formatWidgetPageMetaSummary(page.id));
 
       tileBtn.append(topRow, desc, summary);
+      attachTooltip(tileBtn, `nav.${page.id}`);
       tileBtn.onclick = () => routeManager.navigate(page.id);
       grid.appendChild(tileBtn);
     }
@@ -4707,6 +4725,7 @@ export function createUI({
     cb.type = 'checkbox';
     cb.checked = Boolean(state.geoTrackingEnabled);
     cb.dataset.behaviorTarget = 'timer-geo-toggle';
+    attachTooltip(cb, 'data.geoOptIn');
     cb.onchange = () => handleToggleGeoTracking(cb.checked);
 
     const textCol = node('span', 'geo-consent-text');
@@ -4776,6 +4795,7 @@ export function createUI({
     input.step = '10';
     input.value = String(state.entryDistanceThresholdMeters ?? 50);
     input.className = 'geo-threshold-input';
+    attachTooltip(input, 'data.distanceThreshold');
     input.onchange = () => {
       const val = Number(input.value);
       const nextMeters = Number.isFinite(val) && val >= 0 ? Math.round(val) : 50;
@@ -4787,7 +4807,7 @@ export function createUI({
       node('span', 'geo-consent-sub muted', 'Afficher la distance parcourue et la vitesse si supérieure à ce seuil (mètres)')
     );
     labelEl.append(input, textCol);
-    wrap.appendChild(labelEl);
+    wrap.append(labelEl, createFeatureInfoButton('data.distanceThreshold', 'Aide sur le seuil de distance et la vitesse'));
     return wrap;
   }
 
@@ -5399,6 +5419,9 @@ export function createUI({
     endTimeInput.value = adjustedEndInfo.endTime;
     endTimeInput.dataset.behaviorTarget = 'timer-end-time-input';
     endTimeInput.setAttribute('aria-label', 'Heure de fin exacte');
+    attachTooltip(shiftRow, 'timer.adjustStart');
+    attachTooltip(endShiftRow, 'timer.adjustEnd');
+    attachTooltip(endTimeInput, 'timer.adjustEnd');
     endTimeInput.onchange = () => {
       if (endTimeInput.value) adjustActiveTimerEndClock(endTimeInput.value);
     };
@@ -5520,7 +5543,9 @@ export function createUI({
       updateUiState({ timerCompareMode: 'periodAvg' });
       rerender();
     };
-    quickModeBtns.append(yestBtn, avgBtn);
+    attachTooltip(yestBtn, 'timer.compare');
+    attachTooltip(avgBtn, 'timer.compare');
+    quickModeBtns.append(yestBtn, avgBtn, createFeatureInfoButton('timer.compare', 'Aide sur la comparaison en direct'));
     cmpHead.appendChild(quickModeBtns);
     cmpBox.appendChild(cmpHead);
 
@@ -5737,7 +5762,7 @@ export function createUI({
       cancelBtn.title = 'Abandonner le chronomètre sans enregistrer (confirmation requise)';
       cancelBtn.onclick = () => requestCancelActiveTimer();
 
-      mainTimerActions.append(pauseBtn, demoteBtn, cancelBtn);
+      mainTimerActions.append(pauseBtn, demoteBtn, cancelBtn, createFeatureInfoButton('timer.info', 'Aide sur le chronomètre'));
       box.appendChild(mainTimerActions);
     }
 
@@ -5836,7 +5861,8 @@ export function createUI({
       setEntryActiveCard(null);
     };
 
-    headerRight.append(totalWrap, toggleBtn);
+    attachTooltip(toggleBtn, 'today.toggle');
+    headerRight.append(totalWrap, toggleBtn, createFeatureInfoButton('today.info', 'Aide sur le résumé du jour'));
     header.append(titleWrap, headerRight);
     c.appendChild(header);
 
@@ -6396,9 +6422,10 @@ export function createUI({
     toggleCb.checked = cfg.enabled;
     toggleCb.dataset.behaviorTarget = 'app-usage-toggle';
     toggleCb.onchange = () => handleToggleAppUsageTracking(toggleCb.checked);
+    attachTooltip(toggleCb, 'appUsage.info');
     toggleLabel.append(toggleCb, node('span', 'app-usage-toggle-text', cfg.enabled ? 'Actif' : 'Désactivé'));
 
-    header.append(titleWrap, toggleLabel);
+    header.append(titleWrap, toggleLabel, createFeatureInfoButton('appUsage.info', 'Aide sur le suivi actif'));
     cardBody.appendChild(header);
 
     if (!cfg.enabled) {
@@ -6591,13 +6618,16 @@ export function createUI({
     });
     c.dataset.activityChronoSearch = 'true';
 
-    cardBody.appendChild(
+    const subtitleRow = node('div', 'feature-info-strip');
+    subtitleRow.append(
       node(
         'p',
         'muted activity-search-subtitle',
         'Chrono normal, pause & reprise, ou activité en parallèle — depuis un seul endroit'
-      )
+      ),
+      createFeatureInfoButton('search.info', 'Aide sur le lancement rapide')
     );
+    cardBody.appendChild(subtitleRow);
 
     if (searchLaunchMode === 'pause' && !state.activeTimer) {
       searchLaunchMode = 'normal';
@@ -6611,6 +6641,7 @@ export function createUI({
     normalModeBtn.className = 'mode-toggle-btn';
     normalModeBtn.dataset.behaviorTarget = 'search-mode-normal';
     normalModeBtn.textContent = '⏱️ Chrono normal';
+    attachTooltip(normalModeBtn, 'search.modeNormal');
 
     const pauseModeBtn = document.createElement('button');
     pauseModeBtn.type = 'button';
@@ -6627,6 +6658,7 @@ export function createUI({
     parallelModeBtn.className = 'mode-toggle-btn';
     parallelModeBtn.dataset.behaviorTarget = 'search-mode-parallel';
     parallelModeBtn.textContent = '⏳ En parallèle';
+    attachTooltip(parallelModeBtn, 'search.async');
 
     modeBar.append(normalModeBtn, pauseModeBtn, parallelModeBtn);
 
@@ -6637,6 +6669,7 @@ export function createUI({
     searchInput.value = activitySearchQuery;
     searchInput.setAttribute('aria-label', 'Rechercher une activité pour lancer le chronomètre');
     searchInput.dataset.behaviorTarget = 'activity-chrono-search';
+    attachTooltip(searchInput, 'search.input');
 
     const searchListId = `search-chrono-suggestions-${crypto.randomUUID()}`;
     const datalist = document.createElement('datalist');
@@ -6645,6 +6678,7 @@ export function createUI({
 
     const clearBtn = button('×', 'small secondary activity-search-clear-btn', 'activity-chrono-search-clear');
     clearBtn.setAttribute('aria-label', 'Effacer la recherche');
+    attachTooltip(clearBtn, 'Effacer le texte de recherche');
     clearBtn.hidden = !activitySearchQuery.trim();
 
     const catFilterSelect = document.createElement('select');
@@ -6652,6 +6686,7 @@ export function createUI({
     catFilterSelect.dataset.behaviorTarget = 'search-category-filter';
     catFilterSelect.dataset.categorySelector = 'false';
     catFilterSelect.setAttribute('aria-label', 'Filtrer par catégorie');
+    attachTooltip(catFilterSelect, 'search.categoryFilter');
 
     const allCatOpt = document.createElement('option');
     allCatOpt.value = 'all';
@@ -7197,10 +7232,12 @@ export function createUI({
 
     const headerActions = node('div', 'templates-card-header-actions');
     const createBtn = button('+ Nouveau', 'small primary', 'template-create-open');
+    attachTooltip(createBtn, 'templates.create');
     createBtn.onclick = () => openTemplateCreateModal({ sourceMode: 'manual' });
     const historyBtn = button('Depuis l’historique', 'small secondary', 'template-from-history-open');
+    attachTooltip(historyBtn, 'templates.info');
     historyBtn.onclick = () => openTemplateCreateModal({ sourceMode: 'history' });
-    headerActions.append(createBtn, historyBtn);
+    headerActions.append(createBtn, historyBtn, createFeatureInfoButton('templates.info', 'Aide sur les gabarits'));
 
     headerRow.append(titleGroup, headerActions);
     cardBody.appendChild(headerRow);
@@ -7310,9 +7347,12 @@ export function createUI({
     });
 
     if (!isEditing) {
-      cardBody.appendChild(
-        node('p', 'muted entry-manual-subtitle', 'Enregistrez une session passée avec horaires, durée ou position.')
+      const manualStrip = node('div', 'feature-info-strip');
+      manualStrip.append(
+        node('p', 'muted entry-manual-subtitle', 'Enregistrez une session passée avec horaires, durée ou position.'),
+        createFeatureInfoButton('manual.info', 'Aide sur la saisie manuelle')
       );
+      cardBody.appendChild(manualStrip);
     }
 
     const form = node('form', 'entry-form');
@@ -8785,10 +8825,10 @@ export function createUI({
       categories: state.categories,
     }).length;
     mergeActivitiesBtn.disabled = mergeableCount < 2;
-    mergeActivitiesBtn.title = 'Fusionner deux activités';
+    attachTooltip(mergeActivitiesBtn, 'activities.merge');
     mergeActivitiesBtn.onclick = () => openMergeModal({ mode: 'activities' });
 
-    actionRow.append(add, mergeActivitiesBtn);
+    actionRow.append(add, mergeActivitiesBtn, createFeatureInfoButton('activities.info', 'Aide sur le catalogue d’activités'));
     cardBody.appendChild(actionRow);
 
     const { details: filtersDetails, body: filtersDetailsBody } = createCollapsibleSubpanel({
@@ -9352,11 +9392,13 @@ export function createUI({
     searchInput.value = entriesSearchQuery;
     searchInput.dataset.behaviorField = 'entries-search';
     searchInput.setAttribute('aria-label', 'Filtrer les entrées');
+    attachTooltip(searchInput, 'entries.filters');
 
     const catSelect = document.createElement('select');
     catSelect.className = 'entries-category-select';
     catSelect.dataset.behaviorField = 'entries-category-filter';
     catSelect.setAttribute('aria-label', 'Filtrer par catégorie');
+    attachTooltip(catSelect, 'entries.filters');
     const allCatOpt = document.createElement('option');
     allCatOpt.value = 'all';
     allCatOpt.textContent = 'Toutes les catégories';
@@ -9493,7 +9535,10 @@ export function createUI({
       updateUiState({ entriesCoalesceMaxGapMins: Number(coalesceGapSel.value) || 15 });
       rerender();
     };
-    displayToolbar.append(splitMsLbl, coalesceLbl, coalesceGapSel);
+    attachTooltip(splitMsLbl, 'entries.expandMilestones');
+    attachTooltip(coalesceLbl, 'entries.coalesce');
+    attachTooltip(coalesceGapSel, 'entries.coalesceGap');
+    displayToolbar.append(splitMsLbl, coalesceLbl, coalesceGapSel, createFeatureInfoButton('entries.info', 'Aide sur l’historique et le regroupement'));
 
     const filterRow = node('div', 'entries-filter-bar');
     const toggleWrap = node('div', 'entry-mode-toggle entries-filter-toggle');
@@ -9841,7 +9886,10 @@ export function createUI({
             const speedBadge = document.createElement('span');
             speedBadge.className = 'entry-distance-speed-badge';
             speedBadge.textContent = ` · 📏 ${distText} · ⚡ Vitesse : ${speedKmh} km/h`;
-            speedBadge.title = `Distance parcourue : ${distMeters} m, Vitesse moyenne : ${speedKmh} km/h`;
+            attachTooltip(
+              speedBadge,
+              `Distance parcourue (${distMeters} m > seuil ${threshold} m) et vitesse moyenne estimée (${speedKmh} km/h)`
+            );
             meta.appendChild(speedBadge);
           }
         }
@@ -10990,6 +11038,7 @@ export function createUI({
       };
       periods.appendChild(b);
     }
+    attachTooltip(periods, 'dashboard.period');
     f.appendChild(periods);
 
     if (state.period === 'custom') {
@@ -11060,6 +11109,9 @@ export function createUI({
     presetSelect.className = 'dashboard-toolbar-select';
     presetSelect.dataset.behaviorTarget = 'dashboard-preset-select';
     presetSelect.setAttribute('aria-label', 'Disposition du tableau de bord');
+    attachTooltip(catFilterSelect, 'dashboard.filters');
+    attachTooltip(actFilterSelect, 'dashboard.filters');
+    attachTooltip(presetSelect, 'dashboard.preset');
     for (const preset of DASHBOARD_PRESETS) {
       const opt = document.createElement('option');
       opt.value = preset.id;
@@ -11180,7 +11232,9 @@ export function createUI({
       rerender();
     };
 
-    actionGroup.append(customizeBtn, addChartBtn);
+    attachTooltip(customizeBtn, 'dashboard.preset');
+    attachTooltip(addChartBtn, 'dashboard.widgetEdit');
+    actionGroup.append(customizeBtn, addChartBtn, createFeatureInfoButton('dashboard.info', 'Aide sur le tableau de bord'));
     toolbar.append(filterGroup, actionGroup);
     f.appendChild(toolbar);
 
@@ -12075,7 +12129,8 @@ export function createUI({
     const personalSection = node('div', 'insights-section');
     const personalHeader = node('div', 'insights-section__header');
     personalHeader.append(
-      node('span', 'insights-section__subtitle', 'Données métier locales : sessions, horaires, catégories')
+      node('span', 'insights-section__subtitle', 'Données métier locales : sessions, horaires, catégories'),
+      createFeatureInfoButton('insights.info', 'Aide sur les habitudes locales')
     );
     personalSection.appendChild(personalHeader);
 
@@ -13666,11 +13721,15 @@ export function createUI({
     };
     clear.onclick = clearData;
 
-    row.append(exp, imp, clear);
+    attachTooltip(exp, 'data.export');
+    attachTooltip(imp, 'data.import');
+    attachTooltip(clear, 'data.trash');
+    row.append(exp, imp, clear, createFeatureInfoButton('data.info', 'Aide sur les données et réglages'));
 
     const hasGeoData = state.entries.some(hasEntryGeoLocations) || Boolean(state.activeTimer?.startLocation || state.activeTimer?.location);
     if (hasGeoData) {
       const clearGeo = button('Effacer les positions GPS', 'secondary', 'data-clear-geo');
+      attachTooltip(clearGeo, 'data.clearGeo');
       clearGeo.onclick = handleClearAllGeoLocations;
       row.appendChild(clearGeo);
     }
@@ -13745,6 +13804,7 @@ export function createUI({
     );
     headerRow.appendChild(titleGroup);
 
+    headerRow.appendChild(createFeatureInfoButton('data.trash', 'Aide sur la corbeille'));
     if (items.length > 0) {
       const emptyBtn = button('Vider la corbeille', 'small danger', 'trash-empty');
       emptyBtn.onclick = handleEmptyTrash;
@@ -14005,7 +14065,9 @@ export function createUI({
       rerender();
     };
 
-    tabs.append(driveTabBtn, p2pTabBtn);
+    attachTooltip(driveTabBtn, 'sync.drive');
+    attachTooltip(p2pTabBtn, 'sync.p2p');
+    tabs.append(driveTabBtn, p2pTabBtn, createFeatureInfoButton('sync.drive', 'Aide sur la synchronisation'));
     cardBody.appendChild(tabs);
 
     if (syncPanelTab === 'drive') {
@@ -14381,6 +14443,7 @@ export function createUI({
         snap.isOnline ? 'En ligne' : 'Hors ligne'
       )
     );
+    statusRow.appendChild(createFeatureInfoButton('mobile.info', 'Aide sur l’application mobile et le mode hors ligne'));
     wrap.appendChild(statusRow);
 
     wrap.appendChild(
@@ -14462,6 +14525,7 @@ export function createUI({
     statusRow.appendChild(
       node('span', 'quick-tiles-count-pill', `${configuredCount} / ${config.slots.length} tuiles associées`)
     );
+    statusRow.appendChild(createFeatureInfoButton('tiles.info', 'Aide sur les tuiles rapides Android'));
     cardBody.appendChild(statusRow);
 
     cardBody.appendChild(
@@ -16630,6 +16694,7 @@ export function createUI({
       nativeListenerHandles.length = 0;
       deviceNavController.destroy();
       viewportKeyboardController.destroy();
+      tooltipController.destroy();
       pwaController.destroy();
       p2pManager.disconnect();
       routeManager.destroy();

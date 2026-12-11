@@ -11702,4 +11702,94 @@ html.is-keyboard-open .activity-suggestions,
   background: var(--paper-card);
 }
 
+/* Global accessible tooltips ("infos bulle") */
+.app-tooltip {
+  position: fixed;
+  z-index: 12000;
+  max-width: min(320px, calc(100vw - 20px));
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--ink);
+  color: var(--paper-raised);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.42;
+  letter-spacing: 0.005em;
+  pointer-events: none;
+  opacity: 0.98;
+  transition: opacity 0.14s var(--ease-out-expo), transform 0.14s var(--ease-out-expo);
+}
 
+.app-tooltip[hidden] {
+  display: none;
+}
+
+.app-tooltip.is-pinned {
+  pointer-events: auto;
+  border-color: var(--brass-light);
+}
+
+.feature-info-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--paper-card);
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+/* Expand touch hit target to 44x44px without expanding visual chip footprint */
+.feature-info-btn::after {
+  content: '';
+  position: absolute;
+  inset: -11px;
+}
+
+.feature-info-btn:hover,
+.feature-info-btn[aria-expanded="true"] {
+  background: var(--ink);
+  color: var(--paper-raised);
+  border-color: var(--ink);
+}
+
+.feature-info-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.feature-info-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.entry-distance-speed-badge {
+  font-weight: 600;
+  color: var(--moss);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-tooltip,
+  .feature-info-btn {
+    transition: none;
+  }
+}
