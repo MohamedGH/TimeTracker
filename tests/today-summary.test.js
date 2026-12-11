@@ -178,6 +178,11 @@ describe('Today summary UI & quick navigation integration', () => {
     await vi.waitFor(() => {
       expect(app.state.tab).toBe('dashboard');
       expect(app.state.period).toBe('today');
+      const dailyOverview = root.querySelector('.dashboard-today-overview');
+      expect(dailyOverview).toBeTruthy();
+      expect(dailyOverview.dataset.collapsed).toBe('false');
+      expect(dailyOverview.textContent).toContain('Code');
+      expect(dailyOverview.querySelector('[data-behavior-target="today-open-dashboard"]')).toBeNull();
     });
 
     ui.destroy();

@@ -5772,7 +5772,11 @@ export function createUI({
     return c;
   }
 
-  function todaySummaryCard() {
+  function todaySummaryCard({
+    forceExpanded = false,
+    showDashboardLink = true,
+    dashboardContext = false,
+  } = {}) {
     const todayStr = today();
     const summary = buildTodaySummary({
       entries: state.entries,
@@ -5786,8 +5790,13 @@ export function createUI({
       nowTs: Date.now(),
     });
 
-    const isCollapsed = resolveActiveEntryCardKey() !== 'entry-today';
-    const c = node('section', `card collapsible-card today-summary-card${isCollapsed ? ' is-collapsed' : ''}`);
+    const isCollapsed = forceExpanded
+      ? false
+      : resolveActiveEntryCardKey() !== 'entry-today';
+    const c = node(
+      'section',
+      `card collapsible-card today-summary-card${dashboardContext ? ' dashboard-today-overview' : ''}${isCollapsed ? ' is-collapsed' : ''}`
+    );
     c.dataset.todaySummaryCard = 'true';
     c.dataset.collapsed = isCollapsed ? 'true' : 'false';
     c.dataset.collapsibleKey = 'entry-today';
@@ -5862,7 +5871,9 @@ export function createUI({
     };
 
     attachTooltip(toggleBtn, 'today.toggle');
-    headerRight.append(totalWrap, toggleBtn, createFeatureInfoButton('today.info', 'Aide sur le résumé du jour'));
+    headerRight.appendChild(totalWrap);
+    if (!dashboardContext) headerRight.appendChild(toggleBtn);
+    headerRight.appendChild(createFeatureInfoButton('today.info', 'Aide sur le résumé du jour'));
     header.append(titleWrap, headerRight);
     c.appendChild(header);
 
@@ -5983,7 +5994,8 @@ export function createUI({
         routeManager.navigate('dashboard');
         rerender();
       };
-      quickLinks.append(openActivitiesBtn, openEntriesBtn, openDashBtn);
+      quickLinks.append(openActivitiesBtn, openEntriesBtn);
+      if (showDashboardLink) quickLinks.appendChild(openDashBtn);
 
       toolbar.append(viewToggle, quickLinks);
       c.appendChild(toolbar);
@@ -6744,13 +6756,15 @@ export function createUI({
     const quickChipsWrap = node('div', 'activity-search-quick-chips');
     quickChipsWrap.dataset.searchQuickChips = 'true';
 
+    cardBody.append(modeBar, quickChipsWrap);
+
     const { details: searchOptionsDetails, body: searchOptionsBody } = createCollapsibleSubpanel({
       key: 'search-options',
-      summaryText: 'Modes, retard & raccourcis',
+      summaryText: 'Retard & durée cible',
       className: 'activity-search-options-details',
       behaviorTarget: 'search-options-toggle',
     });
-    searchOptionsBody.append(modeBar, subBar, quickChipsWrap);
+    searchOptionsBody.appendChild(subBar);
     cardBody.appendChild(searchOptionsDetails);
 
     const { details: searchMetaDetails, body: searchMetaBody } = createCollapsibleSubpanel({
@@ -11040,6 +11054,16 @@ export function createUI({
     }
     attachTooltip(periods, 'dashboard.period');
     f.appendChild(periods);
+
+    // In the "Aujourd’hui" period, surface the live day summary and recent
+    // sessions before the configurable charts so the dashboard is actionable.
+    if (state.period === 'today') {
+      f.appendChild(todaySummaryCard({
+        forceExpanded: true,
+        showDashboardLink: false,
+        dashboardContext: true,
+      }));
+    }
 
     if (state.period === 'custom') {
       const rangeBar = node('div', 'dashboard-custom-range-bar');

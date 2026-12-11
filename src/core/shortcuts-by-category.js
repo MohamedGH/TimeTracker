@@ -327,6 +327,17 @@ export function searchLaunchableActivities({
     ? allowedCategoryIds
     : (Array.isArray(allowedCategoryIds) ? new Set(allowedCategoryIds) : null);
 
+  // Usage badges represent actual stored sessions, not the catalogue's useCount.
+  // useCount is incremented separately from entry creation and therefore cannot be
+  // added to entries without double-counting completed timer sessions.
+  // Count by normalized activity name so sessions remain included when categories differ.
+  const usageCountByName = new Map();
+  for (const entry of safeEntries) {
+    const nameKey = normalizeSearchText(entry?.activity);
+    if (!nameKey) continue;
+    usageCountByName.set(nameKey, (usageCountByName.get(nameKey) || 0) + 1);
+  }
+
   const byKey = new Map();
 
   for (const act of safeActivities) {
@@ -334,7 +345,7 @@ export function searchLaunchableActivities({
     if (!name) continue;
     const rawCatId = act?.categoryId ?? act?.cat ?? null;
     const categoryId = rawCatId && categoryMap.has(rawCatId) ? rawCatId : null;
-    const key = `${name.toLowerCase()}::${categoryId || ''}`;
+    const key = `${normalizeSearchText(name)}::${categoryId || ''}`;
     const content = typeof act?.content === 'string' ? act.content.trim() : '';
     const startContent = typeof act?.startContent === 'string' ? act.startContent.trim() : '';
     const endContent = typeof act?.endContent === 'string' ? act.endContent.trim() : '';
@@ -343,7 +354,7 @@ export function searchLaunchableActivities({
       name,
       activityId: act.id || null,
       categoryId,
-      count: Math.max(0, Number(act.useCount) || 0),
+      count: 0,
       avgDurationMins: Number.isFinite(Number(act.avgDurationMins)) ? Number(act.avgDurationMins) : null,
       defaultTargetMins: Number.isFinite(parsedTarget) && parsedTarget > 0 ? Math.round(parsedTarget) : null,
       isAsync: Boolean(act?.isAsync),
@@ -360,13 +371,12 @@ export function searchLaunchableActivities({
     if (!name) continue;
     const rawCatId = entry?.categoryId ?? null;
     const categoryId = rawCatId && categoryMap.has(rawCatId) ? rawCatId : null;
-    const key = `${name.toLowerCase()}::${categoryId || ''}`;
+    const key = `${normalizeSearchText(name)}::${categoryId || ''}`;
     const existing = byKey.get(key);
     const entryContent = typeof entry?.content === 'string' ? entry.content.trim() : '';
     const entryStart = typeof entry?.startContent === 'string' ? entry.startContent.trim() : '';
     const entryEnd = typeof entry?.endContent === 'string' ? entry.endContent.trim() : '';
     if (existing) {
-      existing.count += 1;
       if (entry.date && (!existing.lastDate || entry.date > existing.lastDate)) {
         existing.lastDate = entry.date;
       }
@@ -378,7 +388,7 @@ export function searchLaunchableActivities({
         name,
         activityId: null,
         categoryId,
-        count: 1,
+        count: 0,
         avgDurationMins: Number.isFinite(Number(entry.mins)) ? Number(entry.mins) : null,
         defaultTargetMins: null,
         isAsync: Boolean(entry?.isAsync),
@@ -389,6 +399,12 @@ export function searchLaunchableActivities({
         isSaved: false,
       });
     }
+  }
+
+  // Every category row for the same activity shows the activity's complete history.
+  // This includes manual, timer, parallel and app-observation entries in state.entries.
+  for (const item of byKey.values()) {
+    item.count = usageCountByName.get(normalizeSearchText(item.name)) || 0;
   }
 
   const results = [];

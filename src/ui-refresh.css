@@ -1,0 +1,1030 @@
+/*
+ * TimeTracker — UI refresh
+ * A progressive visual layer over the existing mobile/tablet/desktop navigation.
+ * Keeps all application behavior and component markup unchanged.
+ */
+
+:root {
+  --radius-sm: 11px;
+  --radius-md: 18px;
+  --radius-lg: 24px;
+}
+
+/* Give tablet and desktop layouts enough room without changing the phone layout. */
+#app.app-shell--tablet {
+  width: min(100%, 1100px);
+  max-width: 1100px;
+  padding: 22px clamp(20px, 3vw, 38px) 48px;
+}
+
+#app.app-shell--desktop {
+  width: min(100%, 1680px);
+  max-width: 1680px;
+  padding: 28px clamp(28px, 3vw, 52px) 64px;
+}
+
+.app-shell--desktop .mobile-header,
+.app-shell--tablet .mobile-header {
+  margin-bottom: 24px;
+}
+
+.app-shell--desktop .header-brand-row {
+  padding: 10px 4px 18px;
+  border-bottom-color: rgba(25, 29, 24, 0.14);
+}
+
+.app-shell--desktop .header-app-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
+}
+
+.app-shell--desktop .mobile-title {
+  font-size: clamp(22px, 2vw, 27px);
+  letter-spacing: -0.035em;
+}
+
+.app-shell--desktop .mobile-subtitle {
+  font-size: 12.5px;
+}
+
+.app-shell--desktop .desktop-workspace {
+  grid-template-columns: minmax(260px, 284px) minmax(0, 1fr);
+  gap: clamp(26px, 2.4vw, 40px);
+  align-items: start;
+}
+
+.app-shell--desktop .desktop-workspace > .app-nav--sidebar {
+  top: 24px;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(134, 91, 28, 0.34) transparent;
+  padding: 14px;
+  border-radius: 20px;
+  box-shadow: 0 10px 30px rgba(25, 29, 24, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+.app-shell--desktop .app-nav--sidebar .app-nav-item {
+  min-height: 46px;
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+
+.app-shell--desktop .app-nav--sidebar .app-nav-item--secondary {
+  min-height: 40px;
+}
+
+.app-shell--desktop .app-nav--sidebar .app-nav-item.active {
+  background: linear-gradient(135deg, #252D24, #171D17);
+  box-shadow: 0 5px 14px rgba(25, 29, 24, 0.16);
+}
+
+.app-shell--desktop .app-nav-section-title {
+  margin-top: 12px;
+  padding-top: 12px;
+  letter-spacing: 0.075em;
+}
+
+.app-shell--desktop .content {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  min-height: calc(100dvh - 180px);
+}
+
+.app-shell--desktop .content .card {
+  padding: clamp(20px, 1.5vw, 27px);
+  margin-bottom: 18px;
+  border-radius: 20px;
+  box-shadow: 0 3px 12px rgba(25, 29, 24, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+.app-shell--desktop .content .card-title {
+  font-size: 19px;
+  letter-spacing: -0.025em;
+}
+
+.app-shell--desktop .subpage-header {
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 18px 22px;
+  margin-bottom: 18px;
+  border-radius: 20px;
+}
+
+.app-shell--desktop .subpage-nav-actions {
+  order: 2;
+  flex-shrink: 0;
+}
+
+.app-shell--desktop .subpage-title {
+  font-size: 21px;
+  letter-spacing: -0.025em;
+}
+
+.app-shell--desktop .subpage-subtitle {
+  max-width: 760px;
+  font-size: 13px;
+}
+
+.app-shell--desktop .pages-hub-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.app-shell--desktop .pages-hub-item {
+  min-height: 132px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  transition:
+    transform 160ms var(--ease-out-expo),
+    box-shadow 160ms ease,
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.app-shell--desktop .pages-hub-item-title {
+  font-size: 15.5px;
+}
+
+.app-shell--desktop .pages-hub-item-desc {
+  font-size: 13px;
+}
+
+.app-shell--desktop .activity-search-mode-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.app-shell--desktop .activity-search-mode-bar .mode-toggle-btn {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 12px;
+  white-space: normal;
+}
+
+.app-shell--desktop .activity-chrono-search-input,
+.app-shell--desktop .activity-search-cat-select {
+  min-height: 48px;
+}
+
+.app-shell--desktop .dashboard-widgets-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: stretch;
+}
+
+.app-shell--desktop .dashboard-widget-slot,
+.app-shell--desktop .dashboard-chart-card {
+  min-width: 0;
+}
+
+.app-shell--desktop .dashboard-chart-card {
+  height: 100%;
+  padding: 20px;
+}
+
+.app-shell--desktop .dashboard-chart-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.app-shell--desktop .dashboard-chart-card-title-wrap {
+  flex: 1;
+  width: auto;
+  margin-bottom: 0;
+}
+
+.app-shell--desktop .dashboard-widget-customize-strip {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.app-shell--desktop .dashboard-customize-panel-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.app-shell--desktop .floating-timer-bar {
+  left: 50%;
+  right: auto;
+  bottom: 24px;
+  translate: -50% 0;
+  width: min(760px, calc(100vw - 72px));
+  max-width: 760px;
+  padding: 13px 18px;
+  border: 1px solid rgba(223, 186, 124, 0.24);
+  border-radius: 18px;
+  box-shadow: 0 18px 44px rgba(20, 24, 19, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.app-shell--desktop .floating-timer-activity {
+  max-width: 340px;
+  font-size: 14px;
+}
+
+.app-shell--desktop .floating-timer-clock {
+  font-size: 16px;
+}
+
+.app-shell--tablet .app-nav--top {
+  position: sticky;
+  top: 8px;
+  z-index: 20;
+  padding: 7px;
+  gap: 8px;
+  border-radius: 16px;
+  background: rgba(250, 248, 243, 0.94);
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+}
+
+.app-shell--tablet .app-nav--top .app-nav-item {
+  min-height: 46px;
+  border-radius: 12px;
+}
+
+.app-shell--tablet .content {
+  min-width: 0;
+}
+
+.app-shell--tablet .pages-hub-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.app-shell--tablet .subpage-header {
+  padding: 16px 18px;
+}
+
+@media (min-width: 1480px) {
+  .app-shell--desktop .pages-hub-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .app-shell--desktop .desktop-workspace {
+    grid-template-columns: 292px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1180px) {
+  #app.app-shell--desktop {
+    padding-inline: 24px;
+  }
+
+  .app-shell--desktop .desktop-workspace {
+    grid-template-columns: minmax(224px, 248px) minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .app-shell--desktop .desktop-workspace > .app-nav--sidebar {
+    padding: 10px;
+  }
+}
+
+@media (max-width: 920px) {
+  .app-shell--desktop .subpage-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .app-shell--desktop .subpage-nav-actions {
+    order: 0;
+  }
+
+  .app-shell--desktop .dashboard-widgets-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  :root {
+    --radius-sm: 10px;
+    --radius-md: 16px;
+    --radius-lg: 22px;
+  }
+
+  #app.app-shell--mobile {
+    width: 100%;
+    max-width: 580px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+
+  .app-shell--mobile .content .card {
+    border-radius: 16px;
+  }
+
+  .app-shell--mobile .pages-hub-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell--mobile .activity-search-mode-bar {
+    gap: 5px;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar .mode-toggle-btn {
+    min-height: 40px;
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell--desktop .pages-hub-item {
+    transition: none;
+  }
+}
+
+
+/* -------------------------------------------------------------------------
+   Second pass — daily workflows, compact screens and touch ergonomics
+   ------------------------------------------------------------------------- */
+
+/* Keep the activity finder usable when the available width is tight. */
+.app-shell--desktop .activity-search-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(190px, 240px);
+  align-items: stretch;
+  gap: 9px;
+}
+
+.app-shell--desktop .activity-search-input-row .activity-chrono-search-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.app-shell--desktop .activity-search-input-row .activity-search-cat-select {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  flex: initial;
+}
+
+.app-shell--desktop .activity-search-input-row:has(.activity-search-clear-btn[hidden]) {
+  grid-template-columns: minmax(0, 1fr) minmax(190px, 240px);
+}
+
+.app-shell--desktop .activity-search-input-row:has(.activity-search-clear-btn[hidden]) .activity-search-cat-select {
+  grid-column: 2;
+}
+
+.app-shell--desktop .activity-search-input-row > datalist,
+.app-shell--mobile .activity-search-input-row > datalist,
+.app-shell--tablet .activity-search-input-row > datalist {
+  display: none;
+}
+
+/* Six period filters become two comfortable rows instead of narrow labels. */
+.app-shell--desktop .period-tabs {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  border-radius: 14px;
+}
+
+.app-shell--desktop .period-tabs button {
+  min-height: 42px;
+  padding-inline: 12px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+/* Search suggestions: clearer separation and predictable action placement. */
+.app-shell--desktop .activity-search-result-row {
+  padding: 12px 14px;
+  gap: 14px;
+}
+
+.app-shell--desktop .activity-search-result-name {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.app-shell--desktop .activity-search-launch-btn {
+  min-height: 44px;
+}
+
+.app-shell--mobile .activity-search-result-row {
+  align-items: center;
+  gap: 8px;
+  padding: 11px 10px;
+}
+
+.app-shell--mobile .activity-search-result-main {
+  overflow: hidden;
+}
+
+.app-shell--mobile .activity-search-result-name {
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.app-shell--mobile .activity-search-launch-btn {
+  min-height: 44px;
+  padding: 8px 11px;
+}
+
+@media (max-width: 767px) {
+  .app-shell--mobile .activity-search-input-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .app-shell--mobile .activity-search-input-row .activity-chrono-search-input {
+    grid-column: 1;
+    width: 100%;
+    min-width: 0;
+    min-height: 46px;
+    flex: initial;
+  }
+
+  .app-shell--mobile .activity-search-input-row .activity-search-clear-btn {
+    grid-column: 2;
+    grid-row: 1;
+    width: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+
+  .app-shell--mobile .activity-search-input-row .activity-search-cat-select {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    min-height: 46px;
+    flex: initial;
+  }
+
+  .app-shell--mobile .activity-search-input-row:has(.activity-search-clear-btn[hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell--mobile .activity-search-input-row:has(.activity-search-clear-btn[hidden]) .activity-chrono-search-input {
+    grid-column: 1;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar .mode-toggle-btn {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px 9px;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar .mode-toggle-btn:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar .mode-toggle-btn:nth-child(3) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .app-shell--mobile .period-tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+    padding: 5px;
+    margin-bottom: 12px;
+  }
+
+  .app-shell--mobile .period-tabs button {
+    min-width: 0;
+    min-height: 42px;
+    padding: 7px 5px;
+    font-size: 12px;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+
+  .app-shell--mobile .activity-search-quick-chips {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 2px 2px 8px;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .app-shell--mobile .activity-search-quick-chip {
+    flex: 0 0 auto;
+    min-height: 36px;
+  }
+
+  .app-shell--mobile .floating-timer-actions .btn,
+  .app-shell--mobile .floating-timer-stop-btn {
+    min-height: 40px;
+  }
+
+  .app-shell--mobile .floating-timer-bar {
+    gap: 8px;
+  }
+
+  .app-shell--mobile .entry-icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .app-shell--mobile .content .card {
+    padding: 14px;
+  }
+}
+
+@media (max-width: 420px) {
+  .app-shell--mobile .activity-search-result-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .app-shell--mobile .activity-search-launch-btn {
+    width: 100%;
+  }
+
+  .app-shell--mobile .manual-schedule-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .app-shell--mobile .today-summary-header {
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .app-shell--mobile .today-summary-header-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .app-shell--mobile .floating-timer-activity {
+    max-width: min(42vw, 170px);
+  }
+
+  .app-shell--mobile .floating-timer-actions {
+    gap: 5px;
+  }
+}
+
+/* More visible keyboard focus for custom controls and segmented navigation. */
+.app-shell :is(
+  .app-nav-item,
+  .mode-toggle-btn,
+  .period-tabs button,
+  .pages-hub-item,
+  .activity-search-launch-btn,
+  .activity-search-quick-chip
+):focus-visible {
+  outline: 3px solid rgba(134, 91, 28, 0.62);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 5px rgba(176, 125, 50, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell :is(
+    .activity-search-result-row,
+    .activity-search-quick-chip,
+    .floating-timer-bar
+  ) {
+    scroll-behavior: auto;
+    animation: none;
+    transition: none;
+  }
+}
+
+
+/* -------------------------------------------------------------------------
+   Third pass — one-tap timer workflows and an actionable daily dashboard
+   ------------------------------------------------------------------------- */
+
+/* Keep the ranked activity shortcuts and mode switch visible without opening
+   the optional delay/target settings disclosure. */
+.app-shell .activity-search-quick-chips:not(:empty) {
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0 12px;
+  margin: 2px 0 10px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.app-shell .activity-search-chips-label {
+  flex: 0 0 100%;
+  margin: 0 0 1px;
+  color: var(--ink-soft);
+  font-weight: 700;
+  letter-spacing: 0.015em;
+}
+
+.app-shell .activity-search-quick-chip {
+  min-height: 42px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid rgba(25, 29, 24, 0.11);
+  border-radius: 999px;
+  background: var(--paper-card);
+  box-shadow: 0 1px 3px rgba(25, 29, 24, 0.045);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.2;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.app-shell .activity-search-quick-chip:hover {
+  border-color: var(--brass);
+  background: #FFFFFF;
+}
+
+.app-shell .activity-search-quick-chip:active {
+  transform: scale(0.98);
+}
+
+.app-shell--desktop .activity-search-mode-bar,
+.app-shell--tablet .activity-search-mode-bar {
+  margin-bottom: 8px;
+}
+
+.app-shell--desktop .activity-search-quick-chips {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+.app-shell--desktop .activity-search-quick-chip {
+  flex: 0 1 auto;
+}
+
+/* The daily dashboard reuses the same day model as the entry screen so
+   recorded sessions and still-running timers stay consistent. */
+.dashboard-today-overview {
+  border-color: rgba(63, 107, 84, 0.22);
+  background:
+    linear-gradient(145deg, rgba(234, 242, 237, 0.54), transparent 54%),
+    var(--paper-raised);
+}
+
+.dashboard-today-overview .today-summary-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 18px;
+}
+
+.dashboard-today-overview .today-summary-title-wrap .card-title {
+  font-size: 21px;
+}
+
+.dashboard-today-overview .today-summary-total-wrap {
+  padding: 9px 13px;
+  border: 1px solid rgba(63, 107, 84, 0.18);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.76);
+}
+
+.dashboard-today-overview .today-summary-total {
+  font-size: clamp(22px, 2.2vw, 29px);
+}
+
+.dashboard-today-overview .today-summary-header-right {
+  width: auto;
+  justify-content: flex-end;
+}
+
+.dashboard-today-overview .today-live-strip {
+  border-color: rgba(63, 107, 84, 0.2);
+  background: rgba(234, 242, 237, 0.76);
+}
+
+.dashboard-today-overview .today-summary-toolbar {
+  align-items: flex-start;
+}
+
+.dashboard-today-overview .today-view-tabs {
+  flex-wrap: wrap;
+}
+
+.dashboard-today-overview .today-view-tabs .mode-toggle-btn {
+  min-height: 40px;
+  padding-inline: 13px;
+}
+
+.dashboard-today-overview .today-summary-links .btn {
+  min-height: 40px;
+}
+
+.dashboard-today-overview .today-activity-row {
+  padding-block: 13px;
+}
+
+.dashboard-today-overview .today-restart-btn {
+  min-width: 42px;
+  min-height: 42px;
+  width: 42px;
+  border-radius: 12px;
+}
+
+.dashboard-today-overview .today-activity-duration {
+  font-size: 14px;
+}
+
+.dashboard-today-overview .today-live-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dashboard-today-overview .today-live-label::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--moss);
+  box-shadow: 0 0 0 4px rgba(63, 107, 84, 0.1);
+}
+
+.app-shell--desktop .dashboard-today-overview .today-summary-toolbar {
+  align-items: center;
+}
+
+.app-shell--desktop .dashboard-today-overview .today-summary-links {
+  margin-left: auto;
+}
+
+/* Paused and parallel work remain scannable when several timers coexist. */
+.app-shell--desktop .paused-timer-row,
+.app-shell--desktop .async-timer-row {
+  border-radius: 15px;
+  padding: 14px 16px;
+}
+
+.app-shell--desktop .paused-timer-row.is-next-auto {
+  box-shadow: inset 3px 0 0 var(--brass);
+}
+
+.app-shell--desktop .async-timer-clock {
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: var(--paper-card);
+  border: 1px solid var(--line-subtle);
+}
+
+.app-shell--mobile .paused-timer-row {
+  align-items: stretch;
+}
+
+.app-shell--mobile .paused-timer-actions .btn,
+.app-shell--mobile .async-timer-actions .btn {
+  min-height: 42px;
+}
+
+/* Compact dock: activity name on its own line, then evenly sized controls. */
+.app-shell--mobile .floating-timer-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  bottom: calc(70px + env(safe-area-inset-bottom));
+  left: 10px;
+  right: 10px;
+  width: auto;
+  max-width: 560px;
+  padding: 10px;
+}
+
+.app-shell--mobile .floating-timer-info {
+  flex: 0 1 auto;
+  width: 100%;
+  min-height: 24px;
+  overflow: hidden;
+}
+
+.app-shell--mobile .floating-timer-activity {
+  max-width: none;
+}
+
+.app-shell--mobile .floating-timer-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
+  align-items: stretch;
+  width: 100%;
+  gap: 6px;
+  margin-left: 0;
+}
+
+.app-shell--mobile .floating-timer-actions .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: 6px;
+  font-size: 12px;
+}
+
+.app-shell--mobile .floating-timer-clock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: 5px;
+  font-size: 13px;
+}
+
+/* Parallel/paused cards use compact action grids instead of overflowing rows. */
+.app-shell--mobile .paused-timer-actions,
+.app-shell--mobile .async-timer-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 7px;
+}
+
+.app-shell--mobile .paused-timer-actions .btn,
+.app-shell--mobile .async-timer-actions .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 7px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.app-shell--mobile .async-timer-actions .btn:first-child {
+  flex: initial;
+}
+
+.app-shell--mobile .async-timer-row-top {
+  gap: 8px;
+}
+
+.app-shell--mobile .async-timer-clock {
+  font-size: 16px;
+}
+
+/* Today view: view tabs and navigation links never squeeze into a single row. */
+.app-shell--mobile .dashboard-today-overview .today-summary-header {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-summary-header-right {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-summary-total-wrap {
+  align-items: flex-start;
+  padding: 7px 10px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-summary-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-view-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 6px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-view-tabs .mode-toggle-btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 7px 6px;
+  white-space: normal;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-summary-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 6px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-summary-links .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 7px 6px;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-activity-row {
+  align-items: center;
+  gap: 8px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-activity-right {
+  gap: 7px;
+}
+
+.app-shell--mobile .dashboard-today-overview .today-activity-metrics {
+  min-width: 45px;
+}
+
+/* Exact 320px and other very narrow phones. */
+@media (max-width: 360px) {
+  #app.app-shell--mobile {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .app-shell--mobile .content .card {
+    padding: 11px;
+    border-radius: 14px;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar {
+    gap: 6px;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar .mode-toggle-btn {
+    min-height: 42px;
+    padding: 7px 5px;
+    font-size: 11.5px;
+  }
+
+  .app-shell--mobile .activity-search-quick-chip {
+    min-height: 40px;
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+
+  .app-shell--mobile .floating-timer-bar {
+    left: 8px;
+    right: 8px;
+    padding: 8px;
+    gap: 6px;
+  }
+
+  .app-shell--mobile .floating-timer-actions {
+    gap: 5px;
+  }
+
+  .app-shell--mobile .floating-timer-actions .btn {
+    min-height: 38px;
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+
+  .app-shell--mobile .timer-main-actions .btn {
+    flex: 1 1 120px;
+    min-width: 0;
+    padding-inline: 8px;
+    white-space: normal;
+  }
+
+  .app-shell--mobile .paused-timer-row,
+  .app-shell--mobile .async-timer-row {
+    padding: 9px;
+  }
+
+  .app-shell--mobile .today-activity-row {
+    gap: 6px;
+  }
+
+  .app-shell--mobile .today-activity-right {
+    gap: 5px;
+  }
+
+  .app-shell--mobile .today-activity-duration {
+    font-size: 12px;
+  }
+
+  .app-shell--mobile .today-restart-btn {
+    width: 38px;
+    min-width: 38px;
+    min-height: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .activity-search-quick-chip {
+    transition: none;
+  }
+}
