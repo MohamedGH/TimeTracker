@@ -1,0 +1,348 @@
+/*
+ * TimeTracker — UI refresh
+ * A progressive visual layer over the existing mobile/tablet/desktop navigation.
+ * Keeps all application behavior and component markup unchanged.
+ */
+
+:root {
+  --radius-sm: 11px;
+  --radius-md: 18px;
+  --radius-lg: 24px;
+}
+
+/* Give tablet and desktop layouts enough room without changing the phone layout. */
+#app.app-shell--tablet {
+  width: min(100%, 1100px);
+  max-width: 1100px;
+  padding: 22px clamp(20px, 3vw, 38px) 48px;
+}
+
+#app.app-shell--desktop {
+  width: min(100%, 1680px);
+  max-width: 1680px;
+  padding: 28px clamp(28px, 3vw, 52px) 64px;
+}
+
+.app-shell--desktop .mobile-header,
+.app-shell--tablet .mobile-header {
+  margin-bottom: 24px;
+}
+
+.app-shell--desktop .header-brand-row {
+  padding: 10px 4px 18px;
+  border-bottom-color: rgba(25, 29, 24, 0.14);
+}
+
+.app-shell--desktop .header-app-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
+}
+
+.app-shell--desktop .mobile-title {
+  font-size: clamp(22px, 2vw, 27px);
+  letter-spacing: -0.035em;
+}
+
+.app-shell--desktop .mobile-subtitle {
+  font-size: 12.5px;
+}
+
+.app-shell--desktop .desktop-workspace {
+  grid-template-columns: minmax(260px, 284px) minmax(0, 1fr);
+  gap: clamp(26px, 2.4vw, 40px);
+  align-items: start;
+}
+
+.app-shell--desktop .desktop-workspace > .app-nav--sidebar {
+  top: 24px;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(134, 91, 28, 0.34) transparent;
+  padding: 14px;
+  border-radius: 20px;
+  box-shadow: 0 10px 30px rgba(25, 29, 24, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+.app-shell--desktop .app-nav--sidebar .app-nav-item {
+  min-height: 46px;
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+
+.app-shell--desktop .app-nav--sidebar .app-nav-item--secondary {
+  min-height: 40px;
+}
+
+.app-shell--desktop .app-nav--sidebar .app-nav-item.active {
+  background: linear-gradient(135deg, #252D24, #171D17);
+  box-shadow: 0 5px 14px rgba(25, 29, 24, 0.16);
+}
+
+.app-shell--desktop .app-nav-section-title {
+  margin-top: 12px;
+  padding-top: 12px;
+  letter-spacing: 0.075em;
+}
+
+.app-shell--desktop .content {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  min-height: calc(100dvh - 180px);
+}
+
+.app-shell--desktop .content .card {
+  padding: clamp(20px, 1.5vw, 27px);
+  margin-bottom: 18px;
+  border-radius: 20px;
+  box-shadow: 0 3px 12px rgba(25, 29, 24, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+.app-shell--desktop .content .card-title {
+  font-size: 19px;
+  letter-spacing: -0.025em;
+}
+
+.app-shell--desktop .subpage-header {
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 18px 22px;
+  margin-bottom: 18px;
+  border-radius: 20px;
+}
+
+.app-shell--desktop .subpage-nav-actions {
+  order: 2;
+  flex-shrink: 0;
+}
+
+.app-shell--desktop .subpage-title {
+  font-size: 21px;
+  letter-spacing: -0.025em;
+}
+
+.app-shell--desktop .subpage-subtitle {
+  max-width: 760px;
+  font-size: 13px;
+}
+
+.app-shell--desktop .pages-hub-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.app-shell--desktop .pages-hub-item {
+  min-height: 132px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  transition:
+    transform 160ms var(--ease-out-expo),
+    box-shadow 160ms ease,
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.app-shell--desktop .pages-hub-item-title {
+  font-size: 15.5px;
+}
+
+.app-shell--desktop .pages-hub-item-desc {
+  font-size: 13px;
+}
+
+.app-shell--desktop .activity-search-mode-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.app-shell--desktop .activity-search-mode-bar .mode-toggle-btn {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 12px;
+  white-space: normal;
+}
+
+.app-shell--desktop .activity-chrono-search-input,
+.app-shell--desktop .activity-search-cat-select {
+  min-height: 48px;
+}
+
+.app-shell--desktop .dashboard-widgets-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: stretch;
+}
+
+.app-shell--desktop .dashboard-widget-slot,
+.app-shell--desktop .dashboard-chart-card {
+  min-width: 0;
+}
+
+.app-shell--desktop .dashboard-chart-card {
+  height: 100%;
+  padding: 20px;
+}
+
+.app-shell--desktop .dashboard-chart-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.app-shell--desktop .dashboard-chart-card-title-wrap {
+  flex: 1;
+  width: auto;
+  margin-bottom: 0;
+}
+
+.app-shell--desktop .dashboard-widget-customize-strip {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.app-shell--desktop .dashboard-customize-panel-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.app-shell--desktop .floating-timer-bar {
+  left: 50%;
+  right: auto;
+  bottom: 24px;
+  translate: -50% 0;
+  width: min(760px, calc(100vw - 72px));
+  max-width: 760px;
+  padding: 13px 18px;
+  border: 1px solid rgba(223, 186, 124, 0.24);
+  border-radius: 18px;
+  box-shadow: 0 18px 44px rgba(20, 24, 19, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.app-shell--desktop .floating-timer-activity {
+  max-width: 340px;
+  font-size: 14px;
+}
+
+.app-shell--desktop .floating-timer-clock {
+  font-size: 16px;
+}
+
+.app-shell--tablet .app-nav--top {
+  position: sticky;
+  top: 8px;
+  z-index: 20;
+  padding: 7px;
+  gap: 8px;
+  border-radius: 16px;
+  background: rgba(250, 248, 243, 0.94);
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+}
+
+.app-shell--tablet .app-nav--top .app-nav-item {
+  min-height: 46px;
+  border-radius: 12px;
+}
+
+.app-shell--tablet .content {
+  min-width: 0;
+}
+
+.app-shell--tablet .pages-hub-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.app-shell--tablet .subpage-header {
+  padding: 16px 18px;
+}
+
+@media (min-width: 1480px) {
+  .app-shell--desktop .pages-hub-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .app-shell--desktop .desktop-workspace {
+    grid-template-columns: 292px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1180px) {
+  #app.app-shell--desktop {
+    padding-inline: 24px;
+  }
+
+  .app-shell--desktop .desktop-workspace {
+    grid-template-columns: minmax(224px, 248px) minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .app-shell--desktop .desktop-workspace > .app-nav--sidebar {
+    padding: 10px;
+  }
+}
+
+@media (max-width: 920px) {
+  .app-shell--desktop .subpage-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .app-shell--desktop .subpage-nav-actions {
+    order: 0;
+  }
+
+  .app-shell--desktop .dashboard-widgets-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  :root {
+    --radius-sm: 10px;
+    --radius-md: 16px;
+    --radius-lg: 22px;
+  }
+
+  #app.app-shell--mobile {
+    width: 100%;
+    max-width: 580px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+
+  .app-shell--mobile .content .card {
+    border-radius: 16px;
+  }
+
+  .app-shell--mobile .pages-hub-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell--mobile .activity-search-mode-bar {
+    gap: 5px;
+  }
+
+  .app-shell--mobile .activity-search-mode-bar .mode-toggle-btn {
+    min-height: 40px;
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell--desktop .pages-hub-item {
+    transition: none;
+  }
+}

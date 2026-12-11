@@ -1,4 +1,5 @@
 import './app.css';
+import './ui-refresh.css';
 import { createAppState } from './app-state.js';
 import { createUI } from './ui.js';
 import { installCategorySelectors } from './category-selector.js';
