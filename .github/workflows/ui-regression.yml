@@ -1,8 +1,9 @@
-name: UI branch validation
+name: Continuous integration
 
 on:
   push:
     branches:
+      - main
       - ui-refresh-desktop-layout
   workflow_dispatch:
 
@@ -10,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ui-refresh-${{ github.ref }}
+  group: timetracker-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout branch
+      - name: Checkout repository
         uses: actions/checkout@v4
       - name: Set up Node.js
         uses: actions/setup-node@v4
