@@ -12073,7 +12073,7 @@ export function createUI({
 
   function confidenceModifier(level) {
     if (level === 'élevée') return 'high';
-    if (level === 'modérée') return 'medium';
+    if (level === 'moyenne' || level === 'modérée') return 'medium';
     return 'low';
   }
 
