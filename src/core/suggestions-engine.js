@@ -1,4 +1,10 @@
 import { MINUTES_PER_DAY, parseTime, today } from './time.js';
+import { normalizeSearchText } from './ui-state.js';
+
+// Keep suggestion identity aligned with Chrono search and shortcut grouping.
+function activityKey(value) {
+  return normalizeSearchText(value);
+}
 
 /**
  * Suggestions Engine — Pure functional module for local personalized business observations.
@@ -173,7 +179,7 @@ export function analyzeActivityCategory(
     minDominanceShare = 0.6,
   } = {},
 ) {
-  const query = String(activityName || '').trim().toLowerCase();
+  const query = activityKey(activityName);
   if (!query) {
     return {
       categoryId: null,
@@ -187,7 +193,7 @@ export function analyzeActivityCategory(
 
   // 1. Saved activities take priority
   for (const a of activities) {
-    const label = String(a?.label || a?.activity || a?.name || '').trim().toLowerCase();
+    const label = activityKey(a?.label || a?.activity || a?.name);
     const catId = a?.categoryId ?? a?.cat ?? null;
     if (label === query && catId) {
       return {
@@ -202,7 +208,7 @@ export function analyzeActivityCategory(
   }
 
   // 2. Analyze entry history
-  const matching = entries.filter(e => String(e?.activity || '').trim().toLowerCase() === query);
+  const matching = entries.filter(e => activityKey(e?.activity) === query);
   if (!matching.length) {
     return {
       categoryId: null,
@@ -333,7 +339,7 @@ export function getRecentActivities(entries = [], activities = [], limit = 5) {
   for (const entry of sorted) {
     const name = String(entry.activity || '').trim();
     if (!name) continue;
-    const key = name.toLowerCase();
+    const key = activityKey(name);
     if (seen.has(key)) continue;
     seen.add(key);
 
@@ -342,7 +348,7 @@ export function getRecentActivities(entries = [], activities = [], limit = 5) {
       name,
       categoryId,
       lastDate: entry.date,
-      count: entries.filter(e => String(e.activity || '').trim().toLowerCase() === key).length,
+      count: entries.filter(e => activityKey(e.activity) === key).length,
     });
 
     if (result.length >= limit) break;
@@ -352,14 +358,14 @@ export function getRecentActivities(entries = [], activities = [], limit = 5) {
     for (const a of activities) {
       const name = String(a.label || a.activity || '').trim();
       if (!name) continue;
-      const key = name.toLowerCase();
+      const key = activityKey(name);
       if (!seen.has(key)) {
         seen.add(key);
         result.push({
           name,
           categoryId: a.categoryId ?? null,
           lastDate: null,
-          count: a.useCount || 0,
+          count: entries.filter(e => activityKey(e?.activity) === key).length,
         });
         if (result.length >= limit) break;
       }
@@ -388,7 +394,7 @@ export function getFrequentActivities(
   for (const entry of filteredEntries) {
     const name = String(entry.activity || '').trim();
     if (!name) continue;
-    const key = name.toLowerCase();
+    const key = activityKey(name);
     const mins = Math.max(0, Number(entry.mins) || 0);
     const weight = recencyWeight(entry.date, refDate, halfLifeDays);
 
@@ -495,7 +501,7 @@ export function generatePersonalizedSuggestions({
     const matchesSlot = circularHourDiff(entryHour, currentHour) <= 1 || circularMinuteDiff(startMins, targetMinutesOfDay) <= 75;
     if (!matchesSlot) continue;
 
-    const key = name.toLowerCase();
+    const key = activityKey(name);
     const weight = recencyWeight(e.date, refDate);
     if (!hourMatches.has(key)) {
       hourMatches.set(key, {
@@ -532,9 +538,9 @@ export function generatePersonalizedSuggestions({
       distinctDays: bestHourMatch.days.size,
     });
 
-    coveredActivities.add(bestHourMatch.name.toLowerCase());
+    coveredActivities.add(bestHourMatch.activityKey(name));
     suggestions.push({
-      id: `time_habit_${bestHourMatch.name.toLowerCase()}`,
+      id: `time_habit_${bestHourMatch.activityKey(name)}`,
       engine: 'business',
       kind: 'time_habit',
       type: 'observation',
@@ -601,7 +607,7 @@ export function generatePersonalizedSuggestions({
   }
 
   const lastSpan = chronoSpans.at(-1) || null;
-  const lastKey = lastSpan ? String(lastSpan.entry.activity || '').trim().toLowerCase() : '';
+  const lastKey = lastSpan ? activityKey(lastSpan.entry.activity) : '';
 
   const matchingLastRoutine = lastKey
     ? [...transitions.values()]
@@ -660,38 +666,38 @@ export function generatePersonalizedSuggestions({
   // 3. Frequent & regular activities (non-redundant with time habit)
   // ---------------------------------------------------------------------------
   const frequentList = getFrequentActivities(recentEntries, activities, 5, { recentDays: null, referenceDate: refDate });
-  const topFrequent = frequentList.find(
-    item => item.count >= 3 && item.distinctDays >= 2 && !coveredActivities.has(item.name.toLowerCase()),
-  );
+  const topFrequentActivities = frequentList
+    .filter(item => item.count >= 3 && item.distinctDays >= 2 && !coveredActivities.has(activityKey(item.name)))
+    .slice(0, 3);
 
-  if (topFrequent) {
-    const cat = topFrequent.categoryId ? categoryMap.get(topFrequent.categoryId) : null;
+  for (const frequent of topFrequentActivities) {
+    const cat = frequent.categoryId ? categoryMap.get(frequent.categoryId) : null;
     const catText = cat ? ` (${cat.label})` : '';
     const conf = computeConfidence({
-      score: Math.min(1, topFrequent.count / 6 + topFrequent.distinctDays * 0.08),
-      occurrences: topFrequent.count,
-      distinctDays: topFrequent.distinctDays,
+      score: Math.min(1, frequent.count / 6 + frequent.distinctDays * 0.08),
+      occurrences: frequent.count,
+      distinctDays: frequent.distinctDays,
     });
 
-    coveredActivities.add(topFrequent.name.toLowerCase());
+    coveredActivities.add(activityKey(frequent.name));
     suggestions.push({
-      id: `top_frequent_${topFrequent.name.toLowerCase()}`,
+      id: `top_frequent_${activityKey(frequent.name)}`,
       engine: 'business',
       kind: 'frequent_activity',
       type: 'observation',
       status: 'observation',
       badge: 'Activité fréquente',
-      title: topFrequent.name,
-      message: `Vous utilisez souvent « ${topFrequent.name} »${catText} : ${topFrequent.count} sessions sur ${topFrequent.distinctDays} jours (durée moy. ${topFrequent.avgMins} min).`,
+      title: frequent.name,
+      message: `Vous utilisez souvent « ${frequent.name} »${catText} : ${frequent.count} sessions sur ${frequent.distinctDays} jours (durée moy. ${frequent.avgMins} min).`,
       rule: 'Fréquence, régularité multi-jours et récence pondérée',
-      occurrences: topFrequent.count,
-      sessionCount: topFrequent.distinctDays,
+      occurrences: frequent.count,
+      sessionCount: frequent.distinctDays,
       periodLabel,
       confidence: conf,
       action: {
-        label: `Démarrer ${topFrequent.name}`,
-        activity: topFrequent.name,
-        categoryId: topFrequent.categoryId || null,
+        label: `Démarrer ${frequent.name}`,
+        activity: frequent.name,
+        categoryId: frequent.categoryId || null,
       },
     });
   }
