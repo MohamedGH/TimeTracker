@@ -175,6 +175,15 @@ describe('detectAbandonment', () => {
     expect(detectAbandonment(corrected, { now: 20_000 })).toHaveLength(0);
   });
 
+  it('resets the inactivity clock when a user edits a marked form field', () => {
+    const events = [
+      createSemanticEvent({ action: 'form_focus', target: 'entry-form', context: 'entry', sessionId: 's1', userId: 'u1', timestamp: 0 }),
+      createSemanticEvent({ action: 'form_activity', target: 'entry-form', context: 'entry', sessionId: 's1', userId: 'u1', timestamp: 170_000 }),
+    ];
+    expect(detectAbandonment(events, { now: 300_000 })).toHaveLength(0);
+    expect(detectAbandonment(events, { now: 350_001 })).toHaveLength(1);
+  });
+
   it('records an abandoned episode when the user navigates away from the form', () => {
     const events = [
       createSemanticEvent({ action: 'form_focus', target: 'entry-form', context: 'entry', sessionId: 's1', userId: 'u1', timestamp: 0 }),
