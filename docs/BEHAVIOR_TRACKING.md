@@ -111,6 +111,16 @@ describeFeatureCandidate(pattern)
 
 **What's intentionally not built yet:** an AI/LLM step that reads the graph, ranks `FEATURE_CANDIDATE` nodes, writes a product brief, or otherwise closes the loop. The graph and pattern layer above are the *input* that step will need — every node the design brief asked for (support counts, timing, sequence membership) is already there and unit-tested; wiring a model on top is future work.
 
+## Suggestion quality dashboard
+
+The Insights screen also displays a local quality dashboard for personal observations and interface hypotheses:
+
+- A suggestion can be rated explicitly as **Pertinente** or **Faux positif**. The dashboard calculates declared relevance and false-positive rates from these votes only.
+- **Declared relevance is not model accuracy.** Unreviewed suggestions are excluded from both the numerator and denominator; confidence scores are shown separately and are not treated as proof that a suggestion is correct.
+- Feedback is stored in the local IndexedDB key `time-suggestion-feedback`. Only the source family, a fixed suggestion kind, the verdict, the confidence score/level and the timestamp are retained. Suggestion IDs, activity names, titles, descriptions, form values and free text are deliberately omitted.
+- Feedback is capped at the latest 500 records. It is not sent to GA4 and is not included in Drive/P2P synchronization. The normal complete local-data reset removes it with the rest of the local key/value store.
+- Habit evolution uses the last eight rolling seven-day periods of primary time entries. Automatic application-observation entries are excluded. Activity labels are used only for the on-screen aggregation and are not copied into feedback records.
+
 ## Privacy
 
 Same non-negotiables as the analytics layer (`docs/ANALYTICS.md`), enforced independently here too:
