@@ -538,9 +538,9 @@ export function generatePersonalizedSuggestions({
       distinctDays: bestHourMatch.days.size,
     });
 
-    coveredActivities.add(bestHourMatch.activityKey(name));
+    coveredActivities.add(activityKey(bestHourMatch.name));
     suggestions.push({
-      id: `time_habit_${bestHourMatch.activityKey(name)}`,
+      id: `time_habit_${activityKey(bestHourMatch.name)}`,
       engine: 'business',
       kind: 'time_habit',
       type: 'observation',
