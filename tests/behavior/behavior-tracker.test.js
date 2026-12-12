@@ -80,6 +80,35 @@ describe('createBehaviorTracker: form interaction', () => {
     tracker.detach();
   });
 
+  it('tracks privacy-safe form edits with throttling and never stores field values', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T10:00:00Z'));
+    document.body.innerHTML = `
+      <form data-behavior-form="entry-form">
+        <input data-behavior-field="activity" value="Projet confidentiel" />
+      </form>
+    `;
+    const eventStore = fakeEventStore();
+    const tracker = createBehaviorTracker({ eventStore });
+    tracker.attach(document.body);
+    const input = document.querySelector('input');
+
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    vi.advanceTimersByTime(5000);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    vi.advanceTimersByTime(6000);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+
+    const activityEvents = eventStore.events.filter(event => event.action === 'form_activity');
+    expect(activityEvents).toHaveLength(2);
+    expect(activityEvents[0]).toMatchObject({ target: 'entry-form', metadata: { field: 'activity' } });
+    expect(JSON.stringify(activityEvents)).not.toContain('Projet confidentiel');
+    tracker.detach();
+  });
+
   it('trackFormResult records success/error outcomes explicitly', async () => {
     const eventStore = fakeEventStore();
     const tracker = createBehaviorTracker({ eventStore });
