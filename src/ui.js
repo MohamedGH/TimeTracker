@@ -12077,6 +12077,257 @@ export function createUI({
     return 'low';
   }
 
+  function ensureSuggestionFeedbackLoaded() {
+    if (insightsState.feedbackLoaded || insightsState.feedbackLoading) return insightsState.feedbackLoading;
+    insightsState.feedbackLoading = getValue(STORAGE_KEYS.suggestionFeedback, [])
+      .then((records) => {
+        insightsState.feedback = normalizeSuggestionFeedback(records);
+        insightsState.feedbackLoaded = true;
+        if (!destroyed && state.tab === 'insights') rerender();
+      })
+      .catch((error) => {
+        insightsState.feedbackLoaded = true;
+        insightsState.feedback = [];
+        errorManager.handleError(error, 'storage');
+      })
+      .finally(() => {
+        insightsState.feedbackLoading = null;
+      });
+    return insightsState.feedbackLoading;
+  }
+
+  function saveSuggestionFeedback(item, source, verdict, buttons, runtimeKey) {
+    buttons.forEach((itemButton) => {
+      itemButton.disabled = true;
+      itemButton.textContent = 'Enregistrement…';
+    });
+
+    const record = {
+      source: source === 'behavior' ? 'behavior' : 'personal',
+      kind: item?.kind || 'unknown',
+      verdict,
+      confidenceScore: Number.isFinite(Number(item?.confidence?.score))
+        ? Math.max(0, Math.min(1, Number(item.confidence.score)))
+        : null,
+      confidenceLevel: item?.confidence?.level || 'faible',
+      recordedAt: new Date().toISOString(),
+    };
+
+    const write = insightsState.feedbackWriteQueue.then(async () => {
+      const next = normalizeSuggestionFeedback([...insightsState.feedback, record]);
+      await setValue(STORAGE_KEYS.suggestionFeedback, next);
+      insightsState.feedback = next;
+      insightsState.feedbackSubmitted.add(runtimeKey);
+      if (!destroyed && state.tab === 'insights') rerender();
+    });
+
+    insightsState.feedbackWriteQueue = write.catch((error) => {
+      buttons.forEach((itemButton) => {
+        itemButton.disabled = false;
+        itemButton.textContent = itemButton.dataset.originalLabel;
+      });
+      errorManager.handleError(error, 'storage');
+    });
+    return write;
+  }
+
+  function suggestionFeedbackRow(item, source) {
+    const row = node('div', 'suggestion-feedback-row');
+    const runtimeKey = `${source}:${item.id || item.kind || 'suggestion'}`;
+    if (insightsState.feedbackSubmitted.has(runtimeKey)) {
+      row.appendChild(node('span', 'suggestion-feedback-thanks', 'Retour enregistré · merci'));
+      return row;
+    }
+
+    const prompt = node('span', 'suggestion-feedback-prompt', 'Cette suggestion est-elle pertinente ?');
+    const useful = button('Pertinente', 'small secondary suggestion-feedback-button');
+    const falsePositive = button('Faux positif', 'small secondary suggestion-feedback-button');
+    useful.dataset.originalLabel = useful.textContent;
+    falsePositive.dataset.originalLabel = falsePositive.textContent;
+    useful.disabled = !insightsState.feedbackLoaded;
+    falsePositive.disabled = !insightsState.feedbackLoaded;
+    useful.setAttribute('aria-label', 'Évaluer cette suggestion comme pertinente');
+    falsePositive.setAttribute('aria-label', 'Signaler cette suggestion comme faux positif');
+    const buttons = [useful, falsePositive];
+    useful.onclick = () => saveSuggestionFeedback(item, source, 'useful', buttons, runtimeKey);
+    falsePositive.onclick = () => saveSuggestionFeedback(item, source, 'false_positive', buttons, runtimeKey);
+    row.append(prompt, useful, falsePositive);
+    return row;
+  }
+
+  function formatSuggestionMinutes(minutes) {
+    const value = Math.max(0, Number(minutes) || 0);
+    if (value < 60) return `${Math.round(value)} min`;
+    const hours = value / 60;
+    return `${Number(hours.toFixed(1)).toLocaleString('fr-FR')} h`;
+  }
+
+  function suggestionQualityDashboard(currentSuggestions = []) {
+    ensureSuggestionFeedbackLoaded();
+    const metrics = buildSuggestionQualityMetrics(insightsState.feedback, currentSuggestions);
+    const evolution = buildHabitEvolution(state.entries || [], { referenceDate: today(), weeks: 8 });
+    const section = node('section', 'suggestion-quality-dashboard');
+    const header = node('div', 'suggestion-quality-header');
+    header.append(
+      node('h3', 'insights-section__title', 'Qualité des suggestions'),
+      node('span', 'insights-section__subtitle', 'Évaluations explicites et habitudes observées · données locales')
+    );
+    section.appendChild(header);
+
+    const statsGrid = node('div', 'suggestion-quality-grid');
+    const precision = metrics.precisionRate === null ? '—' : `${Math.round(metrics.precisionRate * 100)} %`;
+    const falsePositiveNote = metrics.ratedCount
+      ? `${Math.round(metrics.falsePositiveRate * 100)} % des retours`
+      : 'En attente de retours';
+    const confidence = metrics.averageConfidence === null
+      ? '—'
+      : `${Math.round(metrics.averageConfidence * 100)} %`;
+    const stats = [
+      { label: 'Suggestions évaluées', value: String(metrics.ratedCount), note: 'Retours enregistrés' },
+      { label: 'Pertinence déclarée', value: precision, note: 'Pertinentes / évaluées' },
+      { label: 'Faux positifs', value: String(metrics.falsePositiveCount), note: falsePositiveNote },
+      { label: 'Confiance moyenne', value: confidence, note: 'Sur les suggestions évaluées' },
+    ];
+    for (const stat of stats) {
+      const tile = node('div', 'suggestion-quality-stat');
+      tile.append(
+        node('span', 'suggestion-quality-stat__label', stat.label),
+        node('strong', 'suggestion-quality-stat__value', stat.value),
+        node('span', 'suggestion-quality-stat__note', stat.note)
+      );
+      statsGrid.appendChild(tile);
+    }
+    section.appendChild(statsGrid);
+
+    const precisionNote = node(
+      'p',
+      'suggestion-quality-note',
+      'La pertinence déclarée repose uniquement sur vos évaluations « Pertinente » et « Faux positif ». Elle ne représente pas une précision statistique calculée sur les suggestions non évaluées.'
+    );
+    section.appendChild(precisionNote);
+
+    const confidenceSection = node('div', 'suggestion-quality-confidence');
+    confidenceSection.appendChild(node('strong', null, 'Confiance des suggestions actuellement affichées'));
+    const confidenceLabels = [
+      ['élevée', 'Élevée'],
+      ['moyenne', 'Moyenne'],
+      ['faible', 'Faible'],
+    ];
+    const confidenceRow = node('div', 'suggestion-quality-confidence__row');
+    for (const [level, labelText] of confidenceLabels) {
+      const chip = node('span', `suggestion-meta-chip suggestion-confidence suggestion-confidence--${level === 'élevée' ? 'high' : level === 'moyenne' ? 'medium' : 'low'}`, `${labelText} · ${metrics.confidenceDistribution[level]}`);
+      confidenceRow.appendChild(chip);
+    }
+    confidenceSection.appendChild(confidenceRow);
+    const usefulConfidence = metrics.confidenceByVerdict.useful;
+    const falseConfidence = metrics.confidenceByVerdict.falsePositive;
+    if (usefulConfidence !== null || falseConfidence !== null) {
+      confidenceSection.appendChild(node(
+        'p',
+        'suggestion-quality-note',
+        `Confiance moyenne des retours pertinents : ${usefulConfidence === null ? '—' : `${Math.round(usefulConfidence * 100)} %`} · faux positifs : ${falseConfidence === null ? '—' : `${Math.round(falseConfidence * 100)} %`}.`
+      ));
+    }
+    section.appendChild(confidenceSection);
+
+    if (metrics.byKind.length) {
+      const byKind = node('div', 'suggestion-quality-by-kind');
+      byKind.appendChild(node('strong', null, 'Retours par type de suggestion'));
+      const labels = {
+        time_habit: 'Habitude horaire',
+        routine: 'Routine personnelle',
+        frequent_activity: 'Activité fréquente',
+        usual_category: 'Catégorie habituelle',
+        usage_mode: 'Mode de suivi',
+        workflow: 'Parcours d’interface',
+        abandonment: 'Formulaire interrompu',
+        repetition: 'Répétitions rapides',
+        unknown: 'Autre',
+      };
+      for (const group of metrics.byKind) {
+        const row = node('div', 'suggestion-quality-kind-row');
+        row.append(
+          node('span', null, labels[group.kind] || group.kind),
+          node('span', null, `${group.useful} pertinentes · ${group.falsePositive} faux positifs`)
+        );
+        byKind.appendChild(row);
+      }
+      section.appendChild(byKind);
+    }
+
+    const habitSection = node('div', 'habit-evolution-section');
+    const habitHeader = node('div', 'suggestion-quality-subheader');
+    habitHeader.append(
+      node('strong', null, 'Évolution des habitudes'),
+      node('span', 'insights-section__subtitle', 'Sessions et temps suivis par périodes glissantes de 7 jours · 8 semaines')
+    );
+    habitSection.appendChild(habitHeader);
+
+    if (!evolution.totalSessions) {
+      habitSection.appendChild(node('p', 'suggestion-quality-empty', 'Aucune session d’activité sur les huit dernières semaines.'));
+    } else {
+      const chart = node('div', 'habit-evolution-chart');
+      const maxMinutes = Math.max(1, ...evolution.weeks.map(week => week.minutes));
+      for (const week of evolution.weeks) {
+        const column = node('div', 'habit-evolution-column');
+        const value = node('span', 'habit-evolution-value', formatSuggestionMinutes(week.minutes));
+        const track = node('div', 'habit-evolution-bar-track');
+        const bar = node('div', 'habit-evolution-bar');
+        const height = week.minutes > 0 ? Math.max(3, (week.minutes / maxMinutes) * 100) : 0;
+        bar.style.height = `${height}%`;
+        bar.title = `${week.sessions} sessions · ${formatSuggestionMinutes(week.minutes)}`;
+        track.appendChild(bar);
+        column.append(value, track, node('span', 'habit-evolution-label', week.label));
+        chart.appendChild(column);
+      }
+      habitSection.appendChild(chart);
+      habitSection.appendChild(node(
+        'p',
+        'suggestion-quality-note',
+        `${evolution.totalSessions} sessions · ${formatSuggestionMinutes(evolution.totalMinutes)} au total. Les observations automatiques d’utilisation des applications sont exclues.`
+      ));
+
+      if (evolution.activities.length) {
+        const activityList = node('div', 'habit-activity-trends');
+        activityList.appendChild(node('strong', null, 'Activités les plus suivies'));
+        for (const activity of evolution.activities) {
+          const row = node('div', 'habit-activity-trend-row');
+          const main = node('div', 'habit-activity-trend-main');
+          main.append(
+            node('strong', null, activity.name),
+            node('span', 'suggestion-quality-note', `${activity.totalSessions} sessions · ${formatSuggestionMinutes(activity.totalMinutes)}`)
+          );
+          const spark = node('div', 'habit-activity-sparkline');
+          const maxSessions = Math.max(1, ...activity.weekly.map(week => week.sessions));
+          for (const week of activity.weekly) {
+            const bar = node('span', 'habit-activity-sparkline__bar');
+            bar.style.height = `${week.sessions ? Math.max(8, (week.sessions / maxSessions) * 100) : 0}%`;
+            bar.title = `${week.sessions} session(s)`;
+            spark.appendChild(bar);
+          }
+          const trendText = activity.direction === 'new'
+            ? 'Nouvelle'
+            : activity.direction === 'up'
+              ? `+${activity.changePercent} %`
+              : activity.direction === 'down'
+                ? `${activity.changePercent} %`
+                : 'Stable';
+          const trend = node('span', `habit-activity-trend-badge habit-activity-trend-badge--${activity.direction}`, trendText);
+          row.append(main, spark, trend);
+          activityList.appendChild(row);
+        }
+        habitSection.appendChild(activityList);
+      }
+      habitSection.appendChild(node(
+        'p',
+        'suggestion-quality-note',
+        'La tendance compare les quatre dernières semaines aux quatre précédentes. Une hausse ou une baisse décrit le volume de sessions, pas une amélioration ou une dégradation de votre productivité.'
+      ));
+    }
+    section.appendChild(habitSection);
+    return section;
+  }
+
   function renderProvenanceRow({ rule, occurrences, sessionCount, sessionUnit = 'sessions', periodLabel, confidence }) {
     const row = node('div', 'suggestion-provenance');
     if (rule) row.appendChild(node('span', 'suggestion-meta-chip', `Règle : ${rule}`));
