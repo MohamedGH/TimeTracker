@@ -45,6 +45,16 @@ describe('initAnalytics', () => {
     expect(factory).not.toHaveBeenCalled();
   });
 
+  it('can retry initialization after consent or configuration becomes available', async () => {
+    const { factory } = fakeAdapterFactory();
+    await initAnalytics({ adapterFactory: factory });
+    expect(factory).not.toHaveBeenCalled();
+
+    setConsentStatus(true);
+    await initAnalytics({ adapterFactory: factory });
+    expect(factory).toHaveBeenCalledTimes(1);
+  });
+
   it('initializes the adapter once consent is granted', async () => {
     setConsentStatus(true);
     const { factory } = fakeAdapterFactory();
@@ -94,6 +104,20 @@ describe('trackEvent', () => {
     expect(sent).toEqual([]); // not flushed yet
     await initPromise;
     expect(sent).toEqual([{ name: 'page_view', parameters: { page_title: 'entry' } }]);
+  });
+
+  it('does not retain or later flush events queued during a disabled initialization', async () => {
+    setConsentStatus(true);
+    delete window.__TIME_TRACKER_ENV__;
+    const { factory, sent } = fakeAdapterFactory();
+    await initAnalytics({ adapterFactory: factory });
+    trackEvent('stale_event', { duration_minutes: 1 });
+    expect(sent).toEqual([]);
+
+    window.__TIME_TRACKER_ENV__ = { GA4_MEASUREMENT_ID: 'G-TEST123' };
+    await initAnalytics({ adapterFactory: factory });
+    trackEvent('fresh_event', { duration_minutes: 2 });
+    expect(sent).toEqual([{ name: 'fresh_event', parameters: { duration_minutes: 2 } }]);
   });
 
   it('strips free-text / sensitive parameter keys defensively', async () => {
