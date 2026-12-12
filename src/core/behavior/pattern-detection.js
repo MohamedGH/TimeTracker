@@ -181,6 +181,7 @@ export function detectAbandonment(events, {
   startActions = ['form_focus'],
   endActions = ['form_submit_success'],
   errorActions = ['form_submit_error'],
+  activityActions = ['form_activity'],
   timeoutMs = ABANDONMENT_TIMEOUT_MS,
   now = Date.now(),
   eventTypeFilter = 'interaction',
@@ -253,6 +254,16 @@ export function detectAbandonment(events, {
             hadValidationError: false,
             interruptedByNavigation: false,
           });
+        }
+        continue;
+      }
+
+      if (activityActions.includes(event.action)) {
+        for (const ep of activeEpisodes.values()) {
+          if (matchesEpisode(ep, event)) {
+            ep.lastActivityTs = event.timestamp;
+            ep.hadValidationError = false;
+          }
         }
         continue;
       }
