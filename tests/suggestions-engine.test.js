@@ -189,6 +189,46 @@ describe('suggestions-engine & viaTimer model propagation', () => {
     });
   });
 
+  describe('normalized activity identity & richer suggestions', () => {
+    it('merges case and accent variants in category inference and frequency analytics', () => {
+      const variants = [
+        { id: 'a1', activity: 'Ecriture', categoryId: 'travail', date: '2026-09-26', mins: 30 },
+        { id: 'a2', activity: 'ÉCRITURE', categoryId: 'travail', date: '2026-09-27', mins: 40 },
+        { id: 'a3', activity: 'écriture', categoryId: 'travail', date: '2026-09-28', mins: 50 },
+      ];
+
+      expect(getUsualCategoryForActivity('ECRITURE', variants, [])).toBe('travail');
+      const frequent = getFrequentActivities(variants, [], 5, { referenceDate: '2026-09-28' });
+      expect(frequent).toHaveLength(1);
+      expect(frequent[0].count).toBe(3);
+      expect(frequent[0].totalMins).toBe(120);
+      expect(frequent[0].distinctDays).toBe(3);
+    });
+
+    it('surfaces several independent frequent activities instead of only the top one', () => {
+      const repeated = ['Codage', 'Lecture', 'Sport'].flatMap((activity, activityIndex) => (
+        ['2026-09-26', '2026-09-27', '2026-09-28'].map((date, dayIndex) => ({
+          id: `${activityIndex}-${dayIndex}`,
+          activity,
+          categoryId: activityIndex === 1 ? 'loisirs' : activityIndex === 2 ? 'sport' : 'travail',
+          date,
+          mins: 25 + activityIndex * 5,
+        }))
+      ));
+
+      const suggestions = generatePersonalizedSuggestions({
+        entries: repeated,
+        activities: [],
+        categories,
+        currentHour: 14,
+        referenceDate: '2026-09-28',
+      });
+      const frequent = suggestions.filter(item => item.kind === 'frequent_activity');
+      expect(frequent).toHaveLength(3);
+      expect(frequent.map(item => item.action.activity)).toEqual(expect.arrayContaining(['Codage', 'Lecture', 'Sport']));
+    });
+  });
+
   describe('getRecentActivities & getFrequentActivities', () => {
     it('returns ordered recent distinct activities', () => {
       const recent = getRecentActivities(entries, activities, 3);
