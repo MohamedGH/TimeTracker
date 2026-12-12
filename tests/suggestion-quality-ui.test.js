@@ -1,0 +1,77 @@
+import { describe, expect, it, beforeEach, vi } from 'vitest';
+import { createUI } from '../src/ui.js';
+import { DEFAULT_CATEGORIES } from '../src/core/model.js';
+import { getValue, STORAGE_KEYS } from '../src/core/storage.js';
+import { setConsentStatus } from '../src/core/analytics/consent.js';
+
+describe('suggestion quality dashboard UI', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    setConsentStatus(false);
+    window.location.hash = '#insights';
+  });
+
+  it('renders local quality metrics and persists an explicit suggestion evaluation', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const categoryId = DEFAULT_CATEGORIES[0]?.id || null;
+    const state = {
+      entries: [
+        { id: 'q1', activity: 'Lecture', categoryId, date: '2026-12-10', start: '08:00', end: '08:30', mins: 30 },
+        { id: 'q2', activity: 'Lecture', categoryId, date: '2026-12-11', start: '08:00', end: '08:40', mins: 40 },
+        { id: 'q3', activity: 'Lecture', categoryId, date: '2026-12-12', start: '08:00', end: '08:45', mins: 45 },
+      ],
+      activities: [],
+      categories: DEFAULT_CATEGORIES.map(category => ({ ...category })),
+      activeTimer: null,
+      authUser: null,
+      tab: 'insights',
+      period: '7',
+      shortcutCategoryFilter: 'all',
+      customStart: null,
+      customEnd: null,
+      editingEntryId: null,
+      modal: null,
+      error: null,
+      notice: null,
+      uiState: { tab: 'insights' },
+    };
+    const ui = createUI({
+      root,
+      state,
+      persist: vi.fn().mockResolvedValue(undefined),
+      authClient: { isConfigured: () => false, signOut: vi.fn() },
+    });
+
+    await vi.waitFor(() => {
+      expect(root.querySelector('.suggestion-quality-dashboard')).toBeTruthy();
+      const feedbackButton = root.querySelector('.suggestion-feedback-button');
+      expect(feedbackButton).toBeTruthy();
+      expect(feedbackButton.disabled).toBe(false);
+    });
+
+    expect(root.querySelector('.suggestion-quality-stat__label')?.textContent).toBe('Suggestions évaluées');
+    expect(root.querySelector('.habit-evolution-chart')).toBeTruthy();
+
+    root.querySelector('.suggestion-feedback-button').click();
+
+    await vi.waitFor(async () => {
+      const records = await getValue(STORAGE_KEYS.suggestionFeedback, []);
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({
+        source: 'personal',
+        kind: 'frequent_activity',
+        verdict: 'useful',
+      });
+      expect(JSON.stringify(records)).not.toContain('Lecture');
+    });
+
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain('Retour enregistré');
+      expect(root.textContent).toContain('100 %');
+    });
+
+    ui.destroy();
+    root.remove();
+  });
+});
