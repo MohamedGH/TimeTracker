@@ -66,6 +66,7 @@ import {
 } from './core/timer.js';
 import { normalizeSavedActivitySteps } from './core/saved-activities.js';
 import { today } from './core/time.js';
+import { getValue, setValue, STORAGE_KEYS } from './core/storage.js';
 import {
   buildExportPayload,
   buildExportCsv,
@@ -184,6 +185,11 @@ import {
   getUsualCategoryForActivity,
   generatePersonalizedSuggestions,
 } from './core/suggestions-engine.js';
+import {
+  buildHabitEvolution,
+  buildSuggestionQualityMetrics,
+  normalizeSuggestionFeedback,
+} from './core/suggestion-quality.js';
 import {
   searchLaunchableActivities,
 } from './core/shortcuts-by-category.js';
@@ -515,6 +521,11 @@ export function createUI({
     lastRunAt: 0,
     lastSignature: null,
     hasCompletedInitialRun: false,
+    feedback: [],
+    feedbackLoaded: false,
+    feedbackLoading: null,
+    feedbackWriteQueue: Promise.resolve(),
+    feedbackSubmitted: new Set(),
   };
   let authBusy = false;
   let driveSyncBusy = false;
