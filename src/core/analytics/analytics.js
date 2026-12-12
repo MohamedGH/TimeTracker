@@ -31,6 +31,7 @@ const MAX_STRING_LENGTH = 100;
 let adapter = null;
 let initPromise = null;
 let queuedEvents = [];
+let initializationDisabled = false;
 
 /**
  * Initializes analytics if (and only if) consent was granted and a
@@ -39,21 +40,43 @@ let queuedEvents = [];
  * @param {{ adapterFactory?: (id: string) => Promise<any> }} [options]
  */
 export function initAnalytics({ adapterFactory = createGa4Adapter } = {}) {
+  if (initPromise && initializationDisabled) {
+    // Consent or runtime configuration may have changed since the previous attempt.
+    initPromise = null;
+    initializationDisabled = false;
+  }
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    if (!isConsentGranted()) return;
+    if (!isConsentGranted()) {
+      initializationDisabled = true;
+      queuedEvents = [];
+      return;
+    }
 
     const measurementId = getGa4MeasurementId();
-    if (!measurementId) return;
+    if (!measurementId) {
+      initializationDisabled = true;
+      queuedEvents = [];
+      return;
+    }
 
     try {
       adapter = await adapterFactory(measurementId);
+      if (!adapter || typeof adapter.trackEvent !== 'function') {
+        adapter = null;
+        initializationDisabled = true;
+        queuedEvents = [];
+        return;
+      }
+      initializationDisabled = false;
       const pending = queuedEvents;
       queuedEvents = [];
       for (const event of pending) adapter.trackEvent(event.name, event.parameters);
     } catch (error) {
       adapter = null;
+      initializationDisabled = true;
+      queuedEvents = [];
       warn('Initialisation impossible, analytics désactivé.', error);
     }
   })();
@@ -82,7 +105,7 @@ export function trackEvent(name, parameters = {}) {
     return;
   }
 
-  if (!initPromise) {
+  if (!initPromise || initializationDisabled) {
     // initAnalytics() was never called: analytics is effectively unused in
     // this context (e.g. tests, or a caller that opted out of init).
     return;
@@ -103,6 +126,7 @@ export function resetAnalytics() {
   adapter = null;
   initPromise = null;
   queuedEvents = [];
+  initializationDisabled = false;
 }
 
 function sanitizeParameters(parameters) {
