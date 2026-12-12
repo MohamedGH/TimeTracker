@@ -21,6 +21,7 @@ import { getUserId, getSessionId } from './ids.js';
 import { toSafeIdentifier } from './sanitize.js';
 
 const HOVER_DWELL_THRESHOLD_MS = 1200;
+const FORM_ACTIVITY_THROTTLE_MS = 10_000;
 
 export function createBehaviorTracker({ eventStore, graph = null, onEvent = null } = {}) {
   if (!eventStore) throw new Error('Behavior tracker : eventStore requis.');
@@ -30,6 +31,7 @@ export function createBehaviorTracker({ eventStore, graph = null, onEvent = null
   let hoverTimer = null;
   let hoverTarget = null;
   const lastActionBySession = new Map();
+  const lastFormActivityAt = new Map();
   const listeners = [];
 
   function sessionState() {
@@ -85,6 +87,18 @@ export function createBehaviorTracker({ eventStore, graph = null, onEvent = null
     return record({ action: 'form_focus', target: formTarget, metadata: { field: fieldRole } });
   }
 
+  // Record only the semantic fact that a marked field changed; never its value.
+  // Throttling prevents keystrokes from flooding the local event store.
+  function trackFormActivity(formTarget, fieldRole) {
+    const { sessionId } = sessionState();
+    const key = `${sessionId}:${formTarget}`;
+    const timestamp = Date.now();
+    const previous = lastFormActivityAt.get(key);
+    if (previous !== undefined && timestamp - previous < FORM_ACTIVITY_THROTTLE_MS) return Promise.resolve(null);
+    lastFormActivityAt.set(key, timestamp);
+    return record({ action: 'form_activity', target: formTarget, metadata: { field: fieldRole }, timestamp });
+  }
+
   /** @param {'success'|'error'} outcome */
   function trackFormResult(formTarget, outcome, { object = null, code = null } = {}) {
     const action = outcome === 'success' ? 'form_submit_success' : 'form_submit_error';
@@ -121,6 +135,13 @@ export function createBehaviorTracker({ eventStore, graph = null, onEvent = null
     const form = domEvent.target.closest?.('[data-behavior-form]');
     if (!field || !form) return;
     trackFormFocus(form.dataset.behaviorForm, field.dataset.behaviorField);
+  }
+
+  function handleDelegatedInput(domEvent) {
+    const field = domEvent.target.closest?.('[data-behavior-field]');
+    const form = domEvent.target.closest?.('[data-behavior-form]');
+    if (!field || !form) return;
+    trackFormActivity(form.dataset.behaviorForm, field.dataset.behaviorField);
   }
 
   function attachHoverTracking(target, el) {
@@ -168,6 +189,7 @@ export function createBehaviorTracker({ eventStore, graph = null, onEvent = null
     const bindings = [
       [root, 'click', handleDelegatedClick],
       [root, 'focusin', handleDelegatedFocusIn],
+      [root, 'input', handleDelegatedInput],
       [root, 'mouseover', handleMouseEnter],
       [root, 'mouseout', handleMouseLeave],
       [window, 'error', handleWindowError],
@@ -182,6 +204,7 @@ export function createBehaviorTracker({ eventStore, graph = null, onEvent = null
   function detach() {
     for (const [target, eventName, handler] of listeners) target.removeEventListener(eventName, handler);
     listeners.length = 0;
+    lastFormActivityAt.clear();
     clearHover();
     root = null;
   }
@@ -193,6 +216,7 @@ export function createBehaviorTracker({ eventStore, graph = null, onEvent = null
     trackNavigation,
     trackClick,
     trackFormFocus,
+    trackFormActivity,
     trackFormResult,
     trackSearch,
     trackDragDrop,
