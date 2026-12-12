@@ -577,8 +577,8 @@ export function generatePersonalizedSuggestions({
     const nextName = String(next.entry.activity || '').trim();
     if (!prevName || !nextName) continue;
 
-    const prevKey = prevName.toLowerCase();
-    const nextKey = nextName.toLowerCase();
+    const prevKey = activityKey(prevName);
+    const nextKey = activityKey(nextName);
     if (prevKey === nextKey) continue;
 
     const gapMins = next.startAbs - prev.endAbs;
