@@ -12083,7 +12083,7 @@ export function createUI({
       .then((records) => {
         insightsState.feedback = normalizeSuggestionFeedback(records);
         insightsState.feedbackLoaded = true;
-        if (!destroyed && state.tab === 'insights') rerender();
+        if (!destroyed && (state.tab === 'insights' || state.tab === 'dashboard')) rerender();
       })
       .catch((error) => {
         insightsState.feedbackLoaded = true;
@@ -12118,7 +12118,7 @@ export function createUI({
       await setValue(STORAGE_KEYS.suggestionFeedback, next);
       insightsState.feedback = next;
       insightsState.feedbackSubmitted.add(runtimeKey);
-      if (!destroyed && state.tab === 'insights') rerender();
+      if (!destroyed && (state.tab === 'insights' || state.tab === 'dashboard')) rerender();
     });
 
     insightsState.feedbackWriteQueue = write.catch((error) => {
@@ -12401,6 +12401,7 @@ export function createUI({
       forceOpen: true,
     });
     c.dataset.insightsCard = 'true';
+    const qualitySuggestions = [];
 
     // -------------------------------------------------------------------------
     // Section A : Habitudes personnelles (moteur métier local)
@@ -12429,6 +12430,9 @@ export function createUI({
       currentHour: nowDate.getHours(),
       currentMinute: nowDate.getMinutes(),
     });
+    qualitySuggestions.push(...personalSuggestions.filter(item => (
+      item.status !== 'insufficient_data' && item.status !== 'no_trend'
+    )));
 
     for (const item of personalSuggestions) {
       const isStatus = item.status === 'insufficient_data' || item.status === 'no_trend';
@@ -12464,6 +12468,7 @@ export function createUI({
         actionRow.appendChild(startBtn);
         box.appendChild(actionRow);
       }
+      if (!isStatus) box.appendChild(suggestionFeedbackRow(item, 'personal'));
 
       personalList.appendChild(box);
     }
@@ -12525,6 +12530,7 @@ export function createUI({
       behaviorList.appendChild(box);
     } else {
       const candidates = getFeatureCandidates({ limit: 4 });
+      qualitySuggestions.push(...candidates);
       const currentSignature = computeBehaviorCandidatesSignature(candidates);
       scheduleInsightsRefresh(currentSignature);
 
@@ -12580,6 +12586,7 @@ export function createUI({
             periodLabel: candidate.periodLabel,
             confidence: candidate.confidence,
           }));
+          box.appendChild(suggestionFeedbackRow(candidate, 'behavior'));
           behaviorList.appendChild(box);
         }
       }
@@ -12588,6 +12595,7 @@ export function createUI({
     behaviorSection.appendChild(behaviorList);
     behaviorBody.appendChild(behaviorSection);
     cardBody.appendChild(behaviorDetails);
+    cardBody.prepend(suggestionQualityDashboard(qualitySuggestions));
     return c;
   }
 
