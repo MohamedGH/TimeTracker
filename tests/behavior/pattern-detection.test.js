@@ -131,13 +131,14 @@ describe('detectRepetitions', () => {
 });
 
 describe('detectAbandonment', () => {
-  it('flags a form_focus with no matching form_submit_success in the same context', () => {
+  it('does not classify a currently focused form as abandoned before the inactivity timeout', () => {
     const events = [
       createSemanticEvent({ action: 'form_focus', target: 'entry-form', context: 'entry', sessionId: 's1', userId: 'u1', timestamp: 0 }),
     ];
-    const abandonments = detectAbandonment(events);
-    expect(abandonments).toHaveLength(1);
-    expect(abandonments[0]).toMatchObject({ action: 'form_focus', target: 'entry-form', context: 'entry' });
+    expect(detectAbandonment(events, { now: 179_999 })).toHaveLength(0);
+    const abandoned = detectAbandonment(events, { now: 180_001 });
+    expect(abandoned).toHaveLength(1);
+    expect(abandoned[0]).toMatchObject({ action: 'form_focus', target: 'entry-form', context: 'entry' });
   });
 
   it('does not double-count multiple field focuses within the same form episode', () => {
@@ -146,9 +147,8 @@ describe('detectAbandonment', () => {
       createSemanticEvent({ action: 'form_focus', target: 'entry-form', context: 'entry', metadata: { field: 'start' }, sessionId: 's1', userId: 'u1', timestamp: 15_000 }),
       createSemanticEvent({ action: 'form_focus', target: 'entry-form', context: 'entry', metadata: { field: 'end' }, sessionId: 's1', userId: 'u1', timestamp: 30_000 }),
     ];
-    const abandonments = detectAbandonment(events);
-    expect(abandonments).toHaveLength(1);
-    expect(abandonments[0].focusCount).toBe(3);
+    const abandonments = detectAbandonment(events, { now: 30_000 });
+    expect(abandonments).toHaveLength(0);
   });
 
   it('does not create false positive when user fills form slowly (> 60s) and then submits successfully', () => {
@@ -165,14 +165,22 @@ describe('detectAbandonment', () => {
       createSemanticEvent({ action: 'form_focus', target: 'entry-form', context: 'entry', sessionId: 's1', userId: 'u1', timestamp: 0 }),
       createSemanticEvent({ action: 'form_submit_error', target: 'entry-form', context: 'entry', sessionId: 's1', userId: 'u1', timestamp: 10_000 }),
     ];
-    expect(detectAbandonment(events)).toHaveLength(0);
+    expect(detectAbandonment(events, { now: 10_000 })).toHaveLength(0);
 
     // If the user fixes and submits later, still zero abandonment
     const corrected = [
       ...events,
       createSemanticEvent({ action: 'form_submit_success', target: 'entry-form', context: 'entry', sessionId: 's1', userId: 'u1', timestamp: 20_000 }),
     ];
-    expect(detectAbandonment(corrected)).toHaveLength(0);
+    expect(detectAbandonment(corrected, { now: 20_000 })).toHaveLength(0);
+  });
+
+  it('records an abandoned episode when the user navigates away from the form', () => {
+    const events = [
+      createSemanticEvent({ action: 'form_focus', target: 'entry-form', context: 'entry', sessionId: 's1', userId: 'u1', timestamp: 0 }),
+      createSemanticEvent({ action: 'navigate', target: 'dashboard', context: 'dashboard', sessionId: 's1', userId: 'u1', timestamp: 1000 }),
+    ];
+    expect(detectAbandonment(events, { now: 1000 })).toHaveLength(1);
   });
 
   it('flags abandonment if target/context do not match or timeout is exceeded', () => {
@@ -180,7 +188,8 @@ describe('detectAbandonment', () => {
       createSemanticEvent({ action: 'form_focus', target: 'entry-form', context: 'entry', sessionId: 's1', userId: 'u1', timestamp: 0 }),
       createSemanticEvent({ action: 'form_submit_success', target: 'other-form', context: 'entry', sessionId: 's1', userId: 'u1', timestamp: 2000 }),
     ];
-    expect(detectAbandonment(mismatchedTarget)).toHaveLength(1);
+    expect(detectAbandonment(mismatchedTarget, { now: 2000 })).toHaveLength(0);
+    expect(detectAbandonment(mismatchedTarget, { now: 180_001 })).toHaveLength(1);
 
     const timedOut = [
       createSemanticEvent({ action: 'form_focus', target: 'entry-form', context: 'entry', sessionId: 's1', userId: 'u1', timestamp: 0 }),
