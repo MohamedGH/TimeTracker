@@ -51,14 +51,14 @@ Raw DOM noise is never stored. The Behavior Tracker collapses everything into a 
 |---|---|---|
 | **Click** | Delegated `click` listener on the app root; only elements with `data-behavior-target="…"` are tracked | Nothing is captured "by accident" — an element has to opt in |
 | **Navigation** | `tracker.trackNavigation(context)`, called by `src/ui.js` on every tab change (there is no URL router — see `docs/REFACTORING.md`) | Also sets the ambient `context` used by subsequent clicks |
-| **Form interaction** | `focusin` delegation on `[data-behavior-field]` inside `[data-behavior-form]` → `form_focus` (field *role*, e.g. `"activity"`, never its value); explicit `tracker.trackFormResult(formId, 'success'\|'error', { code })` calls at the exact point `src/ui.js` already knows the outcome | Wired for the entry form, the "new saved activity" modal, the category create/rename modal, and data import |
+| **Form interaction** | `focusin` → `form_focus`; throttled `input` events → `form_activity` (at most once per form every 10s); both store only the field *role*, never its value. Explicit `tracker.trackFormResult(formId, 'success'\|'error', { code })` records known outcomes | Only marked `[data-behavior-field]` inside `[data-behavior-form]` are observed; field values are never read or stored |
 | **Search** | `tracker.trackSearch(target, { resultCount })` — query text is never captured, only whether it produced results | API exists; not wired to a fake feature since the app has no dedicated search today (only the activity autocomplete, which is out of scope for this pass) |
 | **Drag & drop** | `tracker.trackDragDrop(...)` — implemented, **not wired to any listener** | The app has no drag-and-drop feature yet; wiring a fake source would violate "don't invent events for features that don't exist" |
 | **Hover / attention** | `mouseenter`/`mouseleave` dwell timer (1.2s threshold) on `[data-behavior-target]` elements, bucketed (`short`/`medium`/`long`) | No `mousemove` listener anywhere — dwell only needs enter/leave, so there is nothing to throttle in the first place |
 | **User errors** | `window.addEventListener('error'/'unhandledrejection')` → `js_error` with only `error.name` (e.g. `"TypeError"`), never the message (which could echo back user input) | Complements `trackFormResult(..., 'error', { code })` for expected validation failures |
 | **Sequences / time between actions** | Built into every event via `previousAction` / `timeSincePreviousAction` | No separate listener — it's a property of `record()` |
 | **Repetition** | `detectRepetitions()` in Pattern Detection, not the tracker itself | Same `(action, target)` repeated ≥3 times within 4s by one user → a cluster (frustration/"rage click" signal) |
-| **Workflow abandonment** | `detectAbandonment()` in Pattern Detection | A `form_focus` with no matching `form_submit_success` in the same context within 60s |
+| **Workflow abandonment** | `detectAbandonment()` in Pattern Detection | A form is considered abandoned only after navigation to another context or 3 minutes without a `form_activity` / matching submit event. A focused or actively edited form is not immediately classified as abandoned |
 
 ## Semantic Event Graph
 
