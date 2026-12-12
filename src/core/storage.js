@@ -170,6 +170,7 @@ export const STORAGE_KEYS = Object.freeze({
   syncTombstones: 'time-sync-tombstones',
   trash: 'time-trash',
   uiState: 'time-ui-state',
+  suggestionFeedback: 'time-suggestion-feedback',
   schemaVersion: 'time-schema-version',
 });
 
