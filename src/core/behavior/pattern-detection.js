@@ -139,10 +139,13 @@ export function detectRepetitions(events, {
     for (let i = 1; i <= eligible.length; i += 1) {
       const previous = eligible[i - 1];
       const current = eligible[i];
+      const gapMs = current ? current.timestamp - previous.timestamp : null;
       const sameActionTarget = current
         && current.action === previous.action
         && current.target === previous.target
-        && current.timestamp - previous.timestamp <= windowMs;
+        && Number.isFinite(gapMs)
+        && gapMs >= 0
+        && gapMs <= windowMs;
 
       if (!sameActionTarget) {
         const clusterLength = i - clusterStart;
@@ -170,7 +173,8 @@ export function detectRepetitions(events, {
 /**
  * Detects abandoned form episodes while guarding against:
  * - multiple focus events in the same form episode being counted twice,
- * - slow legitimate form filling (> 60s),
+ * - slow legitimate form filling,
+ * - active forms that have not yet timed out,
  * - standalone validation errors when the user corrects or remains on the form.
  */
 export function detectAbandonment(events, {
@@ -178,6 +182,7 @@ export function detectAbandonment(events, {
   endActions = ['form_submit_success'],
   errorActions = ['form_submit_error'],
   timeoutMs = ABANDONMENT_TIMEOUT_MS,
+  now = Date.now(),
   eventTypeFilter = 'interaction',
 } = {}) {
   const bySession = groupBySession(events, eventTypeFilter);
@@ -288,15 +293,22 @@ export function detectAbandonment(events, {
     for (const ep of activeEpisodes.values()) {
       // Do not automatically equate a validation error with abandonment if the user
       // just hit a validation check without navigating away or abandoning.
+      const inactiveForMs = Number(now) - ep.lastActivityTs;
       if (
         ep.hadValidationError
         && !ep.interruptedByNavigation
         && lastSessionEvent
         && errorActions.includes(lastSessionEvent.action)
+        && inactiveForMs < timeoutMs
       ) {
         continue;
       }
-      recordEpisode(ep);
+
+      // A focused form is not abandoned merely because no submit event exists:
+      // require an explicit navigation away or a full inactivity timeout.
+      if (ep.interruptedByNavigation || (Number.isFinite(inactiveForMs) && inactiveForMs >= timeoutMs)) {
+        recordEpisode(ep);
+      }
     }
   }
 
