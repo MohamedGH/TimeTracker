@@ -11793,3 +11793,277 @@ html.is-keyboard-open .activity-suggestions,
     transition: none;
   }
 }
+
+
+/* Suggestion feedback & quality dashboard */
+.suggestion-quality-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-soft, var(--paper-card));
+}
+
+.suggestion-quality-header,
+.suggestion-quality-subheader {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.suggestion-quality-header h3 {
+  margin: 0;
+}
+
+.suggestion-quality-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.suggestion-quality-stat {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper-card);
+}
+
+.suggestion-quality-stat__label,
+.suggestion-quality-stat__note {
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.suggestion-quality-stat__value {
+  color: var(--ink);
+  font-size: clamp(17px, 2.8vw, 23px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.suggestion-quality-note {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.suggestion-quality-confidence,
+.suggestion-quality-by-kind,
+.habit-evolution-section,
+.habit-activity-trends {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.suggestion-quality-confidence__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.suggestion-quality-kind-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.suggestion-quality-kind-row:last-child {
+  border-bottom: 0;
+}
+
+.habit-evolution-section {
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.habit-evolution-chart {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: end;
+  gap: 6px;
+  min-height: 126px;
+  padding: 8px 0 0;
+}
+
+.habit-evolution-column {
+  display: flex;
+  min-width: 0;
+  height: 126px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: end;
+  gap: 5px;
+}
+
+.habit-evolution-value {
+  color: var(--ink-soft);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.habit-evolution-bar-track {
+  display: flex;
+  width: 100%;
+  height: 84px;
+  align-items: end;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 4px 4px 0 0;
+  background: rgba(0, 0, 0, 0.035);
+}
+
+.habit-evolution-bar {
+  width: min(28px, 72%);
+  min-height: 0;
+  border-radius: 4px 4px 0 0;
+  background: var(--accent, #64745A);
+  transition: height 180ms ease;
+}
+
+.habit-evolution-label {
+  color: var(--ink-soft);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.habit-activity-trend-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(72px, 120px) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.habit-activity-trend-row:last-child {
+  border-bottom: 0;
+}
+
+.habit-activity-trend-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.habit-activity-trend-main strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.habit-activity-sparkline {
+  display: flex;
+  height: 28px;
+  align-items: end;
+  justify-content: center;
+  gap: 3px;
+}
+
+.habit-activity-sparkline__bar {
+  width: 6px;
+  min-height: 0;
+  border-radius: 3px 3px 0 0;
+  background: var(--ink-soft);
+  opacity: 0.72;
+}
+
+.habit-activity-trend-badge {
+  min-width: 48px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 650;
+  text-align: right;
+}
+
+.habit-activity-trend-badge--up {
+  color: var(--success, #416D4B);
+}
+
+.habit-activity-trend-badge--down {
+  color: var(--warning, #9A682A);
+}
+
+.habit-activity-trend-badge--new {
+  color: var(--accent, #64745A);
+}
+
+.suggestion-feedback-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.suggestion-feedback-prompt,
+.suggestion-feedback-thanks {
+  margin-right: auto;
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.suggestion-feedback-button {
+  margin: 0;
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.suggestion-feedback-button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+@media (max-width: 720px) {
+  .suggestion-quality-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 420px) {
+  .suggestion-quality-dashboard {
+    padding: 10px;
+  }
+
+  .habit-activity-trend-row {
+    grid-template-columns: minmax(0, 1fr) 76px auto;
+    gap: 6px;
+  }
+
+  .habit-evolution-chart {
+    gap: 3px;
+  }
+
+  .habit-evolution-value,
+  .habit-evolution-label {
+    font-size: 8px;
+  }
+
+  .suggestion-feedback-row {
+    align-items: stretch;
+  }
+
+  .suggestion-feedback-prompt {
+    flex-basis: 100%;
+  }
+}
