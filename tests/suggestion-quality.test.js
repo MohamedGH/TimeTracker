@@ -88,6 +88,20 @@ describe('buildSuggestionQualityMetrics', () => {
     ]));
   });
 
+  it('tracks high-confidence false positives separately for calibration', () => {
+    const metrics = buildSuggestionQualityMetrics([
+      { source: 'personal', kind: 'time_habit', verdict: 'useful', confidenceScore: 0.9, confidenceLevel: 'élevée', recordedAt: '2026-12-10T12:00:00Z' },
+      { source: 'behavior', kind: 'workflow', verdict: 'false_positive', confidenceScore: 0.88, confidenceLevel: 'élevée', recordedAt: '2026-12-10T12:01:00Z' },
+      { source: 'personal', kind: 'routine', verdict: 'false_positive', confidenceScore: 0.5, confidenceLevel: 'moyenne', recordedAt: '2026-12-10T12:02:00Z' },
+    ]);
+
+    expect(metrics.highConfidenceFalsePositiveCount).toBe(1);
+    expect(metrics.highConfidenceFalsePositiveRate).toBe(0.5);
+    expect(metrics.confidenceFeedback.élevée).toEqual({ rated: 2, useful: 1, falsePositive: 1 });
+    expect(metrics.confidenceFeedback.moyenne).toEqual({ rated: 1, useful: 0, falsePositive: 1 });
+    expect(metrics.recentFeedback).toHaveLength(3);
+  });
+
   it('returns null rates when there are no explicit evaluations', () => {
     const metrics = buildSuggestionQualityMetrics([], []);
     expect(metrics.ratedCount).toBe(0);
