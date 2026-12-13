@@ -44,6 +44,9 @@ describe('normalizeSuggestionFeedback', () => {
     const metrics = buildSuggestionQualityMetrics(normalized);
     expect(metrics.confidenceSampleCount).toBe(1);
     expect(metrics.averageConfidence).toBe(0.75);
+    expect(normalizeSuggestionFeedback([
+      { source: 'personal', kind: 'time_habit', verdict: 'useful', confidenceScore: null, confidenceLevel: null, recordedAt: '2026-12-10T12:03:00Z' },
+    ])[0].confidenceLevel).toBeNull();
   });
 
   it('retains only the most recent 500 evaluations', () => {
