@@ -202,7 +202,7 @@ describe('adaptive suggestion learning', () => {
   });
 
   it('never promotes a confidence tier beyond the base engine evidence gate', () => {
-    const feedback = makeFeedback('useful', 8);
+    const feedback = makeFeedback('useful', 8).map(item => ({ ...item, kind: 'usage_mode' }));
     const [learned] = applySuggestionLearning([{
       ...suggestion,
       kind: 'usage_mode',
