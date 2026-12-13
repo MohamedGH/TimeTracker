@@ -12112,12 +12112,16 @@ export function createUI({
       source: source === 'behavior' ? 'behavior' : 'personal',
       kind: item?.kind || 'unknown',
       verdict,
-      confidenceScore: Number.isFinite(item?.confidence?.score)
-        ? Math.max(0, Math.min(1, item.confidence.score))
-        : null,
-      confidenceLevel: ['faible', 'moyenne', 'élevée'].includes(item?.confidence?.level)
-        ? item.confidence.level
-        : null,
+      confidenceScore: Number.isFinite(item?.learning?.baselineScore)
+        ? item.learning.baselineScore
+        : Number.isFinite(item?.confidence?.score)
+          ? Math.max(0, Math.min(1, item.confidence.score))
+          : null,
+      confidenceLevel: ['faible', 'moyenne', 'élevée'].includes(item?.learning?.baselineLevel)
+        ? item.learning.baselineLevel
+        : ['faible', 'moyenne', 'élevée'].includes(item?.confidence?.level)
+          ? item.confidence.level
+          : null,
       recordedAt: new Date().toISOString(),
     };
 
@@ -12174,15 +12178,114 @@ export function createUI({
 
   function suggestionQualityDashboard(currentSuggestions = []) {
     ensureSuggestionFeedbackLoaded();
-    const metrics = buildSuggestionQualityMetrics(insightsState.feedback, currentSuggestions);
-    const evolution = buildHabitEvolution(state.entries || [], { referenceDate: today(), weeks: 8 });
+    const visibleFeedback = filterSuggestionFeedback(insightsState.feedback, {
+      source: insightsState.qualitySource,
+      periodDays: insightsState.qualityPeriodDays,
+    });
+    const visibleSuggestions = currentSuggestions.filter((item) => (
+      insightsState.qualitySource === 'all'
+      || item.feedbackSource === insightsState.qualitySource
+    ));
+    const metrics = buildSuggestionQualityMetrics(visibleFeedback, visibleSuggestions);
+    const evolution = buildHabitEvolution(state.entries || [], {
+      referenceDate: today(),
+      weeks: insightsState.habitWeeks,
+    });
+    const personalLearning = buildSuggestionLearningProfile(insightsState.feedback, 'personal');
+    const behaviorLearning = buildSuggestionLearningProfile(insightsState.feedback, 'behavior');
+    const activeLearningKinds = (
+      (insightsState.qualitySource === 'all' || insightsState.qualitySource === 'personal')
+        ? personalLearning.adjustedKinds.length
+        : 0
+    ) + (
+      (insightsState.qualitySource === 'all' || insightsState.qualitySource === 'behavior')
+        ? behaviorLearning.adjustedKinds.length
+        : 0
+    );
     const section = node('section', 'suggestion-quality-dashboard');
     const header = node('div', 'suggestion-quality-header');
     header.append(
       node('h3', 'insights-section__title', 'Qualité des suggestions'),
-      node('span', 'insights-section__subtitle', 'Évaluations explicites et habitudes observées · données locales')
+      node('span', 'insights-section__subtitle', 'Mesure des retours, apprentissage local et évolution des habitudes')
     );
     section.appendChild(header);
+
+    const controls = node('div', 'suggestion-quality-controls');
+    const scopeField = node('label', 'suggestion-quality-filter');
+    scopeField.appendChild(node('span', null, 'Source'));
+    const scopeSelect = node('select', 'suggestion-quality-select');
+    scopeSelect.setAttribute('aria-label', 'Filtrer les évaluations par source');
+    for (const [value, labelText] of [
+      ['all', 'Toutes les suggestions'],
+      ['personal', 'Habitudes personnelles'],
+      ['behavior', 'Parcours de l’interface'],
+    ]) {
+      const option = node('option', null, labelText);
+      option.value = value;
+      scopeSelect.appendChild(option);
+    }
+    scopeSelect.value = insightsState.qualitySource;
+    scopeSelect.addEventListener('change', () => {
+      insightsState.qualitySource = scopeSelect.value;
+      rerender();
+    });
+    scopeField.appendChild(scopeSelect);
+
+    const periodField = node('label', 'suggestion-quality-filter');
+    periodField.appendChild(node('span', null, 'Période des retours'));
+    const periodSelect = node('select', 'suggestion-quality-select');
+    periodSelect.setAttribute('aria-label', 'Filtrer les retours sur une période');
+    for (const [value, labelText] of [
+      ['30', '30 derniers jours'],
+      ['90', '90 derniers jours'],
+      ['all', 'Tout l’historique'],
+    ]) {
+      const option = node('option', null, labelText);
+      option.value = value;
+      periodSelect.appendChild(option);
+    }
+    periodSelect.value = insightsState.qualityPeriodDays;
+    periodSelect.addEventListener('change', () => {
+      insightsState.qualityPeriodDays = periodSelect.value;
+      rerender();
+    });
+    periodField.appendChild(periodSelect);
+
+    const habitsField = node('label', 'suggestion-quality-filter');
+    habitsField.appendChild(node('span', null, 'Historique des habitudes'));
+    const habitsSelect = node('select', 'suggestion-quality-select');
+    habitsSelect.setAttribute('aria-label', 'Choisir la durée du graphique des habitudes');
+    for (const [value, labelText] of [
+      ['4', '4 semaines'],
+      ['8', '8 semaines'],
+      ['12', '12 semaines'],
+    ]) {
+      const option = node('option', null, labelText);
+      option.value = value;
+      habitsSelect.appendChild(option);
+    }
+    habitsSelect.value = String(insightsState.habitWeeks);
+    habitsSelect.addEventListener('change', () => {
+      insightsState.habitWeeks = Number(habitsSelect.value);
+      rerender();
+    });
+    habitsField.appendChild(habitsSelect);
+    controls.append(scopeField, periodField, habitsField);
+    section.appendChild(controls);
+
+    const learningStatus = node('div', 'suggestion-learning-status');
+    if (activeLearningKinds > 0) {
+      learningStatus.append(
+        node('span', 'suggestion-learning-status__badge is-active', 'Apprentissage actif'),
+        node('span', null, `Ajustement prudent de la confiance sur ${activeLearningKinds} type(s) grâce à vos évaluations.`)
+      );
+    } else {
+      learningStatus.append(
+        node('span', 'suggestion-learning-status__badge', 'En phase d’observation'),
+        node('span', null, 'Trois évaluations du même type sont nécessaires avant tout ajustement de confiance.')
+      );
+    }
+    section.appendChild(learningStatus);
 
     const statsGrid = node('div', 'suggestion-quality-grid');
     const precision = metrics.precisionRate === null ? '—' : `${Math.round(metrics.precisionRate * 100)} %`;
