@@ -192,6 +192,7 @@ import {
   buildSuggestionQualityMetrics,
   filterSuggestionFeedback,
   normalizeSuggestionFeedback,
+  SUGGESTION_LEARNING_MIN_FEEDBACK,
 } from './core/suggestion-quality.js';
 import {
   searchLaunchableActivities,
@@ -12471,7 +12472,7 @@ export function createUI({
     habitSection.appendChild(habitHeader);
 
     if (!evolution.totalSessions) {
-      habitSection.appendChild(node('p', 'suggestion-quality-empty', 'Aucune session d’activité sur les huit dernières semaines.'));
+      habitSection.appendChild(node('p', 'suggestion-quality-empty', 'Aucune session d’activité sur les dernières semaines sélectionnées.'));
     } else {
       const chart = node('div', 'habit-evolution-chart');
       chart.style.gridTemplateColumns = `repeat(${evolution.weeks.length}, minmax(0, 1fr))`;
