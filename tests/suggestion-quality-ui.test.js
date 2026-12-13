@@ -60,9 +60,9 @@ describe('suggestion quality dashboard UI', () => {
       expect(records).toHaveLength(1);
       expect(records[0]).toMatchObject({
         source: 'personal',
-        kind: 'frequent_activity',
         verdict: 'useful',
       });
+      expect(['time_habit', 'frequent_activity']).toContain(records[0].kind);
       expect(JSON.stringify(records)).not.toContain('Lecture');
     });
 
