@@ -35,6 +35,17 @@ describe('normalizeSuggestionFeedback', () => {
     expect(JSON.stringify(normalized)).not.toContain('Texte privé');
   });
 
+  it('does not turn a missing confidence score into zero confidence', () => {
+    const normalized = normalizeSuggestionFeedback([
+      { source: 'personal', kind: 'time_habit', verdict: 'useful', confidenceScore: null, recordedAt: '2026-12-10T12:00:00Z' },
+      { source: 'personal', kind: 'time_habit', verdict: 'useful', confidenceScore: '', recordedAt: '2026-12-10T12:01:00Z' },
+      { source: 'personal', kind: 'time_habit', verdict: 'useful', confidenceScore: 0.75, recordedAt: '2026-12-10T12:02:00Z' },
+    ]);
+    const metrics = buildSuggestionQualityMetrics(normalized);
+    expect(metrics.confidenceSampleCount).toBe(1);
+    expect(metrics.averageConfidence).toBe(0.75);
+  });
+
   it('retains only the most recent 500 evaluations', () => {
     const records = Array.from({ length: 520 }, (_, index) => ({
       source: 'personal',
@@ -93,6 +104,8 @@ describe('buildHabitEvolution', () => {
       { id: 'observation', activity: 'Usage application', date: '2026-12-10', mins: 120, appUsage: true },
       { id: 'future', activity: 'Futur', date: '2026-12-20', mins: 90 },
       { id: 'bad-date', activity: 'Invalide', date: '12/12/2026', mins: 20 },
+      { id: 'infinite', activity: 'Temps invalide', date: '2026-12-10', mins: Infinity },
+      { id: 'nested-observation', activity: 'Observation navigateur', date: '2026-12-10', mins: 30, provenance: { kind: 'app_observation' } },
     ];
 
     const result = buildHabitEvolution(entries, {
