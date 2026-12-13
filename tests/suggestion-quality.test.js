@@ -177,6 +177,20 @@ describe('adaptive suggestion learning', () => {
     expect(learned.learning.adjustment).toBeGreaterThan(0);
   });
 
+  it('never promotes a confidence tier beyond the base engine evidence gate', () => {
+    const feedback = makeFeedback('useful', 8);
+    const [learned] = applySuggestionLearning([{
+      ...suggestion,
+      kind: 'usage_mode',
+      occurrences: 8,
+      sessionCount: 8,
+      confidence: { score: 0.7, level: 'moyenne', label: 'Moyenne' },
+    }], feedback, 'personal');
+
+    expect(learned.confidence.score).toBeGreaterThan(0.7);
+    expect(learned.confidence.level).toBe('moyenne');
+  });
+
   it('keeps feedback source profiles independent', () => {
     const feedback = makeFeedback('false_positive', 5, 'personal');
     const [personal] = applySuggestionLearning([suggestion], feedback, 'personal');
