@@ -12106,10 +12106,12 @@ export function createUI({
       source: source === 'behavior' ? 'behavior' : 'personal',
       kind: item?.kind || 'unknown',
       verdict,
-      confidenceScore: Number.isFinite(Number(item?.confidence?.score))
-        ? Math.max(0, Math.min(1, Number(item.confidence.score)))
+      confidenceScore: Number.isFinite(item?.confidence?.score)
+        ? Math.max(0, Math.min(1, item.confidence.score))
         : null,
-      confidenceLevel: item?.confidence?.level || 'faible',
+      confidenceLevel: ['faible', 'moyenne', 'élevée'].includes(item?.confidence?.level)
+        ? item.confidence.level
+        : null,
       recordedAt: new Date().toISOString(),
     };
 
@@ -12298,7 +12300,8 @@ export function createUI({
           const main = node('div', 'habit-activity-trend-main');
           main.append(
             node('strong', null, activity.name),
-            node('span', 'suggestion-quality-note', `${activity.totalSessions} sessions · ${formatSuggestionMinutes(activity.totalMinutes)}`)
+            node('span', 'suggestion-quality-note', `${activity.totalSessions} sessions · ${formatSuggestionMinutes(activity.totalMinutes)} au total`),
+            node('span', 'suggestion-quality-note', `4 dernières semaines : ${activity.recentSessions} sessions / ${formatSuggestionMinutes(activity.recentMinutes)} · 4 précédentes : ${activity.previousSessions} / ${formatSuggestionMinutes(activity.previousMinutes)}`)
           );
           const spark = node('div', 'habit-activity-sparkline');
           const maxSessions = Math.max(1, ...activity.weekly.map(week => week.sessions));
