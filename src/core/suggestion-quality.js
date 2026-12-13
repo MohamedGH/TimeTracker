@@ -218,15 +218,23 @@ export function buildSuggestionLearningProfile(feedback = [], source = 'personal
   };
 }
 
-function resolveLearnedConfidence(score, occurrences, supportDays) {
+function resolveLearnedConfidence(score, baselineLevel) {
   const normalized = Math.max(0, Math.min(1, Number(score) || 0));
-  if (normalized >= 0.72 && occurrences >= 4 && supportDays >= 3) {
-    return { score: Number(normalized.toFixed(2)), level: 'élevée', label: 'Élevée' };
-  }
-  if (normalized >= 0.45 && occurrences >= 2 && supportDays >= 2) {
-    return { score: Number(normalized.toFixed(2)), level: 'moyenne', label: 'Moyenne' };
-  }
-  return { score: Number(normalized.toFixed(2)), level: 'faible', label: 'Faible' };
+  const levels = [
+    { level: 'faible', label: 'Faible', rank: 0 },
+    { level: 'moyenne', label: 'Moyenne', rank: 1 },
+    { level: 'élevée', label: 'Élevée', rank: 2 },
+  ];
+  const baseline = levels.find(item => item.level === baselineLevel) || levels[0];
+  const scoreRank = normalized >= 0.72 ? 2 : normalized >= 0.45 ? 1 : 0;
+  // Feedback may lower a confidence tier, but can never bypass the original
+  // engine's occurrence/day-diversity gates to promote one.
+  const resolved = levels[Math.min(baseline.rank, scoreRank)];
+  return {
+    score: Number(normalized.toFixed(2)),
+    level: resolved.level,
+    label: resolved.label,
+  };
 }
 
 /**
@@ -266,18 +274,9 @@ export function applySuggestionLearning(suggestions = [], feedback = [], source 
       0,
       Math.min(1, baselineScore + kindProfile.adjustment),
     );
-    const supportDays = Number.isFinite(suggestion.sessionCount)
-      ? suggestion.sessionCount
-      : Number.isFinite(suggestion.supportSessions)
-        ? suggestion.supportSessions
-        : 0;
-    const occurrences = Number.isFinite(suggestion.occurrences)
-      ? suggestion.occurrences
-      : 0;
-
     return {
       ...suggestion,
-      confidence: resolveLearnedConfidence(adjustedScore, occurrences, supportDays),
+      confidence: resolveLearnedConfidence(adjustedScore, rawConfidence.level),
       learning: {
         active: true,
         kind,
