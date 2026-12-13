@@ -12556,7 +12556,8 @@ export function createUI({
     }
     if (confidence?.label) {
       const mod = confidenceModifier(confidence.level);
-      row.appendChild(node('span', `suggestion-meta-chip suggestion-confidence suggestion-confidence--${mod}`, `Confiance : ${confidence.label}`));
+      const scoreLabel = Number.isFinite(confidence.score) ? ` · ${Math.round(confidence.score * 100)} %` : '';
+      row.appendChild(node('span', `suggestion-meta-chip suggestion-confidence suggestion-confidence--${mod}`, `Confiance : ${confidence.label}${scoreLabel}`));
     }
     if (learning?.active) {
       const delta = Math.round((learning.adjustment || 0) * 100);
