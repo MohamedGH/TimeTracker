@@ -1,14 +1,15 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { createUI } from '../src/ui.js';
 import { DEFAULT_CATEGORIES } from '../src/core/model.js';
-import { getValue, STORAGE_KEYS } from '../src/core/storage.js';
+import { getValue, setValue, STORAGE_KEYS } from '../src/core/storage.js';
 import { setConsentStatus } from '../src/core/analytics/consent.js';
 
 describe('suggestion quality dashboard UI', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     window.localStorage.clear();
     setConsentStatus(false);
     window.location.hash = '#insights';
+    await setValue(STORAGE_KEYS.suggestionFeedback, []);
   });
 
   it('renders local quality metrics and persists an explicit suggestion evaluation', async () => {
