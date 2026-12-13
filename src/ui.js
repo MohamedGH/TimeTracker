@@ -12310,8 +12310,8 @@ export function createUI({
       for (const group of learningGroups.sort((a, b) => b.rated - a.rated)) {
         const row = node('div', 'suggestion-learning-breakdown__row');
         const status = group.active
-          ? `Confiance ${group.adjustment > 0 ? '+' : ''}${Math.round(group.adjustment * 100)} pts`
-          : `${group.rated}/${SUGGESTION_LEARNING_MIN_FEEDBACK} retours`;
+          ? `Confiance ${group.adjustment > 0 ? '+' : ''}${Math.round(group.adjustment * 100)} pts · ${group.deferred || 0} reportées`
+          : `${group.rated}/${SUGGESTION_LEARNING_MIN_FEEDBACK} retours · ${group.deferred || 0} reportées`;
         row.append(
           node('span', null, learningLabels[group.kind] || 'Autre'),
           node('span', 'suggestion-quality-note', status)
