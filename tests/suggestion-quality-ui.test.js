@@ -103,4 +103,59 @@ describe('suggestion quality dashboard UI', () => {
     ui.destroy();
     root.remove();
   });
+  it('records a neutral deferral without counting it as a false positive', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const categoryId = DEFAULT_CATEGORIES[0]?.id || null;
+    const state = {
+      entries: [
+        { id: 'defer-1', activity: 'Lecture', categoryId, date: '2026-12-10', start: '08:00', end: '08:30', mins: 30 },
+        { id: 'defer-2', activity: 'Lecture', categoryId, date: '2026-12-11', start: '08:00', end: '08:40', mins: 40 },
+        { id: 'defer-3', activity: 'Lecture', categoryId, date: '2026-12-12', start: '08:00', end: '08:45', mins: 45 },
+      ],
+      activities: [],
+      categories: DEFAULT_CATEGORIES.map(category => ({ ...category })),
+      activeTimer: null,
+      authUser: null,
+      tab: 'insights',
+      period: '7',
+      shortcutCategoryFilter: 'all',
+      customStart: null,
+      customEnd: null,
+      editingEntryId: null,
+      modal: null,
+      error: null,
+      notice: null,
+      uiState: { tab: 'insights' },
+    };
+    const ui = createUI({
+      root,
+      state,
+      persist: vi.fn().mockResolvedValue(undefined),
+      authClient: { isConfigured: () => false, signOut: vi.fn() },
+    });
+
+    await vi.waitFor(() => {
+      const deferButton = [...root.querySelectorAll('.suggestion-feedback-button')]
+        .find(item => item.textContent === 'Pas maintenant');
+      expect(deferButton).toBeTruthy();
+      expect(deferButton.disabled).toBe(false);
+    });
+
+    const deferButton = [...root.querySelectorAll('.suggestion-feedback-button')]
+      .find(item => item.textContent === 'Pas maintenant');
+    deferButton.click();
+
+    await vi.waitFor(async () => {
+      const records = await getValue(STORAGE_KEYS.suggestionFeedback, []);
+      expect(records).toHaveLength(1);
+      expect(records[0].verdict).toBe('not_now');
+      expect(root.textContent).toContain('1 suggestion(s) reportée(s)');
+      expect(root.textContent).not.toContain('1 faux positif');
+    });
+
+    ui.destroy();
+    root.remove();
+  });
+
 });
