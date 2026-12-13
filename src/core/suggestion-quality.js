@@ -1,7 +1,7 @@
 import { normalizeSearchText } from './ui-state.js';
 
 const VALID_SOURCES = new Set(['personal', 'behavior']);
-const VALID_VERDICTS = new Set(['useful', 'false_positive']);
+const VALID_VERDICTS = new Set(['useful', 'false_positive', 'not_now']);
 const VALID_KINDS = new Set([
   'time_habit',
   'routine',
@@ -82,8 +82,10 @@ export function buildSuggestionQualityMetrics(feedback = [], currentSuggestions 
   const evaluated = normalizeSuggestionFeedback(feedback);
   const usefulCount = evaluated.filter(item => item.verdict === 'useful').length;
   const falsePositiveCount = evaluated.filter(item => item.verdict === 'false_positive').length;
+  const deferredCount = evaluated.filter(item => item.verdict === 'not_now').length;
   const ratedCount = usefulCount + falsePositiveCount;
-  const confidenceScores = evaluated
+  const scoredFeedback = evaluated.filter(item => item.verdict !== 'not_now');
+  const confidenceScores = scoredFeedback
     .map(item => item.confidenceScore)
     .filter(Number.isFinite);
   const averageConfidence = confidenceScores.length
@@ -93,9 +95,13 @@ export function buildSuggestionQualityMetrics(feedback = [], currentSuggestions 
   const byKindMap = new Map();
   for (const item of evaluated) {
     if (!byKindMap.has(item.kind)) {
-      byKindMap.set(item.kind, { kind: item.kind, rated: 0, useful: 0, falsePositive: 0 });
+      byKindMap.set(item.kind, { kind: item.kind, rated: 0, useful: 0, falsePositive: 0, deferred: 0 });
     }
     const group = byKindMap.get(item.kind);
+    if (item.verdict === 'not_now') {
+      group.deferred += 1;
+      continue;
+    }
     group.rated += 1;
     if (item.verdict === 'useful') group.useful += 1;
     else group.falsePositive += 1;
@@ -117,7 +123,7 @@ export function buildSuggestionQualityMetrics(feedback = [], currentSuggestions 
     élevée: { rated: 0, useful: 0, falsePositive: 0 },
   };
   for (const item of evaluated) {
-    if (!Object.hasOwn(confidenceFeedback, item.confidenceLevel)) continue;
+    if (item.verdict === 'not_now' || !Object.hasOwn(confidenceFeedback, item.confidenceLevel)) continue;
     const group = confidenceFeedback[item.confidenceLevel];
     group.rated += 1;
     if (item.verdict === 'useful') group.useful += 1;
@@ -135,6 +141,8 @@ export function buildSuggestionQualityMetrics(feedback = [], currentSuggestions 
     ratedCount,
     usefulCount,
     falsePositiveCount,
+    deferredCount,
+    feedbackTotalCount: evaluated.length,
     precisionRate: ratedCount ? usefulCount / ratedCount : null,
     falsePositiveRate: ratedCount ? falsePositiveCount / ratedCount : null,
     averageConfidence,
@@ -170,9 +178,13 @@ export function buildSuggestionLearningProfile(feedback = [], source = 'personal
 
   for (const item of evaluated) {
     if (!groups.has(item.kind)) {
-      groups.set(item.kind, { kind: item.kind, rated: 0, useful: 0, falsePositive: 0 });
+      groups.set(item.kind, { kind: item.kind, rated: 0, useful: 0, falsePositive: 0, deferred: 0 });
     }
     const group = groups.get(item.kind);
+    if (item.verdict === 'not_now') {
+      group.deferred += 1;
+      continue;
+    }
     group.rated += 1;
     if (item.verdict === 'useful') group.useful += 1;
     else group.falsePositive += 1;
