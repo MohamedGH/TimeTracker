@@ -12067,3 +12067,32 @@ html.is-keyboard-open .activity-suggestions,
     flex-basis: 100%;
   }
 }
+
+
+.suggestion-quality-calibration,
+.suggestion-quality-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.suggestion-quality-warning {
+  padding: 8px 10px;
+  border-left: 3px solid var(--warning, #9A682A);
+  background: rgba(154, 104, 42, 0.07);
+}
+
+.suggestion-quality-recent__positive,
+.suggestion-quality-recent__negative {
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.suggestion-quality-recent__positive {
+  color: var(--success, #416D4B);
+}
+
+.suggestion-quality-recent__negative {
+  color: var(--warning, #9A682A);
+}
