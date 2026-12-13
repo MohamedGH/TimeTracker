@@ -24,9 +24,10 @@ describe('normalizeSuggestionFeedback', () => {
       { source: 'external', kind: 'routine', verdict: 'useful', recordedAt: '2026-12-10T12:00:00Z' },
       { source: 'behavior', kind: 'workflow', verdict: 'maybe', recordedAt: '2026-12-10T12:00:00Z' },
       { source: 'behavior', kind: 'repetition', verdict: 'false_positive', recordedAt: 'invalid' },
+      { source: 'personal', kind: 'time_habit', verdict: 'not_now', recordedAt: '2026-12-10T12:01:00Z' },
     ]);
 
-    expect(normalized).toHaveLength(1);
+    expect(normalized).toHaveLength(2);
     expect(normalized[0]).toEqual({
       source: 'personal',
       kind: 'time_habit',
@@ -35,6 +36,7 @@ describe('normalizeSuggestionFeedback', () => {
       confidenceLevel: 'élevée',
       recordedAt: '2026-12-10T12:00:00.000Z',
     });
+    expect(normalized[1]).toMatchObject({ source: 'personal', kind: 'time_habit', verdict: 'not_now' });
     expect(JSON.stringify(normalized)).not.toContain('Texte privé');
   });
 
@@ -86,9 +88,31 @@ describe('buildSuggestionQualityMetrics', () => {
     expect(metrics.averageConfidence).toBeCloseTo(0.6);
     expect(metrics.confidenceDistribution).toEqual({ faible: 1, moyenne: 1, élevée: 1 });
     expect(metrics.byKind).toEqual(expect.arrayContaining([
-      { kind: 'time_habit', rated: 2, useful: 1, falsePositive: 1 },
-      { kind: 'workflow', rated: 1, useful: 1, falsePositive: 0 },
+      { kind: 'time_habit', rated: 2, useful: 1, falsePositive: 1, deferred: 0 },
+      { kind: 'workflow', rated: 1, useful: 1, falsePositive: 0, deferred: 0 },
     ]));
+  });
+
+  it('keeps deferred suggestions separate from relevance and confidence metrics', () => {
+    const metrics = buildSuggestionQualityMetrics([
+      { source: 'personal', kind: 'time_habit', verdict: 'useful', confidenceScore: 0.8, confidenceLevel: 'élevée', recordedAt: '2026-12-10T10:00:00Z' },
+      { source: 'personal', kind: 'time_habit', verdict: 'false_positive', confidenceScore: 0.6, confidenceLevel: 'moyenne', recordedAt: '2026-12-10T11:00:00Z' },
+      { source: 'personal', kind: 'time_habit', verdict: 'not_now', confidenceScore: 0.9, confidenceLevel: 'élevée', recordedAt: '2026-12-10T12:00:00Z' },
+    ]);
+
+    expect(metrics.ratedCount).toBe(2);
+    expect(metrics.feedbackTotalCount).toBe(3);
+    expect(metrics.deferredCount).toBe(1);
+    expect(metrics.precisionRate).toBe(0.5);
+    expect(metrics.averageConfidence).toBeCloseTo(0.7);
+    expect(metrics.confidenceFeedback.élevée).toEqual({ rated: 1, useful: 1, falsePositive: 0 });
+    expect(metrics.byKind[0]).toEqual({
+      kind: 'time_habit',
+      rated: 2,
+      useful: 1,
+      falsePositive: 1,
+      deferred: 1,
+    });
   });
 
   it('tracks high-confidence false positives separately for calibration', () => {
@@ -189,6 +213,23 @@ describe('adaptive suggestion learning', () => {
 
     expect(learned.confidence.score).toBeGreaterThan(0.7);
     expect(learned.confidence.level).toBe('moyenne');
+  });
+
+  it('does not use deferred votes as positive or negative learning evidence', () => {
+    const feedback = [
+      ...makeFeedback('false_positive', 2),
+      ...makeFeedback('not_now', 8),
+    ];
+    const profile = buildSuggestionLearningProfile(feedback, 'personal');
+    const [learned] = applySuggestionLearning([suggestion], feedback, 'personal');
+
+    expect(profile.kinds.time_habit).toMatchObject({
+      rated: 2,
+      falsePositive: 2,
+      deferred: 8,
+      active: false,
+    });
+    expect(learned.learning.active).toBe(false);
   });
 
   it('keeps feedback source profiles independent', () => {
