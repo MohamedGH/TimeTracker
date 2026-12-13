@@ -12494,7 +12494,7 @@ export function createUI({
     return section;
   }
 
-  function renderProvenanceRow({ rule, occurrences, sessionCount, sessionUnit = 'sessions', periodLabel, confidence }) {
+  function renderProvenanceRow({ rule, occurrences, sessionCount, sessionUnit = 'sessions', periodLabel, confidence, learning }) {
     const row = node('div', 'suggestion-provenance');
     if (rule) row.appendChild(node('span', 'suggestion-meta-chip', `Règle : ${rule}`));
     if (Number.isFinite(occurrences) && occurrences > 0) {
@@ -12510,6 +12510,21 @@ export function createUI({
     if (confidence?.label) {
       const mod = confidenceModifier(confidence.level);
       row.appendChild(node('span', `suggestion-meta-chip suggestion-confidence suggestion-confidence--${mod}`, `Confiance : ${confidence.label}`));
+    }
+    if (learning?.active) {
+      const delta = Math.round((learning.adjustment || 0) * 100);
+      const deltaLabel = delta > 0 ? `+${delta}` : String(delta);
+      row.appendChild(node(
+        'span',
+        'suggestion-meta-chip suggestion-learning-chip',
+        `Ajustée ${deltaLabel} pts · ${learning.rated} retours`
+      ));
+    } else if (learning?.rated > 0) {
+      row.appendChild(node(
+        'span',
+        'suggestion-meta-chip',
+        `Apprentissage ${learning.rated}/${learning.required} retours`
+      ));
     }
     return row;
   }
@@ -12589,16 +12604,19 @@ export function createUI({
 
     const personalList = node('div', 'suggestions-list');
     const nowDate = new Date();
-    const personalSuggestions = generatePersonalizedSuggestions({
+    const generatedPersonalSuggestions = generatePersonalizedSuggestions({
       entries: state.entries,
       activities: state.activities,
       categories: state.categories,
       currentHour: nowDate.getHours(),
       currentMinute: nowDate.getMinutes(),
     });
-    qualitySuggestions.push(...personalSuggestions.filter(item => (
-      item.status !== 'insufficient_data' && item.status !== 'no_trend'
-    )));
+    const personalSuggestions = insightsState.feedbackLoaded
+      ? applySuggestionLearning(generatedPersonalSuggestions, insightsState.feedback, 'personal')
+      : generatedPersonalSuggestions;
+    qualitySuggestions.push(...personalSuggestions
+      .filter(item => item.status !== 'insufficient_data' && item.status !== 'no_trend')
+      .map(item => ({ ...item, feedbackSource: 'personal' })));
 
     for (const item of personalSuggestions) {
       const isStatus = item.status === 'insufficient_data' || item.status === 'no_trend';
@@ -12623,6 +12641,7 @@ export function createUI({
         sessionUnit,
         periodLabel: item.periodLabel,
         confidence: isStatus ? null : item.confidence,
+        learning: isStatus ? null : item.learning,
       }));
 
       if (item.action) {
@@ -12696,7 +12715,10 @@ export function createUI({
       behaviorList.appendChild(box);
     } else {
       const candidates = getFeatureCandidates({ limit: 4 });
-      qualitySuggestions.push(...candidates);
+      const learnedCandidates = insightsState.feedbackLoaded
+        ? applySuggestionLearning(candidates, insightsState.feedback, 'behavior')
+        : candidates;
+      qualitySuggestions.push(...learnedCandidates.map(item => ({ ...item, feedbackSource: 'behavior' })));
       const currentSignature = computeBehaviorCandidatesSignature(candidates);
       scheduleInsightsRefresh(currentSignature);
 
@@ -12731,7 +12753,7 @@ export function createUI({
         }
         behaviorList.appendChild(box);
       } else {
-        for (const candidate of candidates) {
+        for (const candidate of learnedCandidates) {
           const box = node('div', 'suggestion-box');
           box.dataset.suggestionKind = candidate.kind || 'workflow';
           box.dataset.suggestionStatus = candidate.status || 'hypothesis';
@@ -12751,6 +12773,7 @@ export function createUI({
             sessionUnit: 'sessions',
             periodLabel: candidate.periodLabel,
             confidence: candidate.confidence,
+            learning: candidate.learning,
           }));
           box.appendChild(suggestionFeedbackRow(candidate, 'behavior'));
           behaviorList.appendChild(box);
