@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applySuggestionLearning,
   buildHabitEvolution,
+  buildSuggestionLearningProfile,
   buildSuggestionQualityMetrics,
+  filterSuggestionFeedback,
   normalizeSuggestionFeedback,
 } from '../src/core/suggestion-quality.js';
 
@@ -108,6 +111,114 @@ describe('buildSuggestionQualityMetrics', () => {
     expect(metrics.precisionRate).toBeNull();
     expect(metrics.falsePositiveRate).toBeNull();
     expect(metrics.averageConfidence).toBeNull();
+  });
+});
+
+describe('adaptive suggestion learning', () => {
+  const makeFeedback = (verdict, count, source = 'personal') => Array.from({ length: count }, (_, index) => ({
+    source,
+    kind: 'time_habit',
+    verdict,
+    confidenceScore: 0.72,
+    confidenceLevel: 'élevée',
+    recordedAt: new Date(Date.UTC(2026, 11, 1 + index, 10)).toISOString(),
+  }));
+
+  const suggestion = {
+    id: 'time_habit_test',
+    kind: 'time_habit',
+    status: 'observation',
+    title: 'Créneau de 8h',
+    occurrences: 4,
+    sessionCount: 3,
+    confidence: { score: 0.72, level: 'élevée', label: 'Élevée' },
+  };
+
+  it('waits for at least three evaluations before applying a confidence adjustment', () => {
+    const feedback = makeFeedback('false_positive', 2);
+    const profile = buildSuggestionLearningProfile(feedback, 'personal');
+    const [learned] = applySuggestionLearning([suggestion], feedback, 'personal');
+
+    expect(profile.adjustedKinds).toHaveLength(0);
+    expect(learned.confidence).toEqual(suggestion.confidence);
+    expect(learned.learning).toMatchObject({
+      active: false,
+      rated: 2,
+      required: 3,
+      reason: 'sample_too_small',
+    });
+  });
+
+  it('lowers confidence after repeated false positives while preserving the suggestion', () => {
+    const feedback = makeFeedback('false_positive', 5);
+    const [learned] = applySuggestionLearning([suggestion], feedback, 'personal');
+
+    expect(learned.id).toBe(suggestion.id);
+    expect(learned.title).toBe(suggestion.title);
+    expect(learned.confidence.score).toBeLessThan(suggestion.confidence.score);
+    expect(learned.confidence.level).toBe('moyenne');
+    expect(learned.learning).toMatchObject({
+      active: true,
+      rated: 5,
+      useful: 0,
+      falsePositive: 5,
+      baselineScore: 0.72,
+      adjustment: expect.any(Number),
+    });
+  });
+
+  it('raises confidence after consistent positive evaluations without exceeding 1', () => {
+    const feedback = makeFeedback('useful', 8);
+    const [learned] = applySuggestionLearning([
+      { ...suggestion, confidence: { score: 0.99, level: 'élevée', label: 'Élevée' } },
+    ], feedback, 'personal');
+
+    expect(learned.confidence.score).toBe(1);
+    expect(learned.learning.adjustment).toBeGreaterThan(0);
+  });
+
+  it('keeps feedback source profiles independent', () => {
+    const feedback = makeFeedback('false_positive', 5, 'personal');
+    const [personal] = applySuggestionLearning([suggestion], feedback, 'personal');
+    const [behavior] = applySuggestionLearning([suggestion], feedback, 'behavior');
+
+    expect(personal.learning.active).toBe(true);
+    expect(behavior.learning.active).toBe(false);
+    expect(behavior.confidence).toEqual(suggestion.confidence);
+  });
+
+  it('does not alter no-trend or insufficient-data status suggestions', () => {
+    const feedback = makeFeedback('false_positive', 5);
+    const [status] = applySuggestionLearning([{
+      ...suggestion,
+      status: 'no_trend',
+    }], feedback, 'personal');
+
+    expect(status.confidence).toEqual(suggestion.confidence);
+    expect(status.learning.active).toBe(false);
+  });
+});
+
+describe('filterSuggestionFeedback', () => {
+  it('filters by source and rolling period without changing the source records', () => {
+    const now = Date.parse('2026-12-13T10:00:00.000Z');
+    const feedback = [
+      { source: 'personal', kind: 'time_habit', verdict: 'useful', recordedAt: '2026-12-10T10:00:00Z' },
+      { source: 'behavior', kind: 'workflow', verdict: 'false_positive', recordedAt: '2026-12-11T10:00:00Z' },
+      { source: 'personal', kind: 'routine', verdict: 'false_positive', recordedAt: '2026-09-01T10:00:00Z' },
+    ];
+
+    expect(filterSuggestionFeedback(feedback, {
+      source: 'personal',
+      periodDays: 30,
+      referenceTime: now,
+    })).toHaveLength(1);
+    expect(filterSuggestionFeedback(feedback, {
+      source: 'all',
+      periodDays: 'all',
+      referenceTime: now,
+    })).toHaveLength(3);
+    expect(feedback).toHaveLength(3);
   });
 });
 
