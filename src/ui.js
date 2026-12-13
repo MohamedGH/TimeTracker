@@ -12156,17 +12156,20 @@ export function createUI({
 
     const prompt = node('span', 'suggestion-feedback-prompt', 'Cette suggestion est-elle pertinente ?');
     const useful = button('Pertinente', 'small secondary suggestion-feedback-button');
+    const notNow = button('Pas maintenant', 'small secondary suggestion-feedback-button');
     const falsePositive = button('Faux positif', 'small secondary suggestion-feedback-button');
-    useful.dataset.originalLabel = useful.textContent;
-    falsePositive.dataset.originalLabel = falsePositive.textContent;
-    useful.disabled = !insightsState.feedbackLoaded;
-    falsePositive.disabled = !insightsState.feedbackLoaded;
+    const buttons = [useful, notNow, falsePositive];
+    for (const itemButton of buttons) {
+      itemButton.dataset.originalLabel = itemButton.textContent;
+      itemButton.disabled = !insightsState.feedbackLoaded;
+    }
     useful.setAttribute('aria-label', 'Évaluer cette suggestion comme pertinente');
+    notNow.setAttribute('aria-label', 'Indiquer que cette suggestion est pertinente mais pas maintenant');
     falsePositive.setAttribute('aria-label', 'Signaler cette suggestion comme faux positif');
-    const buttons = [useful, falsePositive];
     useful.onclick = () => saveSuggestionFeedback(item, source, 'useful', buttons, runtimeKey);
+    notNow.onclick = () => saveSuggestionFeedback(item, source, 'not_now', buttons, runtimeKey);
     falsePositive.onclick = () => saveSuggestionFeedback(item, source, 'false_positive', buttons, runtimeKey);
-    row.append(prompt, useful, falsePositive);
+    row.append(prompt, useful, notNow, falsePositive);
     return row;
   }
 
@@ -12355,6 +12358,13 @@ export function createUI({
       'La pertinence déclarée repose uniquement sur vos évaluations « Pertinente » et « Faux positif ». Elle ne représente pas une précision statistique calculée sur les suggestions non évaluées.'
     );
     section.appendChild(precisionNote);
+    if (metrics.deferredCount > 0) {
+      section.appendChild(node(
+        'p',
+        'suggestion-quality-deferred-note',
+        `${metrics.deferredCount} suggestion(s) reportée(s) : ce retour ne compte ni comme positif ni comme faux positif et n’influence pas l’apprentissage.`
+      ));
+    }
     if (!metrics.ratedCount) {
       section.appendChild(node(
         'p',
@@ -12424,7 +12434,7 @@ export function createUI({
         const row = node('div', 'suggestion-quality-kind-row');
         row.append(
           node('span', null, labels[group.kind] || group.kind),
-          node('span', null, `${group.useful} pertinentes · ${group.falsePositive} faux positifs`)
+          node('span', null, `${group.useful} pertinentes · ${group.falsePositive} faux positifs · ${group.deferred} reportées`)
         );
         byKind.appendChild(row);
       }
@@ -12455,7 +12465,7 @@ export function createUI({
         }).format(new Date(item.recordedAt));
         row.append(
           node('span', null, kindLabels[item.kind] || 'Autre'),
-          node('span', item.verdict === 'useful' ? 'suggestion-quality-recent__positive' : 'suggestion-quality-recent__negative', item.verdict === 'useful' ? 'Pertinente' : 'Faux positif'),
+          node('span', item.verdict === 'useful' ? 'suggestion-quality-recent__positive' : item.verdict === 'false_positive' ? 'suggestion-quality-recent__negative' : 'suggestion-quality-recent__deferred', item.verdict === 'useful' ? 'Pertinente' : item.verdict === 'false_positive' ? 'Faux positif' : 'Pas maintenant'),
           node('time', 'suggestion-quality-note', dateLabel)
         );
         recent.appendChild(row);
