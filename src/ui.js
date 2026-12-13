@@ -186,8 +186,11 @@ import {
   generatePersonalizedSuggestions,
 } from './core/suggestions-engine.js';
 import {
+  applySuggestionLearning,
   buildHabitEvolution,
+  buildSuggestionLearningProfile,
   buildSuggestionQualityMetrics,
+  filterSuggestionFeedback,
   normalizeSuggestionFeedback,
 } from './core/suggestion-quality.js';
 import {
@@ -526,6 +529,9 @@ export function createUI({
     feedbackLoading: null,
     feedbackWriteQueue: Promise.resolve(),
     feedbackSubmitted: new Set(),
+    qualitySource: 'all',
+    qualityPeriodDays: '90',
+    habitWeeks: 8,
   };
   let authBusy = false;
   let driveSyncBusy = false;
