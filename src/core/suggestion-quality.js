@@ -212,6 +212,7 @@ export function buildSuggestionLearningProfile(feedback = [], source = 'personal
       rated,
       useful,
       falsePositive,
+      deferred: group.deferred,
       posteriorUsefulRate,
       reliability,
       adjustment: Number(adjustment.toFixed(3)),
@@ -224,6 +225,8 @@ export function buildSuggestionLearningProfile(feedback = [], source = 'personal
   return {
     source: safeSource,
     totalEvaluations: evaluated.length,
+    ratedEvaluations: evaluated.reduce((sum, item) => sum + (item.verdict === 'not_now' ? 0 : 1), 0),
+    deferredEvaluations: evaluated.filter(item => item.verdict === 'not_now').length,
     minFeedback: SUGGESTION_LEARNING_MIN_FEEDBACK,
     adjustedKinds: adjustedKinds.sort((a, b) => b.rated - a.rated),
     kinds,
