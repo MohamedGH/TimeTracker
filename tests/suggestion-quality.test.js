@@ -121,7 +121,7 @@ describe('buildHabitEvolution', () => {
       { id: 'observation', activity: 'Usage application', date: '2026-12-10', mins: 120, appUsage: true },
       { id: 'future', activity: 'Futur', date: '2026-12-20', mins: 90 },
       { id: 'bad-date', activity: 'Invalide', date: '12/12/2026', mins: 20 },
-      { id: 'infinite', activity: 'Temps invalide', date: '2026-12-10', mins: Infinity },
+      { id: 'infinite', activity: 'Écriture', date: '2026-12-10', mins: Infinity },
       { id: 'nested-observation', activity: 'Observation navigateur', date: '2026-12-10', mins: 30, provenance: { kind: 'app_observation' } },
     ];
 
@@ -131,13 +131,14 @@ describe('buildHabitEvolution', () => {
     });
 
     expect(result.weeks).toHaveLength(8);
-    expect(result.totalSessions).toBe(4);
+    expect(result.totalSessions).toBe(5);
     expect(result.totalMinutes).toBe(175);
     expect(result.activities).toHaveLength(1);
     expect(result.activities[0].name).toBe('Écriture');
     expect(result.activities[0].previousSessions).toBe(2);
-    expect(result.activities[0].recentSessions).toBe(2);
-    expect(result.activities[0].direction).toBe('stable');
+    expect(result.activities[0].recentSessions).toBe(3);
+    expect(result.activities[0].direction).toBe('up');
+    expect(result.activities[0].changePercent).toBe(50);
   });
 
   it('clamps the requested week count and handles empty history', () => {
