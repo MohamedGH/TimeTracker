@@ -111,6 +111,20 @@ export function buildSuggestionQualityMetrics(feedback = [], currentSuggestions 
     if (Object.hasOwn(confidenceDistribution, level)) confidenceDistribution[level] += 1;
   }
 
+  const confidenceFeedback = {
+    faible: { rated: 0, useful: 0, falsePositive: 0 },
+    moyenne: { rated: 0, useful: 0, falsePositive: 0 },
+    élevée: { rated: 0, useful: 0, falsePositive: 0 },
+  };
+  for (const item of evaluated) {
+    if (!Object.hasOwn(confidenceFeedback, item.confidenceLevel)) continue;
+    const group = confidenceFeedback[item.confidenceLevel];
+    group.rated += 1;
+    if (item.verdict === 'useful') group.useful += 1;
+    else group.falsePositive += 1;
+  }
+  const highConfidenceFalsePositives = confidenceFeedback.élevée.falsePositive;
+
   const usefulConfidence = evaluated.filter(item => item.verdict === 'useful' && Number.isFinite(item.confidenceScore));
   const falsePositiveConfidence = evaluated.filter(item => item.verdict === 'false_positive' && Number.isFinite(item.confidenceScore));
   const mean = items => items.length
@@ -126,6 +140,11 @@ export function buildSuggestionQualityMetrics(feedback = [], currentSuggestions 
     averageConfidence,
     confidenceSampleCount: confidenceScores.length,
     confidenceDistribution,
+    confidenceFeedback,
+    highConfidenceFalsePositiveCount: highConfidenceFalsePositives,
+    highConfidenceFalsePositiveRate: confidenceFeedback.élevée.rated
+      ? highConfidenceFalsePositives / confidenceFeedback.élevée.rated
+      : null,
     confidenceByVerdict: {
       useful: mean(usefulConfidence),
       falsePositive: mean(falsePositiveConfidence),
