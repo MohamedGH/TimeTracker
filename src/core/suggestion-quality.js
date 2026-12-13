@@ -38,6 +38,7 @@ function dateFromDays(days) {
 }
 
 function safeConfidenceScore(value) {
+  if (value === null || value === undefined || value === '') return null;
   const score = Number(value);
   return Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : null;
 }
@@ -155,7 +156,7 @@ export function buildHabitEvolution(entries = [], {
     return {
       startDate: dateFromDays(startDays),
       endDate: dateFromDays(endDays),
-      label: new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit' }).format(new Date(startDays * DAY_MS)),
+      label: new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' }).format(new Date(startDays * DAY_MS)),
       sessions: 0,
       minutes: 0,
     };
@@ -173,7 +174,8 @@ export function buildHabitEvolution(entries = [], {
 
     const weekIndex = Math.floor((referenceDays - dateDays) / 7);
     if (weekIndex < 0 || weekIndex >= safeWeeks) continue;
-    const minutes = Math.max(0, Number(entry?.mins) || 0);
+    const rawMinutes = Number(entry?.mins);
+    const minutes = Number.isFinite(rawMinutes) ? Math.max(0, rawMinutes) : 0;
     const bucket = buckets[safeWeeks - weekIndex - 1];
     bucket.sessions += 1;
     bucket.minutes += minutes;
