@@ -67,7 +67,7 @@ export function normalizeSuggestionFeedback(records = []) {
         confidenceScore: safeConfidenceScore(record.confidenceScore),
         confidenceLevel: ['faible', 'moyenne', 'élevée'].includes(record.confidenceLevel)
           ? record.confidenceLevel
-          : 'faible',
+          : null,
         recordedAt: timestamp,
       };
     })
