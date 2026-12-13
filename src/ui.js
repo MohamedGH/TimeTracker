@@ -12119,15 +12119,17 @@ export function createUI({
       insightsState.feedback = next;
       insightsState.feedbackSubmitted.add(runtimeKey);
       if (!destroyed && (state.tab === 'insights' || state.tab === 'dashboard')) rerender();
-    });
-
-    insightsState.feedbackWriteQueue = write.catch((error) => {
+      return true;
+    }).catch((error) => {
       buttons.forEach((itemButton) => {
         itemButton.disabled = false;
         itemButton.textContent = itemButton.dataset.originalLabel;
       });
       errorManager.handleError(error, 'storage');
+      return false;
     });
+
+    insightsState.feedbackWriteQueue = write;
     return write;
   }
 
@@ -12275,6 +12277,7 @@ export function createUI({
         const bar = node('div', 'habit-evolution-bar');
         const height = week.minutes > 0 ? Math.max(3, (week.minutes / maxMinutes) * 100) : 0;
         bar.style.height = `${height}%`;
+        column.title = `${week.startDate} – ${week.endDate} · ${week.sessions} sessions · ${formatSuggestionMinutes(week.minutes)}`;
         bar.title = `${week.sessions} sessions · ${formatSuggestionMinutes(week.minutes)}`;
         track.appendChild(bar);
         column.append(value, track, node('span', 'habit-evolution-label', week.label));
