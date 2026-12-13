@@ -12232,6 +12232,25 @@ export function createUI({
         `Confiance moyenne des retours pertinents : ${usefulConfidence === null ? '—' : `${Math.round(usefulConfidence * 100)} %`} · faux positifs : ${falseConfidence === null ? '—' : `${Math.round(falseConfidence * 100)} %`}.`
       ));
     }
+    const calibration = node('div', 'suggestion-quality-calibration');
+    calibration.appendChild(node('strong', null, 'Fiabilité par niveau de confiance'));
+    for (const [level, labelText] of confidenceLabels) {
+      const group = metrics.confidenceFeedback[level];
+      const row = node('div', 'suggestion-quality-kind-row');
+      row.append(
+        node('span', null, labelText),
+        node('span', null, `${group.rated} évaluées · ${group.useful} pertinentes · ${group.falsePositive} faux positifs`)
+      );
+      calibration.appendChild(row);
+    }
+    if (metrics.highConfidenceFalsePositiveCount > 0) {
+      calibration.appendChild(node(
+        'p',
+        'suggestion-quality-note suggestion-quality-warning',
+        `${metrics.highConfidenceFalsePositiveCount} suggestion(s) à confiance élevée ont été signalées comme faux positifs. C’est un signal de surconfiance à surveiller.`
+      ));
+    }
+    confidenceSection.appendChild(calibration);
     section.appendChild(confidenceSection);
 
     if (metrics.byKind.length) {
@@ -12257,6 +12276,38 @@ export function createUI({
         byKind.appendChild(row);
       }
       section.appendChild(byKind);
+    }
+
+    if (metrics.recentFeedback.length) {
+      const recent = node('div', 'suggestion-quality-recent');
+      recent.appendChild(node('strong', null, 'Retours récents'));
+      const kindLabels = {
+        time_habit: 'Habitude horaire',
+        routine: 'Routine personnelle',
+        frequent_activity: 'Activité fréquente',
+        usual_category: 'Catégorie habituelle',
+        usage_mode: 'Mode de suivi',
+        workflow: 'Parcours d’interface',
+        abandonment: 'Formulaire interrompu',
+        repetition: 'Répétitions rapides',
+        unknown: 'Autre',
+      };
+      for (const item of metrics.recentFeedback.slice(0, 6)) {
+        const row = node('div', 'suggestion-quality-kind-row');
+        const dateLabel = new Intl.DateTimeFormat('fr-FR', {
+          day: '2-digit',
+          month: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        }).format(new Date(item.recordedAt));
+        row.append(
+          node('span', null, kindLabels[item.kind] || 'Autre'),
+          node('span', item.verdict === 'useful' ? 'suggestion-quality-recent__positive' : 'suggestion-quality-recent__negative', item.verdict === 'useful' ? 'Pertinente' : 'Faux positif'),
+          node('time', 'suggestion-quality-note', dateLabel)
+        );
+        recent.appendChild(row);
+      }
+      section.appendChild(recent);
     }
 
     const habitSection = node('div', 'habit-evolution-section');
