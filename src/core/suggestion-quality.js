@@ -154,6 +154,166 @@ export function buildSuggestionQualityMetrics(feedback = [], currentSuggestions 
   };
 }
 
+export const SUGGESTION_LEARNING_MIN_FEEDBACK = 3;
+const SUGGESTION_LEARNING_MAX_ADJUSTMENT = 0.12;
+const SUGGESTION_LEARNING_PRIOR_PER_VERDICT = 2;
+
+/**
+ * Builds a conservative, explainable per-kind feedback profile.
+ * A neutral beta prior prevents one or two votes from swinging confidence.
+ */
+export function buildSuggestionLearningProfile(feedback = [], source = 'personal') {
+  const safeSource = VALID_SOURCES.has(source) ? source : 'personal';
+  const evaluated = normalizeSuggestionFeedback(feedback)
+    .filter(item => item.source === safeSource);
+  const groups = new Map();
+
+  for (const item of evaluated) {
+    if (!groups.has(item.kind)) {
+      groups.set(item.kind, { kind: item.kind, rated: 0, useful: 0, falsePositive: 0 });
+    }
+    const group = groups.get(item.kind);
+    group.rated += 1;
+    if (item.verdict === 'useful') group.useful += 1;
+    else group.falsePositive += 1;
+  }
+
+  const kinds = {};
+  const adjustedKinds = [];
+  for (const group of groups.values()) {
+    const { rated, useful, falsePositive } = group;
+    const posteriorUsefulRate = (
+      useful + SUGGESTION_LEARNING_PRIOR_PER_VERDICT
+    ) / (
+      rated + (SUGGESTION_LEARNING_PRIOR_PER_VERDICT * 2)
+    );
+    const reliability = rated / (rated + SUGGESTION_LEARNING_PRIOR_PER_VERDICT);
+    const rawAdjustment = (posteriorUsefulRate - 0.5) * 0.3 * reliability;
+    const adjustment = rated >= SUGGESTION_LEARNING_MIN_FEEDBACK
+      ? Math.max(
+        -SUGGESTION_LEARNING_MAX_ADJUSTMENT,
+        Math.min(SUGGESTION_LEARNING_MAX_ADJUSTMENT, rawAdjustment),
+      )
+      : 0;
+    const profile = {
+      kind: group.kind,
+      rated,
+      useful,
+      falsePositive,
+      posteriorUsefulRate,
+      reliability,
+      adjustment: Number(adjustment.toFixed(3)),
+      active: rated >= SUGGESTION_LEARNING_MIN_FEEDBACK,
+    };
+    kinds[group.kind] = profile;
+    if (profile.active) adjustedKinds.push(profile);
+  }
+
+  return {
+    source: safeSource,
+    totalEvaluations: evaluated.length,
+    minFeedback: SUGGESTION_LEARNING_MIN_FEEDBACK,
+    adjustedKinds: adjustedKinds.sort((a, b) => b.rated - a.rated),
+    kinds,
+  };
+}
+
+function resolveLearnedConfidence(score, occurrences, supportDays) {
+  const normalized = Math.max(0, Math.min(1, Number(score) || 0));
+  if (normalized >= 0.72 && occurrences >= 4 && supportDays >= 3) {
+    return { score: Number(normalized.toFixed(2)), level: 'élevée', label: 'Élevée' };
+  }
+  if (normalized >= 0.45 && occurrences >= 2 && supportDays >= 2) {
+    return { score: Number(normalized.toFixed(2)), level: 'moyenne', label: 'Moyenne' };
+  }
+  return { score: Number(normalized.toFixed(2)), level: 'faible', label: 'Faible' };
+}
+
+/**
+ * Adjusts confidence for eligible suggestions only. Suggestions and their
+ * ranking are preserved: learning can soften overconfident signals, not hide
+ * useful options or create new activity hypotheses.
+ */
+export function applySuggestionLearning(suggestions = [], feedback = [], source = 'personal') {
+  const profile = buildSuggestionLearningProfile(feedback, source);
+  return (Array.isArray(suggestions) ? suggestions : []).map((suggestion) => {
+    const rawConfidence = suggestion?.confidence;
+    const kind = VALID_KINDS.has(suggestion?.kind) ? suggestion.kind : 'unknown';
+    const kindProfile = profile.kinds[kind];
+    const baselineScore = safeConfidenceScore(rawConfidence?.score);
+    if (
+      !rawConfidence
+      || baselineScore === null
+      || !kindProfile?.active
+      || suggestion.status === 'insufficient_data'
+      || suggestion.status === 'no_trend'
+    ) {
+      return {
+        ...suggestion,
+        learning: {
+          active: false,
+          kind,
+          rated: kindProfile?.rated || 0,
+          required: profile.minFeedback,
+          baselineScore,
+          adjustment: 0,
+          reason: kindProfile ? 'sample_too_small' : 'no_feedback',
+        },
+      };
+    }
+
+    const adjustedScore = Math.max(
+      0,
+      Math.min(1, baselineScore + kindProfile.adjustment),
+    );
+    const supportDays = Number.isFinite(suggestion.sessionCount)
+      ? suggestion.sessionCount
+      : Number.isFinite(suggestion.supportSessions)
+        ? suggestion.supportSessions
+        : 0;
+    const occurrences = Number.isFinite(suggestion.occurrences)
+      ? suggestion.occurrences
+      : 0;
+
+    return {
+      ...suggestion,
+      confidence: resolveLearnedConfidence(adjustedScore, occurrences, supportDays),
+      learning: {
+        active: true,
+        kind,
+        rated: kindProfile.rated,
+        useful: kindProfile.useful,
+        falsePositive: kindProfile.falsePositive,
+        required: profile.minFeedback,
+        baselineScore,
+        baselineLevel: rawConfidence.level || null,
+        adjustment: kindProfile.adjustment,
+        adjustedScore: Number(adjustedScore.toFixed(2)),
+        posteriorUsefulRate: Number(kindProfile.posteriorUsefulRate.toFixed(3)),
+        reliability: Number(kindProfile.reliability.toFixed(3)),
+      },
+    };
+  });
+}
+
+/** Filters visible feedback without changing the persistent history or learning profile. */
+export function filterSuggestionFeedback(feedback = [], {
+  source = 'all',
+  periodDays = 'all',
+  referenceTime = Date.now(),
+} = {}) {
+  const records = normalizeSuggestionFeedback(feedback);
+  const validSource = source === 'personal' || source === 'behavior' ? source : 'all';
+  const period = periodDays === 'all' ? null : Math.max(1, Number(periodDays) || 90);
+  const cutoff = period === null ? null : referenceTime - (period * DAY_MS);
+
+  return records.filter((item) => {
+    if (validSource !== 'all' && item.source !== validSource) return false;
+    if (cutoff === null) return true;
+    return Date.parse(item.recordedAt) >= cutoff;
+  });
+}
+
 /**
  * Compares the last eight rolling weeks of primary time entries. App-observation
  * telemetry is excluded so automatic computer-usage records do not distort
