@@ -119,6 +119,7 @@ The Insights screen also displays a local quality dashboard for personal observa
 - **Declared relevance is not model accuracy.** Unreviewed suggestions are excluded from both the numerator and denominator; confidence scores are shown separately and are not treated as proof that a suggestion is correct.
 - Feedback is stored in the local IndexedDB key `time-suggestion-feedback`. Only the source family, a fixed suggestion kind, the verdict, the confidence score/level and the timestamp are retained. Suggestion IDs, activity names, titles, descriptions, form values and free text are deliberately omitted.
 - Feedback is capped at the latest 500 records. It is not sent to GA4 and is not included in Drive/P2P synchronization. The normal complete local-data reset removes it with the rest of the local key/value store.
+- The dashboard also compares explicit feedback across confidence levels, flags false positives rated with high confidence, and shows a short recent-feedback history. Missing confidence is kept as unavailable rather than being treated as zero.
 - Habit evolution uses the last eight rolling seven-day periods of primary time entries. Automatic application-observation entries are excluded. Activity labels are used only for the on-screen aggregation and are not copied into feedback records.
 
 ## Privacy
