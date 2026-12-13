@@ -71,6 +71,35 @@ describe('suggestion quality dashboard UI', () => {
       expect(root.textContent).toContain('100 %');
     });
 
+    const sourceFilter = root.querySelector('[aria-label="Filtrer les évaluations par source"]');
+    const periodFilter = root.querySelector('[aria-label="Filtrer les retours sur une période"]');
+    const habitsFilter = root.querySelector('[aria-label="Choisir la durée du graphique des habitudes"]');
+    expect(sourceFilter).toBeTruthy();
+    expect(periodFilter).toBeTruthy();
+    expect(habitsFilter).toBeTruthy();
+
+    sourceFilter.value = 'behavior';
+    sourceFilter.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(root.querySelector('.suggestion-quality-stat__value')?.textContent).toBe('0');
+    });
+
+    sourceFilter.value = 'all';
+    sourceFilter.dispatchEvent(new Event('change', { bubbles: true }));
+    habitsFilter.value = '4';
+    habitsFilter.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(root.querySelector('.habit-evolution-chart')?.style.gridTemplateColumns)
+        .toBe('repeat(4, minmax(0, 1fr))');
+      expect(root.textContent).toContain('4 semaines');
+    });
+
+    periodFilter.value = 'all';
+    periodFilter.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(periodFilter.value).toBe('all');
+    });
+
     ui.destroy();
     root.remove();
   });
