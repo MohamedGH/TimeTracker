@@ -12286,6 +12286,42 @@ export function createUI({
       );
     }
     section.appendChild(learningStatus);
+    const learningBreakdown = node('div', 'suggestion-learning-breakdown');
+    const learningLabels = {
+      time_habit: 'Habitude horaire',
+      routine: 'Routine personnelle',
+      frequent_activity: 'Activité fréquente',
+      usual_category: 'Catégorie habituelle',
+      usage_mode: 'Mode de suivi',
+      workflow: 'Parcours d’interface',
+      abandonment: 'Formulaire interrompu',
+      repetition: 'Répétitions rapides',
+    };
+    const profilesToShow = [
+      ...(insightsState.qualitySource === 'all' || insightsState.qualitySource === 'personal' ? [personalLearning] : []),
+      ...(insightsState.qualitySource === 'all' || insightsState.qualitySource === 'behavior' ? [behaviorLearning] : []),
+    ];
+    const learningGroups = profilesToShow.flatMap(profile => Object.values(profile.kinds));
+    if (learningGroups.length) {
+      for (const group of learningGroups.sort((a, b) => b.rated - a.rated)) {
+        const row = node('div', 'suggestion-learning-breakdown__row');
+        const status = group.active
+          ? `Confiance ${group.adjustment > 0 ? '+' : ''}${Math.round(group.adjustment * 100)} pts`
+          : `${group.rated}/${SUGGESTION_LEARNING_MIN_FEEDBACK} retours`;
+        row.append(
+          node('span', null, learningLabels[group.kind] || 'Autre'),
+          node('span', 'suggestion-quality-note', status)
+        );
+        learningBreakdown.appendChild(row);
+      }
+    }
+    const learningExplanation = node(
+      'p',
+      'suggestion-quality-note',
+      'L’apprentissage utilise tout l’historique conservé, indépendamment du filtre de période. Il ajuste uniquement la confiance : les suggestions ne sont ni supprimées ni promues automatiquement.'
+    );
+    learningBreakdown.appendChild(learningExplanation);
+    section.appendChild(learningBreakdown);
 
     const statsGrid = node('div', 'suggestion-quality-grid');
     const precision = metrics.precisionRate === null ? '—' : `${Math.round(metrics.precisionRate * 100)} %`;
@@ -12296,7 +12332,7 @@ export function createUI({
       ? '—'
       : `${Math.round(metrics.averageConfidence * 100)} %`;
     const stats = [
-      { label: 'Suggestions évaluées', value: String(metrics.ratedCount), note: 'Retours enregistrés' },
+      { label: 'Suggestions évaluées', value: String(metrics.ratedCount), note: `Retours sur ${insightsState.qualityPeriodDays === 'all' ? 'tout l’historique' : `les ${insightsState.qualityPeriodDays} derniers jours`}` },
       { label: 'Pertinence déclarée', value: precision, note: 'Pertinentes / évaluées' },
       { label: 'Faux positifs', value: String(metrics.falsePositiveCount), note: falsePositiveNote },
       { label: 'Confiance moyenne', value: confidence, note: 'Sur les suggestions évaluées' },
@@ -12318,6 +12354,13 @@ export function createUI({
       'La pertinence déclarée repose uniquement sur vos évaluations « Pertinente » et « Faux positif ». Elle ne représente pas une précision statistique calculée sur les suggestions non évaluées.'
     );
     section.appendChild(precisionNote);
+    if (!metrics.ratedCount) {
+      section.appendChild(node(
+        'p',
+        'suggestion-quality-empty',
+        'Aucun retour sur ces filtres. Évaluez une ou plusieurs cartes de suggestion pour démarrer la mesure et l’apprentissage.'
+      ));
+    }
 
     const confidenceSection = node('div', 'suggestion-quality-confidence');
     confidenceSection.appendChild(node('strong', null, 'Confiance des suggestions actuellement affichées'));
@@ -12423,7 +12466,7 @@ export function createUI({
     const habitHeader = node('div', 'suggestion-quality-subheader');
     habitHeader.append(
       node('strong', null, 'Évolution des habitudes'),
-      node('span', 'insights-section__subtitle', 'Sessions et temps suivis par périodes glissantes de 7 jours · 8 semaines')
+      node('span', 'insights-section__subtitle', `Sessions et temps suivis par périodes glissantes de 7 jours · ${evolution.weeks.length} semaines`)
     );
     habitSection.appendChild(habitHeader);
 
@@ -12431,6 +12474,9 @@ export function createUI({
       habitSection.appendChild(node('p', 'suggestion-quality-empty', 'Aucune session d’activité sur les huit dernières semaines.'));
     } else {
       const chart = node('div', 'habit-evolution-chart');
+      chart.style.gridTemplateColumns = `repeat(${evolution.weeks.length}, minmax(0, 1fr))`;
+      chart.setAttribute('role', 'img');
+      chart.setAttribute('aria-label', `Temps suivi par semaine sur les ${evolution.weeks.length} dernières semaines`);
       const maxMinutes = Math.max(1, ...evolution.weeks.map(week => week.minutes));
       for (const week of evolution.weeks) {
         const column = node('div', 'habit-evolution-column');
@@ -12461,7 +12507,7 @@ export function createUI({
           main.append(
             node('strong', null, activity.name),
             node('span', 'suggestion-quality-note', `${activity.totalSessions} sessions · ${formatSuggestionMinutes(activity.totalMinutes)} au total`),
-            node('span', 'suggestion-quality-note', `4 dernières semaines : ${activity.recentSessions} sessions / ${formatSuggestionMinutes(activity.recentMinutes)} · 4 précédentes : ${activity.previousSessions} / ${formatSuggestionMinutes(activity.previousMinutes)}`)
+            node('span', 'suggestion-quality-note', `${Math.ceil(activity.weekly.length / 2)} dernières semaines : ${activity.recentSessions} sessions / ${formatSuggestionMinutes(activity.recentMinutes)} · ${Math.floor(activity.weekly.length / 2)} précédentes : ${activity.previousSessions} / ${formatSuggestionMinutes(activity.previousMinutes)}`)
           );
           const spark = node('div', 'habit-activity-sparkline');
           const maxSessions = Math.max(1, ...activity.weekly.map(week => week.sessions));
@@ -12487,7 +12533,7 @@ export function createUI({
       habitSection.appendChild(node(
         'p',
         'suggestion-quality-note',
-        'La tendance compare les quatre dernières semaines aux quatre précédentes. Une hausse ou une baisse décrit le volume de sessions, pas une amélioration ou une dégradation de votre productivité.'
+        `La tendance compare les ${Math.ceil(evolution.weeks.length / 2)} dernières semaines aux ${Math.floor(evolution.weeks.length / 2)} précédentes. Une hausse ou une baisse décrit le volume de sessions, pas une amélioration ou une dégradation de votre productivité.`
       ));
     }
     section.appendChild(habitSection);
