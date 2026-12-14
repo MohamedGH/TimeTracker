@@ -526,6 +526,8 @@ export function createUI({
   let lastTrackedTab = null;
   let commandPaletteQuery = '';
   let commandPaletteActiveIndex = 0;
+  let focusMode = false;
+  let focusWakeLock = null;
   const insightsState = {
     running: false,
     lastRunAt: 0,
@@ -2815,6 +2817,15 @@ export function createUI({
     root.classList.add('app-shell', navProfile.shellClass);
 
     root.replaceChildren();
+    if (focusMode) {
+      root.classList.add('app-focus-mode');
+      root.dataset.focusMode = 'true';
+      root.appendChild(renderFocusModeView());
+      renderNoticeBanner();
+      return;
+    }
+    root.classList.remove('app-focus-mode');
+    delete root.dataset.focusMode;
     if (mapsQuotaExceeded) {
       root.appendChild(mapsQuotaWarningBanner());
     }
@@ -3063,6 +3074,240 @@ export function createUI({
     actions.append(accept, decline);
     bar.appendChild(actions);
     return bar;
+  }
+
+  async function releaseFocusWakeLock() {
+    const currentLock = focusWakeLock;
+    focusWakeLock = null;
+    if (!currentLock || typeof currentLock.release !== 'function') return;
+    try {
+      await currentLock.release();
+    } catch {
+      // The browser may already have released the lock when the tab was hidden.
+    }
+  }
+
+  async function acquireFocusWakeLock() {
+    if (
+      !focusMode
+      || focusWakeLock
+      || typeof navigator === 'undefined'
+      || !navigator.wakeLock
+      || typeof navigator.wakeLock.request !== 'function'
+      || (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    ) return false;
+
+    try {
+      const requestedLock = await navigator.wakeLock.request('screen');
+      if (!focusMode || destroyed) {
+        await requestedLock.release?.();
+        return false;
+      }
+      focusWakeLock = requestedLock;
+      requestedLock.addEventListener?.('release', () => {
+        if (focusWakeLock === requestedLock) focusWakeLock = null;
+      });
+      return true;
+    } catch {
+      // Focus mode is usable even without browser Wake Lock support.
+      return false;
+    }
+  }
+
+  function enterFocusMode() {
+    if (focusMode || (!state.activeTimer && !(state.pausedTimers || []).length)) return;
+    focusMode = true;
+    acquireFocusWakeLock().catch(() => {});
+    rerender();
+  }
+
+  function exitFocusMode({ rerenderNow = true } = {}) {
+    if (!focusMode) return;
+    focusMode = false;
+    releaseFocusWakeLock().catch(() => {});
+    if (rerenderNow && !destroyed) rerender();
+  }
+
+  function renderFocusModeView() {
+    const screen = node('main', 'focus-mode-screen');
+    screen.setAttribute('aria-label', 'Mode Focus');
+
+    const topbar = node('header', 'focus-mode-topbar');
+    const brand = node('div', 'focus-mode-brand');
+    brand.append(
+      node('span', 'focus-mode-brand-mark', '◷'),
+      node('span', 'focus-mode-brand-label', 'CARNET DU TEMPS')
+    );
+    const topActions = node('div', 'focus-mode-top-actions');
+    topActions.appendChild(node(
+      'span',
+      'focus-mode-wake-status',
+      focusWakeLock ? 'Écran maintenu actif' : 'Mode concentration'
+    ));
+    const exitBtn = button('Quitter le focus', 'small secondary focus-mode-exit', 'focus-mode-exit');
+    exitBtn.dataset.focusExit = 'true';
+    exitBtn.title = 'Revenir à l’interface complète (Échap)';
+    exitBtn.onclick = () => exitFocusMode();
+    topActions.appendChild(exitBtn);
+    topbar.append(brand, topActions);
+
+    const body = node('section', 'focus-mode-body');
+    const active = state.activeTimer;
+    const pausedList = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
+    const paused = !active && pausedList.length ? pausedList[0] : null;
+    const session = active || paused;
+    const runProgress = active ? computeTemplateRunProgress(state.activeTemplateRun) : null;
+
+    if (session) {
+      const card = node('section', 'focus-mode-session-card');
+      card.appendChild(node(
+        'span',
+        'focus-mode-session-status ' + (active ? 'is-running' : 'is-paused'),
+        active ? '● EN COURS' : 'Ⅱ EN PAUSE'
+      ));
+      card.appendChild(node('h1', 'focus-mode-activity', session.activity || 'Activité'));
+
+      const meta = node('div', 'focus-mode-activity-meta');
+      meta.appendChild(createCategoryBadge(
+        session.categoryId ?? session.cat,
+        state.categories,
+        { showPath: true, size: 'small' }
+      ));
+      if (session.startTime) meta.appendChild(node('span', 'focus-mode-start-meta', 'Début à ' + session.startTime));
+      if (runProgress) {
+        meta.appendChild(node(
+          'span',
+          'focus-mode-step-meta',
+          'Étape ' + runProgress.stepNumber + ' / ' + runProgress.totalSteps
+        ));
+      }
+      const time = node('div', 'focus-mode-clock', clock(elapsedSeconds(session)));
+      time.dataset.timerClock = '1';
+      card.append(
+        meta,
+        time,
+        node('div', 'focus-mode-clock-caption', active ? 'TEMPS ÉCOULÉ' : 'TEMPS ACTIF ENREGISTRÉ')
+      );
+
+      if (runProgress) {
+        const process = node('div', 'focus-mode-process');
+        process.append(
+          node('span', 'focus-mode-process-label', runProgress.templateName),
+          node(
+            'span',
+            'focus-mode-process-next',
+            runProgress.isLastStep
+              ? 'Dernière étape du gabarit'
+              : 'Ensuite : ' + (runProgress.nextStep?.activity || 'Étape suivante')
+          )
+        );
+        card.appendChild(process);
+      }
+
+      const controls = node('div', 'focus-mode-controls');
+      if (active) {
+        const pauseBtn = button('Ⅱ  Mettre en pause', 'secondary focus-mode-action', 'focus-pause');
+        pauseBtn.dataset.focusPause = 'true';
+        pauseBtn.onclick = () => pauseActiveTimer();
+
+        const finishBtn = button(
+          runProgress && !runProgress.isLastStep
+            ? 'Étape suivante  →'
+            : '✓  Terminer et enregistrer',
+          'primary focus-mode-action',
+          'focus-finish'
+        );
+        finishBtn.dataset.focusFinish = 'true';
+        finishBtn.onclick = () => {
+          if (runProgress) handleAdvanceTemplateRun({ recordCurrent: true });
+          else {
+            exitFocusMode({ rerenderNow: false });
+            stopTimer();
+          }
+        };
+        controls.append(pauseBtn, finishBtn);
+      } else {
+        const resumeBtn = button('▶  Reprendre le chronomètre', 'primary focus-mode-action', 'focus-resume');
+        resumeBtn.dataset.focusResume = 'true';
+        resumeBtn.onclick = () => resumePausedTimer(paused.id);
+
+        const finishPausedBtn = button('✓  Arrêter et enregistrer', 'secondary focus-mode-action', 'focus-stop-paused');
+        finishPausedBtn.dataset.focusStopPaused = 'true';
+        finishPausedBtn.onclick = () => stopPausedTimer(paused.id);
+        controls.append(resumeBtn, finishPausedBtn);
+      }
+      card.appendChild(controls);
+
+      if (pausedList.length > (active ? 0 : 1)) {
+        card.appendChild(node(
+          'p',
+          'focus-mode-queued-note',
+          pausedList.length + ' chronomètre(s) supplémentaire(s) en pause.'
+        ));
+      }
+      body.appendChild(card);
+    } else {
+      const readyRun = computeTemplateRunProgress(state.activeTemplateRun);
+      const empty = node('section', 'focus-mode-empty-card');
+      if (readyRun && readyRun.stepState === 'ready') {
+        empty.append(
+          node('span', 'focus-mode-session-status is-ready', 'ROUTINE PRÊTE'),
+          node('h1', 'focus-mode-empty-title', readyRun.templateName),
+          node('p', 'focus-mode-empty-copy', 'Étape ' + readyRun.stepNumber + ' : ' + readyRun.currentStep.activity)
+        );
+        const launch = button('▶  Lancer cette étape', 'primary focus-mode-action', 'focus-launch-step');
+        launch.onclick = handleResumeTemplateRun;
+        const skip = button('Passer l’étape', 'small secondary', 'focus-skip-step');
+        skip.onclick = handleSkipReadyTemplateStep;
+        const actions = node('div', 'focus-mode-controls');
+        actions.append(launch, skip);
+        empty.appendChild(actions);
+      } else {
+        empty.append(
+          node('span', 'focus-mode-session-status is-ready', 'SESSION TERMINÉE'),
+          node('h1', 'focus-mode-empty-title', 'Bien joué.'),
+          node('p', 'focus-mode-empty-copy', 'Il n’y a plus de chronomètre actif à afficher.')
+        );
+      }
+      body.appendChild(empty);
+    }
+
+    const asyncItems = normalizeAsyncTimersList(state.activeAsyncTimers);
+    if (asyncItems.length) {
+      const parallel = node('section', 'focus-mode-parallel-section');
+      parallel.appendChild(node('h2', 'focus-mode-parallel-title', 'Activités en parallèle'));
+      for (const item of asyncItems) {
+        const progress = computeAsyncTimerProgress(item);
+        const row = node('div', 'focus-mode-parallel-row');
+        const info = node('div', 'focus-mode-parallel-info');
+        info.append(
+          node('strong', 'focus-mode-parallel-name', item.activity),
+          node(
+            'span',
+            'focus-mode-parallel-meta',
+            progress.targetSecs
+              ? (progress.isOverdue ? 'Durée cible dépassée' : 'Objectif ' + item.targetMins + ' min')
+              : 'Chronomètre parallèle'
+          )
+        );
+        const clockNode = node('span', 'focus-mode-parallel-clock', clock(progress.elapsedSecs));
+        clockNode.dataset.asyncTimerClock = item.id;
+        const stopAsync = button('Terminer', 'small secondary', 'focus-stop-parallel');
+        stopAsync.dataset.focusStopParallel = item.id;
+        stopAsync.onclick = () => handleStopAsyncTimer(item.id);
+        row.append(info, clockNode, stopAsync);
+        parallel.appendChild(row);
+      }
+      body.appendChild(parallel);
+    }
+
+    const footer = node(
+      'p',
+      'focus-mode-footer',
+      'Espace : pause / reprise  ·  Échap : quitter le mode Focus'
+    );
+    screen.append(topbar, body, footer);
+    return screen;
   }
 
   function openCommandPalette() {
@@ -5778,7 +6023,10 @@ export function createUI({
       skipBtn.onclick = () => handleAdvanceTemplateRun({ recordCurrent: false });
       const pauseRunBtn = button('⏸ Mettre en pause', 'small secondary', 'timer-pause');
       pauseRunBtn.onclick = () => pauseActiveTimer();
-      secondaryRow.append(skipBtn, pauseRunBtn);
+      const focusBtn = button('⛶ Mode Focus', 'small secondary timer-focus-launch', 'focus-mode-open');
+      focusBtn.dataset.focusModeOpen = 'true';
+      focusBtn.onclick = enterFocusMode;
+      secondaryRow.append(skipBtn, pauseRunBtn, focusBtn);
 
       const stop = button(stopLabel, 'small danger', 'timer-stop');
       stop.onclick = () => stopTimer();
@@ -5808,7 +6056,10 @@ export function createUI({
       cancelBtn.title = 'Abandonner le chronomètre sans enregistrer (confirmation requise)';
       cancelBtn.onclick = () => requestCancelActiveTimer();
 
-      mainTimerActions.append(pauseBtn, demoteBtn, cancelBtn, createFeatureInfoButton('timer.info', 'Aide sur le chronomètre'));
+      const focusBtn = button('⛶ Mode Focus', 'secondary timer-focus-launch', 'focus-mode-open');
+      focusBtn.dataset.focusModeOpen = 'true';
+      focusBtn.onclick = enterFocusMode;
+      mainTimerActions.append(pauseBtn, focusBtn, demoteBtn, cancelBtn, createFeatureInfoButton('timer.info', 'Aide sur le chronomètre'));
       box.appendChild(mainTimerActions);
     }
 
@@ -13073,6 +13324,16 @@ export function createUI({
 
       if (state.activeTimer) {
         commands.unshift({
+          id: 'focus-mode',
+          section: 'Actions rapides',
+          icon: '◉',
+          label: 'Activer le mode Focus',
+          description: 'Masquer la navigation et conserver les commandes essentielles du chrono',
+          keywords: 'concentration focus sans distraction',
+          shortcut: 'Échap pour quitter',
+          action: () => enterFocusMode(),
+        });
+        commands.unshift({
           id: 'active-timer',
           section: 'Actions rapides',
           icon: '▶',
@@ -17418,6 +17679,25 @@ export function createUI({
   };
   const handleDesktopShortcut = (e) => {
     const pressedKey = String(e.key || '').toLowerCase();
+    const shortcutTag = e.target?.tagName;
+    const shortcutEditable = shortcutTag === 'INPUT'
+      || shortcutTag === 'TEXTAREA'
+      || shortcutTag === 'SELECT'
+      || Boolean(e.target?.isContentEditable);
+
+    if (focusMode && !shortcutEditable && !state.modal) {
+      if (pressedKey === 'escape') {
+        e.preventDefault();
+        exitFocusMode();
+        return;
+      }
+      if (pressedKey === ' ' || e.code === 'Space') {
+        e.preventDefault();
+        if (state.activeTimer) pauseActiveTimer();
+        else if (state.pausedTimers?.length) resumePausedTimer(state.pausedTimers[0].id);
+        return;
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && pressedKey === 'k') {
       if (state.modal?.type === 'command-palette') {
         e.preventDefault();
@@ -17531,6 +17811,13 @@ export function createUI({
   };
 
   const handleVisibilityReconcile = () => {
+    if (focusMode) {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        acquireFocusWakeLock().catch(() => {});
+      } else {
+        releaseFocusWakeLock().catch(() => {});
+      }
+    }
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
       if (state.appUsageConfig?.enabled && state.appUsageSession) {
         const nowTs = Date.now();
@@ -17629,6 +17916,8 @@ export function createUI({
     reconcileFromNative,
     destroy: () => {
       destroyed = true;
+      focusMode = false;
+      releaseFocusWakeLock().catch(() => {});
       unsubscribePersistence?.();
       unsubscribePersistence = null;
       stopMapStepPlayback();
