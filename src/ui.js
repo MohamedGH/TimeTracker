@@ -328,6 +328,10 @@ import {
   mergeUiState,
   normalizeSearchText,
 } from './core/ui-state.js';
+import {
+  filterCommandPaletteItems,
+  moveCommandPaletteSelection,
+} from './core/command-palette.js';
 
 export function createUI({
   root,
@@ -520,6 +524,8 @@ export function createUI({
 
   let ticker;
   let lastTrackedTab = null;
+  let commandPaletteQuery = '';
+  let commandPaletteActiveIndex = 0;
   const insightsState = {
     running: false,
     lastRunAt: 0,
@@ -3059,6 +3065,14 @@ export function createUI({
     return bar;
   }
 
+  function openCommandPalette() {
+    if (state.modal) return;
+    commandPaletteQuery = '';
+    commandPaletteActiveIndex = 0;
+    state.modal = { type: 'command-palette' };
+    rerender();
+  }
+
   function header() {
     const h = node('header', 'app-header mobile-header');
     const brandRow = node('div', 'header-brand-row');
@@ -3114,6 +3128,20 @@ export function createUI({
 
     historyControls.append(undoBtn, redoBtn);
     brandRight.appendChild(historyControls);
+
+    const commandPaletteBtn = document.createElement('button');
+    commandPaletteBtn.type = 'button';
+    commandPaletteBtn.className = 'header-command-btn';
+    commandPaletteBtn.dataset.commandPaletteTrigger = 'true';
+    commandPaletteBtn.setAttribute('aria-label', 'Ouvrir la palette d’actions');
+    commandPaletteBtn.title = 'Rechercher une page, une activité ou une action (Ctrl/⌘ + K)';
+    commandPaletteBtn.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>';
+    commandPaletteBtn.append(
+      node('span', 'header-command-label', 'Actions'),
+      node('kbd', 'header-command-shortcut', 'Ctrl K')
+    );
+    commandPaletteBtn.onclick = openCommandPalette;
+    brandRight.appendChild(commandPaletteBtn);
 
     if (state.activeTimer) {
       const activeBadge = node('div', 'header-active-timer-badge');
@@ -12850,9 +12878,383 @@ export function createUI({
     return categoryManager.render();
   }
 
+  function renderCommandPaletteModal() {
+    const overlay = node('div', 'modal-overlay command-palette-overlay');
+    overlay.dataset.commandPaletteOverlay = 'true';
+
+    const dialog = node('div', 'modal-box command-palette-dialog');
+    dialog.dataset.commandPaletteDialog = 'true';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-labelledby', 'command-palette-title');
+
+    const heading = node('div', 'command-palette-heading');
+    const headingCopy = node('div', 'command-palette-heading-copy');
+    headingCopy.append(
+      node('span', 'command-palette-eyebrow', 'ACCÈS RAPIDE'),
+      node('h2', 'command-palette-title', 'Que souhaitez-vous faire ?')
+    );
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'command-palette-close';
+    closeBtn.textContent = '×';
+    closeBtn.setAttribute('aria-label', 'Fermer la palette');
+    heading.append(headingCopy, closeBtn);
+
+    const searchWrap = node('div', 'command-palette-search-wrap');
+    searchWrap.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>';
+    const searchInput = document.createElement('input');
+    searchInput.type = 'search';
+    searchInput.className = 'command-palette-input';
+    searchInput.placeholder = 'Rechercher une page, une activité ou une action…';
+    searchInput.autocomplete = 'off';
+    searchInput.autocapitalize = 'off';
+    searchInput.spellcheck = false;
+    searchInput.value = commandPaletteQuery;
+    searchInput.setAttribute('role', 'combobox');
+    searchInput.setAttribute('aria-autocomplete', 'list');
+    searchInput.setAttribute('aria-expanded', 'true');
+    searchInput.setAttribute('aria-controls', 'command-palette-results');
+    searchWrap.appendChild(searchInput);
+
+    const results = node('div', 'command-palette-results');
+    results.id = 'command-palette-results';
+    results.setAttribute('role', 'listbox');
+    results.setAttribute('aria-label', 'Actions disponibles');
+
+    const footer = node('div', 'command-palette-footer');
+    const resultCount = node('span', 'command-palette-count', '');
+    const keyHints = node('span', 'command-palette-key-hints', '↑ ↓ Naviguer · Entrée Ouvrir · Échap Fermer');
+    footer.append(resultCount, keyHints);
+
+    dialog.append(heading, searchWrap, results, footer);
+    overlay.appendChild(dialog);
+
+    const closePalette = () => {
+      if (state.modal?.type !== 'command-palette') return;
+      state.modal = null;
+      commandPaletteQuery = '';
+      commandPaletteActiveIndex = 0;
+      rerender();
+    };
+    closeBtn.onclick = closePalette;
+
+    const navigate = (route) => {
+      routeManager.navigate(route);
+      rerender();
+    };
+
+    const buildCommands = () => {
+      const commands = [
+        {
+          id: 'create-activity',
+          section: 'Actions rapides',
+          icon: '+',
+          label: 'Créer une activité',
+          description: 'Ajouter une activité enregistrée au catalogue',
+          keywords: 'nouvelle activité ajouter enregistrer favori',
+          action: () => openActivityCreateModal(),
+        },
+        {
+          id: 'manual-entry',
+          section: 'Actions rapides',
+          icon: '✎',
+          label: 'Saisie manuelle',
+          description: 'Enregistrer une activité sans lancer le chronomètre',
+          keywords: 'entrée manuelle temps durée historique',
+          action: () => {
+            entryExpandedKey = 'entry-manual';
+            navigate('entry');
+          },
+        },
+        {
+          id: 'create-category',
+          section: 'Actions rapides',
+          icon: '＋',
+          label: 'Créer une catégorie',
+          description: 'Organiser les activités dans l’arborescence',
+          keywords: 'nouvelle catégorie organiser dossier',
+          action: () => openCategoryCreateModal(),
+        },
+        {
+          id: 'navigation-entry',
+          section: 'Navigation',
+          icon: '◷',
+          label: 'Ouvrir Chrono & Saisie',
+          description: 'Lancer, reprendre ou enregistrer une activité',
+          keywords: 'timer chrono minuterie démarrer pause',
+          shortcut: 'Alt 1',
+          action: () => navigate('entry'),
+        },
+        {
+          id: 'navigation-categories',
+          section: 'Navigation',
+          icon: '▦',
+          label: 'Ouvrir les catégories',
+          description: 'Parcourir et organiser l’arborescence',
+          keywords: 'catégories arbre organisation',
+          shortcut: 'Alt 3',
+          action: () => navigate('categories'),
+        },
+        {
+          id: 'navigation-activities',
+          section: 'Navigation',
+          icon: '⚡',
+          label: 'Activités enregistrées',
+          description: 'Retrouver, modifier et lancer une activité',
+          keywords: 'catalogue favoris activités',
+          action: () => navigate('activities'),
+        },
+        {
+          id: 'navigation-templates',
+          section: 'Navigation',
+          icon: '☷',
+          label: 'Gabarits et routines',
+          description: 'Enchaîner plusieurs activités étape par étape',
+          keywords: 'modèles routines processus étapes',
+          action: () => navigate('templates'),
+        },
+        {
+          id: 'navigation-entries',
+          section: 'Navigation',
+          icon: '◷',
+          label: 'Historique des entrées',
+          description: 'Consulter et corriger les sessions enregistrées',
+          keywords: 'historique journal sessions entrées',
+          action: () => navigate('entries'),
+        },
+        {
+          id: 'navigation-tags',
+          section: 'Navigation',
+          icon: '◇',
+          label: 'Étiquettes et jalons',
+          description: 'Gérer les marqueurs temporels',
+          keywords: 'tags marqueurs étapes phases',
+          action: () => navigate('tags'),
+        },
+        {
+          id: 'navigation-sync',
+          section: 'Navigation',
+          icon: '⇄',
+          label: 'Synchronisation',
+          description: 'Retrouver les options multi-appareils',
+          keywords: 'google drive partage webrtc appareils',
+          action: () => navigate('sync'),
+        },
+        {
+          id: 'navigation-data',
+          section: 'Navigation',
+          icon: '▤',
+          label: 'Gestion des données',
+          description: 'Importer, exporter ou restaurer des données',
+          keywords: 'export import sauvegarde corbeille',
+          action: () => navigate('data'),
+        },
+        {
+          id: 'navigation-pages',
+          section: 'Navigation',
+          icon: '▦',
+          label: 'Pages et outils',
+          description: 'Afficher toutes les fonctionnalités',
+          keywords: 'outils pages menu',
+          action: () => navigate('pages'),
+        },
+        {
+          id: 'navigation-dashboard',
+          section: 'Navigation',
+          icon: '▥',
+          label: 'Tableau de bord',
+          description: 'Ouvrir la vue d’ensemble',
+          keywords: 'dashboard statistiques graphiques',
+          shortcut: 'Alt 2',
+          action: () => navigate('dashboard'),
+        },
+      ];
+
+      if (state.activeTimer) {
+        commands.unshift({
+          id: 'active-timer',
+          section: 'Actions rapides',
+          icon: '▶',
+          label: 'Revenir au chrono en cours',
+          description: 'Session active : ' + (state.activeTimer.activity || 'Activité'),
+          keywords: 'chrono actif reprendre session en cours',
+          action: () => {
+            entryExpandedKey = 'entry-timer';
+            navigate('entry');
+          },
+        });
+      }
+
+      const recentActivities = [...(state.activities || [])]
+        .filter(activity => String(activity?.label || activity?.activity || '').trim())
+        .sort((a, b) => {
+          const aLast = Date.parse(a.lastUsedAt || '') || 0;
+          const bLast = Date.parse(b.lastUsedAt || '') || 0;
+          return bLast - aLast || (Number(b.useCount) || 0) - (Number(a.useCount) || 0);
+        })
+        .slice(0, 40);
+
+      for (const activity of recentActivities) {
+        const name = String(activity.label || activity.activity || '').trim();
+        const categoryId = activity.categoryId ?? activity.cat ?? null;
+        const categoryPath = categoryId
+          ? formatCategoryPath(state.categories, categoryId)
+          : 'Catégorie à choisir au lancement';
+        const content = activity.content || '';
+        const startContent = activity.startContent || '';
+        const endContent = activity.endContent || '';
+        const hasProcess = Array.isArray(activity.steps) && activity.steps.length > 0;
+        commands.push({
+          id: 'start-activity-' + (activity.id || name),
+          section: 'Activités récentes',
+          icon: '▶',
+          label: 'Démarrer · ' + name,
+          description: categoryPath,
+          keywords: 'activité lancer démarrer chrono timer ' + name + ' ' + categoryPath,
+          action: () => {
+            routeManager.navigate('entry');
+            trackEvent('saved_activity_started');
+            if (hasProcess) {
+              startActivityProcessRun(activity);
+            } else {
+              startTimer(name, categoryId, today(), nowTime(), {
+                activityId: activity.id || null,
+                content,
+                startContent,
+                endContent,
+              });
+            }
+          },
+        });
+
+        if (state.activeTimer && !hasProcess) {
+          commands.push({
+            id: 'parallel-activity-' + (activity.id || name),
+            section: 'Activités récentes',
+            icon: '⏱',
+            label: 'En parallèle · ' + name,
+            description: categoryPath + ' · sans interrompre le chrono principal',
+            keywords: 'activité parallèle simultané lancer ' + name + ' ' + categoryPath,
+            action: () => {
+              routeManager.navigate('entry');
+              handleStartAsyncTimer(name, categoryId, {
+                activityId: activity.id || null,
+                targetMins: activity.defaultTargetMins ?? null,
+                content,
+                startContent,
+                endContent,
+              });
+            },
+          });
+        }
+      }
+
+      return commands;
+    };
+
+    let visibleItems = [];
+    const executeItem = (item) => {
+      if (!item || typeof item.action !== 'function') return;
+      state.modal = null;
+      commandPaletteQuery = '';
+      commandPaletteActiveIndex = 0;
+      try {
+        item.action();
+      } catch (error) {
+        errorManager.handleError(error, 'command-palette');
+        rerender();
+      }
+    };
+
+    const renderResults = () => {
+      results.replaceChildren();
+      visibleItems = filterCommandPaletteItems(buildCommands(), commandPaletteQuery, { limit: 28 });
+      if (commandPaletteActiveIndex >= visibleItems.length) {
+        commandPaletteActiveIndex = Math.max(0, visibleItems.length - 1);
+      }
+
+      if (!visibleItems.length) {
+        results.appendChild(node('div', 'command-palette-empty', 'Aucune action ne correspond. Essayez un autre terme.'));
+        resultCount.textContent = '0 résultat';
+        searchInput.removeAttribute('aria-activedescendant');
+        return;
+      }
+
+      let currentSection = null;
+      visibleItems.forEach((item, index) => {
+        if (item.section !== currentSection) {
+          currentSection = item.section;
+          results.appendChild(node('div', 'command-palette-group-label', currentSection));
+        }
+
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.className = 'command-palette-option' + (index === commandPaletteActiveIndex ? ' is-active' : '');
+        option.id = 'command-palette-option-' + index;
+        option.dataset.commandPaletteIndex = String(index);
+        option.setAttribute('role', 'option');
+        option.setAttribute('aria-selected', String(index === commandPaletteActiveIndex));
+        const icon = node('span', 'command-palette-option-icon', item.icon || '↗');
+        const copy = node('span', 'command-palette-option-copy');
+        copy.append(
+          node('span', 'command-palette-option-label', item.label),
+          node('span', 'command-palette-option-description', item.description || '')
+        );
+        option.append(icon, copy);
+        if (item.shortcut) {
+          option.appendChild(node('kbd', 'command-palette-option-shortcut', item.shortcut));
+        }
+        option.onclick = () => executeItem(visibleItems[index]);
+        results.appendChild(option);
+      });
+
+      resultCount.textContent = visibleItems.length + ' action' + (visibleItems.length > 1 ? 's' : '');
+      searchInput.setAttribute('aria-activedescendant', 'command-palette-option-' + commandPaletteActiveIndex);
+    };
+
+    searchInput.oninput = () => {
+      commandPaletteQuery = searchInput.value;
+      commandPaletteActiveIndex = 0;
+      renderResults();
+    };
+    searchInput.onkeydown = (event) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        commandPaletteActiveIndex = moveCommandPaletteSelection(
+          commandPaletteActiveIndex,
+          event.key === 'ArrowDown' ? 1 : -1,
+          visibleItems.length
+        );
+        renderResults();
+        results.querySelector('.command-palette-option.is-active')?.scrollIntoView?.({ block: 'nearest' });
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        executeItem(visibleItems[commandPaletteActiveIndex]);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closePalette();
+      }
+    };
+
+    isolateModalEvents(overlay, dialog, { onBackdropClose: closePalette });
+    renderResults();
+
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (searchInput.isConnected) {
+          searchInput.focus();
+          searchInput.select();
+        }
+      });
+    }
+    return overlay;
+  }
+
   function modal() {
     const m = state.modal;
     if (!m) return document.createDocumentFragment();
+    if (m.type === 'command-palette') return renderCommandPaletteModal();
 
     if (m.type === 'custom-category-editor') {
       return renderCategoryEditorModal({
@@ -17015,6 +17417,23 @@ export function createUI({
     }
   };
   const handleDesktopShortcut = (e) => {
+    const pressedKey = String(e.key || '').toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && pressedKey === 'k') {
+      if (state.modal?.type === 'command-palette') {
+        e.preventDefault();
+        state.modal = null;
+        commandPaletteQuery = '';
+        commandPaletteActiveIndex = 0;
+        rerender();
+        return;
+      }
+      if (!state.modal) {
+        e.preventDefault();
+        openCommandPalette();
+        return;
+      }
+    }
+
     const tag = e.target?.tagName;
     const isEditableTarget = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(e.target?.isContentEditable);
 
