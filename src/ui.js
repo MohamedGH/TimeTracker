@@ -9468,10 +9468,6 @@ export function createUI({
           pauseGo.title = `Mettre « ${state.activeTimer.activity} » en pause et démarrer « ${a.label || a.activity} »`;
           pauseGo.onclick = () => {
             trackEvent('saved_activity_started');
-            if (Array.isArray(a.steps) && a.steps.length > 0) {
-              openActivityProcessStartModal(a, { pauseCurrent: true });
-              return;
-            }
             startTimer(a.label || a.activity, a.categoryId, today(), nowTime(), {
               activityId: a.id,
               content: resolvedContent,
@@ -9485,10 +9481,6 @@ export function createUI({
         const go = button('▶ Démarrer', 'small', 'activity-start');
         go.onclick = () => {
           trackEvent('saved_activity_started');
-          if (Array.isArray(a.steps) && a.steps.length > 0) {
-            openActivityProcessStartModal(a);
-            return;
-          }
           startTimer(a.label || a.activity, a.categoryId, today(), nowTime(), {
             activityId: a.id,
             content: resolvedContent,
@@ -9496,6 +9488,13 @@ export function createUI({
             endContent: resolvedEnd,
           });
         };
+        const processOptionsBtn = Array.isArray(a.steps) && a.steps.length > 0
+          ? button('Personnaliser', 'small secondary', 'activity-process-options')
+          : null;
+        if (processOptionsBtn) {
+          processOptionsBtn.title = 'Choisir, réordonner ou ignorer des étapes pour cette exécution uniquement';
+          processOptionsBtn.onclick = () => openActivityProcessStartModal(a);
+        }
         const goAsync = button('⏳ Parallèle', 'small secondary', 'activity-start-async');
         goAsync.title = 'Lancer en parallèle sans arrêter le chrono principal';
         goAsync.onclick = () => {
@@ -9541,7 +9540,7 @@ export function createUI({
           );
           rerender();
         };
-        rowActions.append(go, goAsync, addSubBtn, editBtn, del);
+        rowActions.append(go, ...(processOptionsBtn ? [processOptionsBtn] : []), goAsync, addSubBtn, editBtn, del);
         r.appendChild(rowActions);
         rowWrap.appendChild(r);
 

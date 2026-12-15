@@ -1379,6 +1379,10 @@ export function appReducer(state, action) {
         steps,
         allTemplates: state.activityTemplates || [],
       });
+      const processId = action.payload?.processId || null;
+      const processName = processId ? (action.payload?.processName || template.name) : null;
+      const processRunId = processId ? (action.payload?.processRunId || crypto.randomUUID()) : null;
+      if (processId) Object.assign(run, { processId, processName, processRunId });
       const savedMatch = findSavedActivityMatch(state.activities, {
         label: firstStep.activity,
         categoryId: firstStep.categoryId,
@@ -1393,6 +1397,13 @@ export function appReducer(state, action) {
         content: savedMatch?.content || '',
         startContent: savedMatch?.startContent || '',
         endContent: savedMatch?.endContent || '',
+        ...(processId ? {
+          processId,
+          processName,
+          processRunId,
+          processStepId: firstStep.id,
+          processStepIndex: run.currentIndex,
+        } : {}),
       });
       let nextPausedTimers = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
       if (pauseCurrent && state.activeTimer) {
@@ -1436,6 +1447,11 @@ export function appReducer(state, action) {
           tags: normalizeEntryTagRefs(t.tags, { defaultPhase: TAG_PHASES.PENDANT }),
           milestones: normalizeEntryMilestones(t.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT }),
           referenceLinks: normalizeReferenceLinks(t.referenceLinks),
+          processId: t.processId ?? state.activeTemplateRun?.processId,
+          processName: t.processName ?? state.activeTemplateRun?.processName,
+          processRunId: t.processRunId ?? state.activeTemplateRun?.processRunId,
+          processStepId: t.processStepId ?? state.activeTemplateRun?.steps?.[state.activeTemplateRun?.currentIndex]?.id,
+          processStepIndex: t.processStepIndex ?? state.activeTemplateRun?.currentIndex,
         });
         nextEntries = [entry, ...state.entries];
         nextActivities = updateActivityUsage(state.activities, t.activity, t.categoryId, durationMinutes);
@@ -1459,6 +1475,13 @@ export function appReducer(state, action) {
             content: nextStepSaved?.content || '',
             startContent: nextStepSaved?.startContent || '',
             endContent: nextStepSaved?.endContent || '',
+            ...(transition.nextRun?.processId ? {
+              processId: transition.nextRun.processId,
+              processName: transition.nextRun.processName,
+              processRunId: transition.nextRun.processRunId,
+              processStepId: transition.nextStep.id,
+              processStepIndex: transition.nextRun.currentIndex,
+            } : {}),
           })
         : null;
       let nextPausedTimers = Array.isArray(state.pausedTimers) ? state.pausedTimers : [];
@@ -1510,6 +1533,13 @@ export function appReducer(state, action) {
         content: savedMatch?.content || '',
         startContent: savedMatch?.startContent || '',
         endContent: savedMatch?.endContent || '',
+        ...(resumed.nextRun?.processId ? {
+          processId: resumed.nextRun.processId,
+          processName: resumed.nextRun.processName,
+          processRunId: resumed.nextRun.processRunId,
+          processStepId: resumed.currentStep.id,
+          processStepIndex: resumed.nextRun.currentIndex,
+        } : {}),
       });
       return {
         ...state,

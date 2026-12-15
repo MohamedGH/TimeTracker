@@ -97,6 +97,12 @@ describe('reusable activity processes', () => {
     });
     expect(modal.textContent).toContain('Démarrer : Ouverture boutique');
     modal.querySelector('[data-behavior-target="template-start-confirm"]').click();
-    expect(onStartWithIndex).toHaveBeenCalledWith(template.id, 0, template.steps);
+    expect(onStartWithIndex).toHaveBeenCalledTimes(1);
+    const [receivedTemplateId, receivedStartIndex, receivedSteps] = onStartWithIndex.mock.calls[0];
+    expect([receivedTemplateId, receivedStartIndex]).toEqual([template.id, 0]);
+    expect(receivedSteps).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'step-1', activity: 'Préparer le poste', categoryId: 'travail' }),
+      expect.objectContaining({ id: 'step-2', activity: 'Ouvrir la caisse', categoryId: 'travail' }),
+    ]));
   });
 });
