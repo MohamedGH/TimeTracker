@@ -345,6 +345,11 @@ export function appReducer(state, action) {
           tags: normalizeEntryTagRefs(prevTimer.tags, { defaultPhase: TAG_PHASES.PENDANT }),
           milestones: normalizeEntryMilestones(prevTimer.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT }),
           referenceLinks: normalizeReferenceLinks(prevTimer.referenceLinks),
+          processId: prevTimer.processId ?? state.activeTemplateRun?.processId,
+          processName: prevTimer.processName ?? state.activeTemplateRun?.processName,
+          processRunId: prevTimer.processRunId ?? state.activeTemplateRun?.processRunId,
+          processStepId: prevTimer.processStepId ?? state.activeTemplateRun?.steps?.[state.activeTemplateRun?.currentIndex]?.id,
+          processStepIndex: prevTimer.processStepIndex ?? state.activeTemplateRun?.currentIndex,
         });
         nextEntries = [recordedEntry, ...state.entries];
         nextActivities = updateActivityUsage(
@@ -409,6 +414,11 @@ export function appReducer(state, action) {
         tags: normalizeEntryTagRefs(action.payload?.tags ?? t.tags, { defaultPhase: TAG_PHASES.PENDANT }),
         milestones: normalizeEntryMilestones(action.payload?.milestones ?? t.milestones, { defaultPhase: MILESTONE_PHASES.PENDANT }),
         referenceLinks: normalizeReferenceLinks(action.payload?.referenceLinks ?? t.referenceLinks),
+        processId: t.processId ?? state.activeTemplateRun?.processId,
+        processName: t.processName ?? state.activeTemplateRun?.processName,
+        processRunId: t.processRunId ?? state.activeTemplateRun?.processRunId,
+        processStepId: t.processStepId ?? state.activeTemplateRun?.steps?.[state.activeTemplateRun?.currentIndex]?.id,
+        processStepIndex: t.processStepIndex ?? state.activeTemplateRun?.currentIndex,
       });
 
       // Update or record the activity usage metadata

@@ -112,6 +112,7 @@ import {
 import { renderMergeModal } from './components/merge/merge-modal.js';
 import { renderTemplateEditorModal, renderTemplateManualLogModal } from './components/templates/template-modal.js';
 import { renderTemplateStartPickerModal } from './components/templates/template-start-modal.js';
+import { renderActivityProcessHistoryBuilder } from './components/activities/process-history-builder.js';
 import { renderGeoPickerModal } from './components/geo/geo-picker-modal.js';
 import { renderEntrySplitModal } from './components/entries/entry-split-modal.js';
 import {
@@ -216,6 +217,7 @@ import {
   wouldActivityCreateCycle,
   formatActivityHierarchyPath,
   computeActivityRollups,
+  computeProcessUsageRollups,
   deleteSavedActivityState,
   collectAllActivitiesDirectory,
   filterActivitiesDirectory,
@@ -1442,6 +1444,21 @@ export function createUI({
     };
   }
 
+  function openActivityProcessStartModal(activityRecord, options = {}) {
+    const template = activityToTemplate(activityRecord, state.categories);
+    if (!template || !template.steps.length) return false;
+    state.modal = {
+      type: 'activity-process-start-picker',
+      activityId: activityRecord.id,
+      template,
+      startIndex: 0,
+      options,
+    };
+    state.error = null;
+    rerender();
+    return true;
+  }
+
   function findProcessActivityCandidate({ activityId = null, label = '', categoryId = null } = {}) {
     const matched = findSavedActivityMatch(state.activities, { activityId, label, categoryId });
     if (!matched || !Array.isArray(matched.steps) || matched.steps.length === 0) return null;
@@ -1454,6 +1471,8 @@ export function createUI({
     try {
       const preview = startTemplateRun(tpl, {
         startedAt: new Date().toISOString(),
+        startIndex: options?.startIndex ?? 0,
+        steps: Array.isArray(options?.steps) && options.steps.length ? options.steps : null,
         allTemplates: state.activityTemplates || [],
       });
       const previewCatId = preview.firstStep?.categoryId;
@@ -1506,8 +1525,16 @@ export function createUI({
 
       const { run, firstStep } = startTemplateRun(tpl, {
         startedAt: new Date(nowTs).toISOString(),
+        startIndex: options?.startIndex ?? 0,
+        steps: Array.isArray(options?.steps) && options.steps.length ? options.steps : null,
         allTemplates: state.activityTemplates || [],
       });
+      const processId = activityRecord.id;
+      const processName = String(activityRecord.label || activityRecord.activity || tpl.name).trim();
+      const processRunId = crypto.randomUUID();
+      run.processId = processId;
+      run.processName = processName;
+      run.processRunId = processRunId;
       const contents = resolveActivityContentPair(firstStep.activity, firstStep.categoryId);
       state.activeTimer = createActiveTimer({
         activity: firstStep.activity,
@@ -1518,6 +1545,11 @@ export function createUI({
         content: contents.content,
         startContent: contents.startContent,
         endContent: contents.endContent,
+        processId,
+        processName,
+        processRunId,
+        processStepId: firstStep.id,
+        processStepIndex: run.currentIndex,
       });
       lastCompletedEndPrompt = null;
       state.timerUpdatedAt = nowTs;
@@ -2317,6 +2349,11 @@ export function createUI({
       tags: normalizeEntryTagRefs(t.tags),
       milestones: normalizeEntryMilestones(t.milestones),
       referenceLinks: normalizeReferenceLinks(t.referenceLinks),
+      processId: t.processId ?? state.activeTemplateRun?.processId,
+      processName: t.processName ?? state.activeTemplateRun?.processName,
+      processRunId: t.processRunId ?? state.activeTemplateRun?.processRunId,
+      processStepId: t.processStepId ?? state.activeTemplateRun?.steps?.[state.activeTemplateRun?.currentIndex]?.id,
+      processStepIndex: t.processStepIndex ?? state.activeTemplateRun?.currentIndex,
     });
     if (!startLocation && t.startTs) {
       pendingStartEntryByStartTs.set(t.startTs, entry.id);
@@ -2485,6 +2522,13 @@ export function createUI({
         content: contents.content,
         startContent: contents.startContent,
         endContent: contents.endContent,
+        ...(transition.nextRun?.processId ? {
+          processId: transition.nextRun.processId,
+          processName: transition.nextRun.processName,
+          processRunId: transition.nextRun.processRunId,
+          processStepId: transition.nextStep.id,
+          processStepIndex: transition.nextRun.currentIndex,
+        } : {}),
       });
       lastCompletedEndPrompt = null;
       state.timerUpdatedAt = nowTs;
@@ -2559,6 +2603,13 @@ export function createUI({
       content: contents.content,
       startContent: contents.startContent,
       endContent: contents.endContent,
+      ...(resumed.nextRun?.processId ? {
+        processId: resumed.nextRun.processId,
+        processName: resumed.nextRun.processName,
+        processRunId: resumed.nextRun.processRunId,
+        processStepId: resumed.currentStep.id,
+        processStepIndex: resumed.nextRun.currentIndex,
+      } : {}),
     });
     lastCompletedEndPrompt = null;
     state.timerUpdatedAt = nowTs;
@@ -9292,6 +9343,10 @@ export function createUI({
         activities: state.activities,
         entries: state.entries,
       });
+      const processRollups = computeProcessUsageRollups({
+        activities: state.activities,
+        entries: state.entries,
+      });
 
       const hasActiveFilters = Boolean(
         q
@@ -9359,6 +9414,19 @@ export function createUI({
         infoWrap.appendChild(headerRow);
 
         const summaryMeta = [];
+        const processUsage = processRollups.get(a.id);
+        if (processUsage && processUsage.entryCount > 0) {
+          summaryMeta.push(
+            'Suivi du processus : ' + formatDuration(processUsage.totalMins)
+              + ' · ' + processUsage.entryCount + ' chrono' + (processUsage.entryCount > 1 ? 's' : '')
+              + ' · ' + processUsage.runCount + ' exécution' + (processUsage.runCount > 1 ? 's' : '')
+          );
+          if (processUsage.steps.length > 0) {
+            summaryMeta.push('Temps par étape : ' + processUsage.steps
+              .map(step => step.activity + ' ' + formatDuration(step.totalMins))
+              .join(' · '));
+          }
+        }
         if (showHierarchyBreadcrumb && a.parentId) {
           const fullPath = formatActivityHierarchyPath(state.activities, a.id);
           if (fullPath) summaryMeta.push(fullPath);
@@ -9400,6 +9468,10 @@ export function createUI({
           pauseGo.title = `Mettre « ${state.activeTimer.activity} » en pause et démarrer « ${a.label || a.activity} »`;
           pauseGo.onclick = () => {
             trackEvent('saved_activity_started');
+            if (Array.isArray(a.steps) && a.steps.length > 0) {
+              openActivityProcessStartModal(a, { pauseCurrent: true });
+              return;
+            }
             startTimer(a.label || a.activity, a.categoryId, today(), nowTime(), {
               activityId: a.id,
               content: resolvedContent,
@@ -9413,6 +9485,10 @@ export function createUI({
         const go = button('▶ Démarrer', 'small', 'activity-start');
         go.onclick = () => {
           trackEvent('saved_activity_started');
+          if (Array.isArray(a.steps) && a.steps.length > 0) {
+            openActivityProcessStartModal(a);
+            return;
+          }
           startTimer(a.label || a.activity, a.categoryId, today(), nowTime(), {
             activityId: a.id,
             content: resolvedContent,
@@ -13590,6 +13666,26 @@ export function createUI({
       });
     }
 
+    if (m.type === 'activity-process-start-picker') {
+      return renderTemplateStartPickerModal({
+        state,
+        modal: m,
+        onClose: () => {
+          state.modal = null;
+          rerender();
+        },
+        onStartWithIndex: (_templateId, startIndex, steps) => {
+          const activity = (state.activities || []).find(item => item.id === m.activityId);
+          state.modal = null;
+          if (activity) startActivityProcessRun(activity, {
+            ...(m.options || {}),
+            startIndex,
+            steps,
+          });
+        },
+      });
+    }
+
     if (m.type === 'template-start-picker') {
       return renderTemplateStartPickerModal({
         state,
@@ -13930,12 +14026,22 @@ export function createUI({
         if (pending.kind === 'activity-process') {
           const procAct = (state.activities || []).find(item => item.id === pending.activityId);
           if (procAct) {
-            const nextSteps = (procAct.steps || []).map((s, idx) =>
-              idx === 0 ? { ...s, categoryId: chosenCat } : s
+            const startIndex = Number.isInteger(pending.options?.startIndex) ? pending.options.startIndex : 0;
+            const sourceSteps = Array.isArray(pending.options?.steps) && pending.options.steps.length
+              ? pending.options.steps
+              : (procAct.steps || []);
+            const selectedSteps = sourceSteps.map((step, idx) =>
+              idx === startIndex ? { ...step, categoryId: step.categoryId || chosenCat } : step
+            );
+            const nextSteps = (procAct.steps || []).map(step =>
+              step.id === selectedSteps[startIndex]?.id ? { ...step, categoryId: step.categoryId || chosenCat } : step
             );
             const updatedAct = { ...procAct, categoryId: procAct.categoryId || chosenCat, steps: nextSteps };
             state.activities = state.activities.map(item => (item.id === procAct.id ? updatedAct : item));
-            startActivityProcessRun(updatedAct, pending.options || {});
+            startActivityProcessRun(updatedAct, {
+              ...(pending.options || {}),
+              ...(Array.isArray(pending.options?.steps) ? { steps: selectedSteps } : {}),
+            });
           }
           return;
         }
@@ -14658,8 +14764,8 @@ export function createUI({
     stepsEditor.dataset.activityStepsEditor = 'true';
     const stepsHeader = node('div', 'activity-steps-header');
     stepsHeader.append(
-      node('strong', 'activity-steps-title', 'Étapes du processus (gabarit optionnel)'),
-      node('span', 'muted activity-steps-hint', 'Si rempli, démarrer cette activité lancera ces étapes séquentiellement.')
+      node('strong', 'activity-steps-title', 'Processus réutilisable · étapes et chronos'),
+      node('span', 'muted activity-steps-hint', 'Ajoutez des étapes manuellement ou importez une journée de chronos. Cette activité principale devient le nom du processus.')
     );
     const stepsListEl = node('div', 'activity-steps-list');
     const renderStepsEditorList = () => {
@@ -14741,7 +14847,16 @@ export function createUI({
       });
       renderStepsEditorList();
     };
-    stepsEditor.append(stepsHeader, stepsListEl, addStepBtn);
+    const processHistoryBuilder = renderActivityProcessHistoryBuilder({
+      entries: state.entries,
+      categories: state.categories,
+      defaultCategoryId: c.select.value || state.categories[0]?.id || null,
+      onImport: importedSteps => {
+        m.steps = importedSteps;
+        renderStepsEditorList();
+      },
+    });
+    stepsEditor.append(stepsHeader, stepsListEl, addStepBtn, processHistoryBuilder);
 
     const save = button(isEditActivity ? 'Enregistrer les modifications' : 'Enregistrer', undefined, 'activity-save');
     save.type = 'submit';

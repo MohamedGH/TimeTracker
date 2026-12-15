@@ -59,7 +59,12 @@ export function isValidEntry(entry) {
     isValidEntryMilestonesField(entry.milestones) &&
     (entry.isReference === undefined || typeof entry.isReference === 'boolean') &&
     isValidReferencePhasesField(entry.referencePhases) &&
-    isValidReferenceLinksField(entry.referenceLinks));
+    isValidReferenceLinksField(entry.referenceLinks) &&
+    (entry.processId === undefined || entry.processId === null || typeof entry.processId === 'string') &&
+    (entry.processName === undefined || entry.processName === null || typeof entry.processName === 'string') &&
+    (entry.processRunId === undefined || entry.processRunId === null || typeof entry.processRunId === 'string') &&
+    (entry.processStepId === undefined || entry.processStepId === null || typeof entry.processStepId === 'string') &&
+    (entry.processStepIndex === undefined || entry.processStepIndex === null || (Number.isInteger(Number(entry.processStepIndex)) && Number(entry.processStepIndex) >= 0)));
 }
 
 export function normalizeEntries(value, categories = [], legacySubCategories = []) {

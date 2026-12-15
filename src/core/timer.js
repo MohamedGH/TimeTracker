@@ -94,6 +94,11 @@ export function createActiveTimer({
   tags = [],
   milestones = [],
   referenceLinks = [],
+  processId = null,
+  processName = null,
+  processRunId = null,
+  processStepId = null,
+  processStepIndex = null,
 }) {
   const resolvedCategoryId = categoryId ?? cat;
   if (!activity || !resolvedCategoryId || !Number.isFinite(startTs) || !startTime || !date) {
@@ -106,6 +111,12 @@ export function createActiveTimer({
   const resolvedTags = normalizeEntryTagRefs(tags, { defaultPhase: TAG_PHASES.AVANT });
   const resolvedMilestones = normalizeEntryMilestones(milestones, { defaultPhase: MILESTONE_PHASES.AVANT });
   const resolvedReferenceLinks = normalizeReferenceLinks(referenceLinks);
+  const resolvedProcessId = typeof processId === 'string' && processId.trim() ? processId.trim() : '';
+  const resolvedProcessName = typeof processName === 'string' && processName.trim() ? processName.trim() : '';
+  const resolvedProcessRunId = typeof processRunId === 'string' && processRunId.trim() ? processRunId.trim() : '';
+  const resolvedProcessStepId = typeof processStepId === 'string' && processStepId.trim() ? processStepId.trim() : '';
+  const parsedProcessStepIndex = Number(processStepIndex);
+  const resolvedProcessStepIndex = Number.isInteger(parsedProcessStepIndex) && parsedProcessStepIndex >= 0 ? parsedProcessStepIndex : null;
   const safePausedMs = Number.isFinite(Number(pausedMs)) && Number(pausedMs) > 0
     ? Math.round(Number(pausedMs))
     : 0;
@@ -141,6 +152,11 @@ export function createActiveTimer({
     ...(resolvedTags.length > 0 ? { tags: resolvedTags } : {}),
     ...(resolvedMilestones.length > 0 ? { milestones: resolvedMilestones } : {}),
     ...(resolvedReferenceLinks.length > 0 ? { referenceLinks: resolvedReferenceLinks } : {}),
+    ...(resolvedProcessId ? { processId: resolvedProcessId } : {}),
+    ...(resolvedProcessName ? { processName: resolvedProcessName } : {}),
+    ...(resolvedProcessRunId ? { processRunId: resolvedProcessRunId } : {}),
+    ...(resolvedProcessStepId ? { processStepId: resolvedProcessStepId } : {}),
+    ...(resolvedProcessStepIndex !== null ? { processStepIndex: resolvedProcessStepIndex } : {}),
   };
 }
 

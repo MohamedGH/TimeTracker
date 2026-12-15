@@ -24,7 +24,7 @@ export function renderTemplateStartPickerModal({
   onStartWithIndex,
 }) {
   const templates = Array.isArray(state?.activityTemplates) ? state.activityTemplates : [];
-  const template = templates.find(t => t.id === modal?.templateId);
+  const template = modal?.template || templates.find(t => t.id === modal?.templateId);
   if (!template) return document.createDocumentFragment();
 
   const flattenedSteps = flattenTemplateSteps(template, templates);

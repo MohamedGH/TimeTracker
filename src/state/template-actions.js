@@ -138,6 +138,9 @@ export function normalizeActiveTemplateRun(raw) {
   const completedEntriesCount = Number.isFinite(Number(raw.completedEntriesCount))
     ? Math.max(0, Math.round(Number(raw.completedEntriesCount)))
     : currentIndex;
+  const processId = typeof raw.processId === 'string' && raw.processId.trim() ? raw.processId.trim() : null;
+  const processName = typeof raw.processName === 'string' && raw.processName.trim() ? raw.processName.trim() : null;
+  const processRunId = typeof raw.processRunId === 'string' && raw.processRunId.trim() ? raw.processRunId.trim() : null;
 
   return {
     templateId,
@@ -147,6 +150,9 @@ export function normalizeActiveTemplateRun(raw) {
     startedAt: typeof raw.startedAt === 'string' && raw.startedAt ? raw.startedAt : new Date().toISOString(),
     stepState,
     completedEntriesCount,
+    ...(processId ? { processId } : {}),
+    ...(processName ? { processName } : {}),
+    ...(processRunId ? { processRunId } : {}),
   };
 }
 

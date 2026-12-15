@@ -225,6 +225,80 @@ export function computeActivityRollups({ activities = [], entries = [] } = {}) {
 }
 
 /**
+ * Aggregates recorded timer entries by their owning process and step.
+ * Entries without an explicit processId are intentionally excluded: activity-name
+ * matching would incorrectly attribute unrelated work to a process.
+ */
+export function computeProcessUsageRollups({ activities = [], entries = [] } = {}) {
+  const processes = (Array.isArray(activities) ? activities : [])
+    .filter(activity => activity?.id && Array.isArray(activity.steps) && activity.steps.length > 0);
+  const stepOrderByProcess = new Map();
+  const result = new Map(processes.map(activity => {
+    const stepsByKey = new Map();
+    const stepOrder = new Map();
+    activity.steps.forEach((step, index) => {
+      const key = step.id || ('step:' + index);
+      stepOrder.set(key, index);
+      stepsByKey.set(key, {
+        id: key,
+        index,
+        activity: String(step.activity || '').trim(),
+        totalMins: 0,
+        entryCount: 0,
+      });
+    });
+    stepOrderByProcess.set(activity.id, stepOrder);
+    return [activity.id, {
+      processId: activity.id,
+      processName: activityLabel(activity),
+      totalMins: 0,
+      entryCount: 0,
+      runIds: new Set(),
+      stepsByKey,
+      lastDate: null,
+    }];
+  }));
+
+  for (const entry of (Array.isArray(entries) ? entries : [])) {
+    if (!entry?.processId) continue;
+    const rollup = result.get(entry.processId);
+    if (!rollup) continue;
+    const mins = Math.max(0, Number(entry.mins) || 0);
+    rollup.totalMins += mins;
+    rollup.entryCount += 1;
+    rollup.runIds.add(entry.processRunId || ('entry:' + String(entry.id || rollup.entryCount)));
+    if (entry.date && (!rollup.lastDate || entry.date > rollup.lastDate)) rollup.lastDate = entry.date;
+
+    const rawIndex = Number(entry.processStepIndex);
+    const stepIndex = Number.isInteger(rawIndex) && rawIndex >= 0 ? rawIndex : Number.MAX_SAFE_INTEGER;
+    const configuredIndex = stepOrderByProcess.get(entry.processId)?.get(entry.processStepId);
+    const resolvedIndex = Number.isInteger(configuredIndex) ? configuredIndex : stepIndex;
+    const stepKey = entry.processStepId || (String(resolvedIndex) + ':' + normalizeKey(entry.activity));
+    if (!rollup.stepsByKey.has(stepKey)) {
+      rollup.stepsByKey.set(stepKey, {
+        id: entry.processStepId || stepKey,
+        index: resolvedIndex,
+        activity: String(entry.activity || '').trim(),
+        totalMins: 0,
+        entryCount: 0,
+      });
+    }
+    const step = rollup.stepsByKey.get(stepKey);
+    step.totalMins += mins;
+    step.entryCount += 1;
+  }
+
+  for (const rollup of result.values()) {
+    rollup.runCount = rollup.runIds.size;
+    rollup.steps = [...rollup.stepsByKey.values()]
+      .sort((left, right) => left.index - right.index || left.activity.localeCompare(right.activity, 'fr'));
+    delete rollup.runIds;
+    delete rollup.stepsByKey;
+  }
+  return result;
+}
+
+/**
  * Updates an activity's label, category, parentId, and optional start/end content across saved activities,
  * time entries, and any matching active timer.
  * Pure function: (stateSlice, editPayload) -> nextStateSlice

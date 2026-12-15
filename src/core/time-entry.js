@@ -80,6 +80,11 @@ export function createTimeEntry({
   isReference,
   referencePhases,
   referenceLinks,
+  processId,
+  processName,
+  processRunId,
+  processStepId,
+  processStepIndex,
   updatedAt,
 } = {}) {
   const duration = Number.isFinite(mins)
@@ -132,6 +137,12 @@ export function createTimeEntry({
   const resolvedIsReference = isReference === true;
   const resolvedReferencePhases = resolvedIsReference ? normalizeReferencePhases(referencePhases) : [];
   const resolvedReferenceLinks = normalizeReferenceLinks(referenceLinks);
+  const resolvedProcessId = typeof processId === 'string' && processId.trim() ? processId.trim() : '';
+  const resolvedProcessName = typeof processName === 'string' && processName.trim() ? processName.trim() : '';
+  const resolvedProcessRunId = typeof processRunId === 'string' && processRunId.trim() ? processRunId.trim() : '';
+  const resolvedProcessStepId = typeof processStepId === 'string' && processStepId.trim() ? processStepId.trim() : '';
+  const parsedProcessStepIndex = Number(processStepIndex);
+  const resolvedProcessStepIndex = Number.isInteger(parsedProcessStepIndex) && parsedProcessStepIndex >= 0 ? parsedProcessStepIndex : null;
 
   return {
     id,
@@ -164,6 +175,11 @@ export function createTimeEntry({
     ...(resolvedIsReference ? { isReference: true } : {}),
     ...(resolvedReferencePhases.length > 0 ? { referencePhases: resolvedReferencePhases } : {}),
     ...(resolvedReferenceLinks.length > 0 ? { referenceLinks: resolvedReferenceLinks } : {}),
+    ...(resolvedProcessId ? { processId: resolvedProcessId } : {}),
+    ...(resolvedProcessName ? { processName: resolvedProcessName } : {}),
+    ...(resolvedProcessRunId ? { processRunId: resolvedProcessRunId } : {}),
+    ...(resolvedProcessStepId ? { processStepId: resolvedProcessStepId } : {}),
+    ...(resolvedProcessStepIndex !== null ? { processStepIndex: resolvedProcessStepIndex } : {}),
     ...(Number.isFinite(Number(updatedAt)) && Number(updatedAt) > 0 ? { updatedAt: Number(updatedAt) } : {}),
   };
 }
@@ -209,6 +225,11 @@ export function isTimeEntry(value) {
     isValidEntryMilestonesField(value.milestones) &&
     (value.isReference === undefined || typeof value.isReference === 'boolean') &&
     isValidReferencePhasesField(value.referencePhases) &&
-    isValidReferenceLinksField(value.referenceLinks),
+    isValidReferenceLinksField(value.referenceLinks) &&
+    (value.processId === undefined || value.processId === null || typeof value.processId === 'string') &&
+    (value.processName === undefined || value.processName === null || typeof value.processName === 'string') &&
+    (value.processRunId === undefined || value.processRunId === null || typeof value.processRunId === 'string') &&
+    (value.processStepId === undefined || value.processStepId === null || typeof value.processStepId === 'string') &&
+    (value.processStepIndex === undefined || value.processStepIndex === null || (Number.isInteger(Number(value.processStepIndex)) && Number(value.processStepIndex) >= 0)),
   );
 }
