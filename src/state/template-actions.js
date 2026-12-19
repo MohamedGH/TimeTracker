@@ -57,6 +57,12 @@ export function normalizeTemplateStep(step = {}, categories = []) {
   const sourceTemplateName = typeof step?.sourceTemplateName === 'string' && step.sourceTemplateName.trim()
     ? step.sourceTemplateName.trim()
     : null;
+  const inclusionMode = step?.inclusionMode === 'optional' || step?.inclusionMode === 'choice'
+    ? step.inclusionMode
+    : 'required';
+  const choiceGroup = inclusionMode === 'choice' && typeof step?.choiceGroup === 'string'
+    ? step.choiceGroup.trim()
+    : '';
 
   return {
     id: typeof step?.id === 'string' && step.id ? step.id : generateId(),
@@ -64,6 +70,8 @@ export function normalizeTemplateStep(step = {}, categories = []) {
     activity,
     categoryId,
     targetMins,
+    ...(inclusionMode !== 'required' ? { inclusionMode } : {}),
+    ...(inclusionMode === 'choice' && choiceGroup ? { choiceGroup } : {}),
     ...(sourceTemplateId ? { sourceTemplateId } : {}),
     ...(sourceTemplateName ? { sourceTemplateName } : {}),
   };
@@ -209,28 +217,58 @@ export function flattenTemplateSteps(
       const rawStep = tpl.steps[idx];
       const step = normalizeTemplateStep(rawStep);
       const stepKey = step.id || `step_${idx}`;
+      const flatId = pathPrefix ? `${pathPrefix}::${stepKey}` : stepKey;
+      const selectionMeta = {
+        optionalGroupId: parentMeta?.optionalGroupId
+          || (step.inclusionMode === 'optional' ? flatId : null),
+        optionalLabel: parentMeta?.optionalLabel
+          || (step.inclusionMode === 'optional' ? step.activity : null),
+        choiceGroup: parentMeta?.choiceGroup
+          || (step.inclusionMode === 'choice' ? step.choiceGroup : null),
+        choiceOptionId: parentMeta?.choiceOptionId
+          || (step.inclusionMode === 'choice' ? flatId : null),
+        choiceOptionLabel: parentMeta?.choiceOptionLabel
+          || (step.inclusionMode === 'choice' ? step.activity : null),
+      };
+
       if (step.type === 'template' && step.templateId) {
         if (lineageIds.has(step.templateId)) continue;
         const child = byId.get(step.templateId);
         if (!child) continue;
         const nextLineage = new Set(lineageIds);
         nextLineage.add(child.id);
-        const nextPrefix = pathPrefix ? `${pathPrefix}::${stepKey}` : stepKey;
         walk(
           child,
           nextLineage,
-          nextPrefix,
-          { id: child.id, name: child.name || step.activity || 'Gabarit' },
+          flatId,
+          {
+            id: child.id,
+            name: child.name || step.activity || 'Gabarit',
+            sourceTemplateId: child.id,
+            sourceTemplateName: child.name || step.activity || 'Gabarit',
+            ...selectionMeta,
+          },
           depth + 1
         );
       } else if (step.activity) {
-        const flatId = pathPrefix ? `${pathPrefix}::${stepKey}` : stepKey;
         out.push({
           id: flatId,
           activity: step.activity,
           categoryId: step.categoryId ?? null,
           targetMins: step.targetMins ?? null,
-          ...(parentMeta ? { sourceTemplateId: parentMeta.id, sourceTemplateName: parentMeta.name } : {}),
+          ...(parentMeta?.sourceTemplateId
+            ? { sourceTemplateId: parentMeta.sourceTemplateId, sourceTemplateName: parentMeta.sourceTemplateName }
+            : {}),
+          ...(selectionMeta.optionalGroupId
+            ? { optionalGroupId: selectionMeta.optionalGroupId, optionalLabel: selectionMeta.optionalLabel || step.activity }
+            : {}),
+          ...(selectionMeta.choiceGroup && selectionMeta.choiceOptionId
+            ? {
+                choiceGroup: selectionMeta.choiceGroup,
+                choiceOptionId: selectionMeta.choiceOptionId,
+                choiceOptionLabel: selectionMeta.choiceOptionLabel || step.activity,
+              }
+            : {}),
         });
       }
     }
@@ -243,17 +281,69 @@ export function flattenTemplateSteps(
 }
 
 /**
+ * Resolves optional and mutually exclusive steps for one execution.
+ * By default, optional groups are excluded and the first option of each choice
+ * group is selected. Explicit selections can be supplied for a specific run.
+ */
+export function resolveTemplateSteps(
+  flattenedSteps = [],
+  { optionalGroupIds = [], choiceSelections = {} } = {}
+) {
+  const steps = Array.isArray(flattenedSteps) ? flattenedSteps : [];
+  const selectedOptionalGroups = new Set(
+    optionalGroupIds instanceof Set
+      ? [...optionalGroupIds]
+      : (Array.isArray(optionalGroupIds) ? optionalGroupIds : [])
+  );
+  const defaultChoices = new Map();
+
+  for (const step of steps) {
+    const groupKey = normalizeKey(step?.choiceGroup);
+    const optionId = step?.choiceOptionId || step?.id;
+    if (groupKey && optionId && !defaultChoices.has(groupKey)) {
+      defaultChoices.set(groupKey, optionId);
+    }
+  }
+
+  return steps.filter((step) => {
+    if (step?.optionalGroupId && !selectedOptionalGroups.has(step.optionalGroupId)) {
+      return false;
+    }
+    const groupKey = normalizeKey(step?.choiceGroup);
+    if (groupKey) {
+      const optionId = step?.choiceOptionId || step?.id;
+      const explicitChoice = choiceSelections && (
+        Object.prototype.hasOwnProperty.call(choiceSelections, groupKey)
+        || Object.prototype.hasOwnProperty.call(choiceSelections, step.choiceGroup)
+      )
+        ? (choiceSelections[groupKey] ?? choiceSelections[step.choiceGroup])
+        : undefined;
+      const selectedOption = explicitChoice || defaultChoices.get(groupKey);
+      if (optionId !== selectedOption) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * Computes summary stats for a template including any nested templates./**
  * Computes summary stats for a template including any nested templates.
  * Pure function.
  */
 export function computeTemplateSummary(template, allTemplates = []) {
   const directSteps = Array.isArray(template?.steps) ? template.steps : [];
   const flattenedSteps = flattenTemplateSteps(template, allTemplates);
+  const defaultSteps = resolveTemplateSteps(flattenedSteps);
   const nestedCount = directSteps.filter(s => s?.type === 'template' && s?.templateId).length;
-  const totalMins = flattenedSteps.reduce((sum, step) => sum + (Number(step.targetMins) || 0), 0);
+  const optionalCount = new Set(flattenedSteps.map(s => s.optionalGroupId).filter(Boolean)).size;
+  const choiceGroupCount = new Set(flattenedSteps.map(s => normalizeKey(s.choiceGroup)).filter(Boolean)).size;
+  const totalMins = defaultSteps.reduce((sum, step) => sum + (Number(step.targetMins) || 0), 0);
   return {
     directStepCount: directSteps.length,
-    stepCount: flattenedSteps.length,
+    stepCount: defaultSteps.length,
+    availableStepCount: flattenedSteps.length,
+    optionalCount,
+    choiceGroupCount,
     nestedCount,
     hasNested: nestedCount > 0,
     totalMins,
@@ -297,6 +387,14 @@ export function validateActivityTemplate(
 
   for (const step of rawSteps) {
     const normalized = normalizeTemplateStep(step);
+    if (normalized.inclusionMode === 'choice' && !normalized.choiceGroup) {
+      return {
+        valid: false,
+        error: 'Nommez le groupe de variantes pour chaque option.',
+        normalizedName,
+        normalizedSteps: [],
+      };
+    }
     if (normalized.type === 'template') {
       if (hasTemplateContext) {
         if (wouldTemplateCreateCycle(safeTemplates, id, normalized.templateId)) {
@@ -334,6 +432,21 @@ export function validateActivityTemplate(
       };
     }
     normalizedSteps.push(normalized);
+  }
+
+  const choiceCounts = new Map();
+  for (const step of normalizedSteps) {
+    if (step.inclusionMode !== 'choice' || !step.choiceGroup) continue;
+    const key = normalizeKey(step.choiceGroup);
+    choiceCounts.set(key, (choiceCounts.get(key) || 0) + 1);
+  }
+  if ([...choiceCounts.values()].some(count => count < 2)) {
+    return {
+      valid: false,
+      error: 'Chaque groupe de variantes doit contenir au moins deux options.',
+      normalizedName,
+      normalizedSteps: [],
+    };
   }
 
   return {
@@ -649,7 +762,7 @@ export function startTemplateRun(
   const hasCustomSteps = Array.isArray(steps) && steps.length > 0;
   const resolvedSteps = hasCustomSteps
     ? steps
-    : flattenTemplateSteps(template, allTemplates);
+    : resolveTemplateSteps(flattenTemplateSteps(template, allTemplates));
   const sourceTemplate = { ...template, steps: resolvedSteps };
   const normalized = normalizeActivityTemplate(sourceTemplate);
   if (!normalized || !normalized.steps.length) {
@@ -955,9 +1068,19 @@ export function computeTemplateRunProgress(run) {
  */
 export function buildEntriesFromTemplate(
   template,
-  { date, startTime = '08:00', fallbackMins = 15, allTemplates = [] } = {}
+  {
+    date,
+    startTime = '08:00',
+    fallbackMins = 15,
+    allTemplates = [],
+    optionalGroupIds = [],
+    choiceSelections = {},
+  } = {}
 ) {
-  const flattened = flattenTemplateSteps(template, allTemplates);
+  const flattened = resolveTemplateSteps(
+    flattenTemplateSteps(template, allTemplates),
+    { optionalGroupIds, choiceSelections }
+  );
   const normalized = normalizeActivityTemplate(
     template ? { ...template, steps: flattened } : null
   );

@@ -1817,3 +1817,96 @@
     width: 100%;
   }
 }
+
+
+/* Optional and mutually exclusive steps inside reusable activity templates. */
+.template-step-inclusion-controls {
+  display: grid;
+  grid-template-columns: minmax(150px, .8fr) minmax(180px, 1.2fr);
+  gap: 8px 12px;
+  align-items: end;
+  margin-top: 9px;
+  padding: 9px 10px;
+  border: 1px solid var(--border, rgba(128, 128, 128, .2));
+  border-radius: 9px;
+  background: var(--surface-subtle, rgba(128, 128, 128, .04));
+}
+.template-step-inclusion-mode-field,
+.template-step-choice-group-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: .78rem;
+  color: var(--text-muted, inherit);
+}
+.template-step-inclusion-controls select,
+.template-step-inclusion-controls input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+}
+.template-step-inclusion-help {
+  grid-column: 1 / -1;
+  font-size: .75rem;
+}
+.template-start-selection-panel {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.template-start-selection-panel[hidden] {
+  display: none;
+}
+.template-start-selection-title {
+  margin: 4px 0 0;
+  font-size: .88rem;
+}
+.template-start-choice-card {
+  display: grid;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--border, rgba(128, 128, 128, .22));
+  border-radius: 10px;
+  background: var(--surface-subtle, rgba(128, 128, 128, .05));
+}
+.template-start-choice-options,
+.template-start-optional-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 7px;
+}
+.template-start-choice-option,
+.template-start-optional-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--border, rgba(128, 128, 128, .2));
+  border-radius: 8px;
+  background: var(--surface, transparent);
+  cursor: pointer;
+}
+.template-start-choice-option input,
+.template-start-optional-option input {
+  flex: 0 0 auto;
+}
+.template-start-step-mode {
+  max-width: 140px;
+  color: var(--text-muted, inherit);
+  font-size: .72rem;
+  text-align: right;
+}
+@media (max-width: 520px) {
+  .template-step-inclusion-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .template-start-choice-options,
+  .template-start-optional-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .template-start-step-mode {
+    max-width: 100px;
+    font-size: .67rem;
+  }
+}

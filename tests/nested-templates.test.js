@@ -7,6 +7,7 @@ import {
   flattenTemplateSteps,
   computeTemplateSummary,
   startTemplateRun,
+  resolveTemplateSteps,
   buildEntriesFromTemplate,
 } from '../src/state/template-actions.js';
 import { createStateManager } from '../src/core/state-manager.js';
@@ -127,6 +128,120 @@ describe('Nested Templates (gabarits dans des gabarits) domain logic', () => {
     const reimportedFull = reimported.activityTemplates.find(t => t.id === 'tpl-full');
     expect(reimportedFull.steps[0].type).toBe('template');
     expect(reimportedFull.steps[0].templateId).toBe('tpl-core');
+  });
+
+  it('resolves optional steps and mutually exclusive nested-template variants per run', () => {
+    const walk = normalizeActivityTemplate({
+      id: 'tpl-walk',
+      name: 'Trajet à pied',
+      steps: [
+        { id: 'walk-step', activity: 'Marcher', categoryId: 'transport', targetMins: 12 },
+      ],
+    }, CATEGORIES);
+    const car = normalizeActivityTemplate({
+      id: 'tpl-car',
+      name: 'Trajet en voiture',
+      steps: [
+        { id: 'car-step', activity: 'Conduire', categoryId: 'transport', targetMins: 8 },
+        { id: 'park-step', activity: 'Se garer', categoryId: 'transport', targetMins: 3 },
+      ],
+    }, CATEGORIES);
+
+    const saved = saveActivityTemplate([walk, car], {
+      id: 'tpl-mosque',
+      name: 'Aller à la mosquée',
+      steps: [
+        {
+          id: 'walk-option',
+          type: 'template',
+          templateId: 'tpl-walk',
+          activity: 'Trajet à pied',
+          inclusionMode: 'choice',
+          choiceGroup: 'Mode de trajet',
+        },
+        {
+          id: 'car-option',
+          type: 'template',
+          templateId: 'tpl-car',
+          activity: 'Trajet en voiture',
+          inclusionMode: 'choice',
+          choiceGroup: 'Mode de trajet',
+        },
+        {
+          id: 'priere-option',
+          activity: 'Prière',
+          categoryId: 'autre',
+          targetMins: 20,
+          inclusionMode: 'optional',
+        },
+      ],
+    }, CATEGORIES);
+    const parent = saved.template;
+    const allTemplates = saved.templates;
+    const flattened = flattenTemplateSteps(parent, allTemplates);
+
+    expect(flattened.map(step => step.activity)).toEqual([
+      'Marcher',
+      'Conduire',
+      'Se garer',
+      'Prière',
+    ]);
+    expect(flattened[0]).toMatchObject({
+      choiceGroup: 'Mode de trajet',
+      choiceOptionId: 'walk-option',
+      choiceOptionLabel: 'Trajet à pied',
+    });
+    expect(flattened[3]).toMatchObject({
+      optionalGroupId: 'priere-option',
+      optionalLabel: 'Prière',
+    });
+
+    const defaultSteps = resolveTemplateSteps(flattened);
+    expect(defaultSteps.map(step => step.activity)).toEqual(['Marcher']);
+
+    const carAndPrayer = resolveTemplateSteps(flattened, {
+      choiceSelections: { 'mode de trajet': 'car-option' },
+      optionalGroupIds: ['priere-option'],
+    });
+    expect(carAndPrayer.map(step => step.activity)).toEqual(['Conduire', 'Se garer', 'Prière']);
+
+    const started = startTemplateRun(parent, {
+      allTemplates,
+      steps: carAndPrayer,
+    });
+    expect(started.run.steps.map(step => step.activity)).toEqual(['Conduire', 'Se garer', 'Prière']);
+    expect(started.firstStep.activity).toBe('Conduire');
+
+    const manualEntries = buildEntriesFromTemplate(parent, {
+      allTemplates,
+      date: '2026-12-19',
+      startTime: '08:00',
+      choiceSelections: { 'mode de trajet': 'car-option' },
+      optionalGroupIds: ['priere-option'],
+    });
+    expect(manualEntries.map(entry => entry.activity)).toEqual(['Conduire', 'Se garer', 'Prière']);
+
+    const defaultEntries = buildEntriesFromTemplate(parent, {
+      allTemplates,
+      date: '2026-12-19',
+      startTime: '08:00',
+    });
+    expect(defaultEntries.map(entry => entry.activity)).toEqual(['Marcher']);
+  });
+
+  it('requires at least two named options in an alternative group', () => {
+    expect(() => saveActivityTemplate([], {
+      name: 'Choix incomplet',
+      steps: [
+        {
+          id: 'one-option',
+          activity: 'À pied',
+          categoryId: 'transport',
+          inclusionMode: 'choice',
+          choiceGroup: 'Mode de trajet',
+        },
+      ],
+    }, CATEGORIES)).toThrow(/au moins deux options/i);
   });
 
   it('prevents creating a template whose nested reference no longer exists', () => {

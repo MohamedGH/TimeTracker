@@ -43,8 +43,85 @@ function createDraftStep(overrides = {}) {
     activity: '',
     categoryId: null,
     targetMins: null,
+    inclusionMode: 'required',
+    choiceGroup: '',
     ...overrides,
   };
+}
+
+function createStepInclusionControls(step, idx, onChange = () => {}) {
+  const wrapper = el('div', 'template-step-inclusion-controls');
+  const modeLabel = el('label', 'template-step-inclusion-mode-field', 'Utilisation');
+  const modeSelect = document.createElement('select');
+  modeSelect.dataset.templateStepInclusion = String(idx);
+  modeSelect.setAttribute('aria-label', `Mode d’utilisation pour l’étape ${idx + 1}`);
+
+  for (const [value, label] of [
+    ['required', 'Toujours incluse'],
+    ['optional', 'Facultative'],
+    ['choice', 'Variante (choix exclusif)'],
+  ]) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    modeSelect.appendChild(option);
+  }
+  modeSelect.value = step.inclusionMode || 'required';
+  modeSelect.onchange = () => {
+    step.inclusionMode = modeSelect.value;
+    if (step.inclusionMode !== 'choice') step.choiceGroup = '';
+    onChange();
+  };
+  modeLabel.appendChild(modeSelect);
+  wrapper.appendChild(modeLabel);
+
+  if (step.inclusionMode === 'choice') {
+    const groupLabel = el('label', 'template-step-choice-group-field', 'Groupe de variantes');
+    const groupInput = document.createElement('input');
+    groupInput.type = 'text';
+    groupInput.placeholder = 'Ex. Mode de trajet';
+    groupInput.value = step.choiceGroup || '';
+    groupInput.dataset.templateStepChoiceGroup = String(idx);
+    groupInput.setAttribute('aria-label', `Groupe de variantes pour l’étape ${idx + 1}`);
+    groupInput.oninput = () => {
+      step.choiceGroup = groupInput.value;
+    };
+    groupLabel.appendChild(groupInput);
+    wrapper.appendChild(groupLabel);
+    wrapper.appendChild(el('span', 'muted template-step-inclusion-help', 'Donnez exactement le même groupe aux options qui s’excluent mutuellement.'));
+  } else if (step.inclusionMode === 'optional') {
+    wrapper.appendChild(el('span', 'muted template-step-inclusion-help', 'Cette étape sera proposée au lancement et pourra être ignorée.'));
+  }
+  return wrapper;
+}
+
+function formatTemplateStepsPreview(steps = []) {
+  const list = Array.isArray(steps) ? steps : [];
+  const tokens = [];
+  const seenChoices = new Set();
+  const seenOptional = new Set();
+
+  for (const step of list) {
+    if (step.choiceGroup && step.choiceOptionId) {
+      const key = String(step.choiceGroup).trim().toLowerCase();
+      if (seenChoices.has(key)) continue;
+      seenChoices.add(key);
+      const labels = [...new Set(list
+        .filter(item => String(item.choiceGroup || '').trim().toLowerCase() === key)
+        .map(item => item.choiceOptionLabel || item.activity)
+        .filter(Boolean))];
+      tokens.push(`${step.choiceGroup} : ${labels.join(' / ')}`);
+      continue;
+    }
+    if (step.optionalGroupId) {
+      if (seenOptional.has(step.optionalGroupId)) continue;
+      seenOptional.add(step.optionalGroupId);
+      tokens.push(`[Facultatif] ${step.optionalLabel || step.activity}`);
+      continue;
+    }
+    tokens.push(step.activity);
+  }
+  return tokens.join(' → ');
 }
 
 function collectQuickActivityPicks({ activities = [], entries = [] } = {}) {
@@ -114,6 +191,8 @@ export function renderTemplateEditorModal({
         activity: step.activity,
         categoryId: step.categoryId ?? null,
         targetMins: step.targetMins ?? null,
+        inclusionMode: step.inclusionMode || 'required',
+        choiceGroup: step.choiceGroup || '',
       }))
     : [
         createDraftStep({ categoryId: safeCategories[0]?.id || null }),
@@ -149,7 +228,7 @@ export function renderTemplateEditorModal({
     const desc = el(
       'p',
       'muted template-modal-desc',
-      'Enchaînez plusieurs activités ou chronos dans l’ordre (ex : Mosquée trajet → Mosquée prière → Doha).'
+      'Créez un gabarit principal composé d’activités ou de sous-gabarits. Chaque étape peut être obligatoire, facultative ou une variante à choisir au lancement.'
     );
     body.appendChild(desc);
 
@@ -346,6 +425,7 @@ export function renderTemplateEditorModal({
         } else if (!subTpl) {
           row.appendChild(el('div', 'template-subtemplate-preview muted', 'Gabarit introuvable'));
         }
+        row.appendChild(createStepInclusionControls(step, idx, renderBody));
         stepsList.appendChild(row);
         return;
       }
@@ -428,7 +508,7 @@ export function renderTemplateEditorModal({
       minsWrap.append(minsInput, el('span', 'template-step-mins-unit', 'min'));
 
       bottomBar.append(catSelect, minsWrap);
-      row.append(topBar, bottomBar);
+      row.append(topBar, bottomBar, createStepInclusionControls(step, idx, renderBody));
       stepsList.appendChild(row);
     });
 
@@ -462,12 +542,13 @@ export function renderTemplateEditorModal({
 
     const previewLine = el('div', 'template-draft-preview');
     function updatePreviewLine() {
-      const flatNames = flattenTemplateSteps(
+      const flatSteps = flattenTemplateSteps(
         { id: draft.id || '__draft__', name: draft.name || 'Brouillon', steps: draft.steps },
         existingTemplates
-      ).map(s => s.activity);
-      previewLine.textContent = flatNames.length
-        ? `Suite : ${flatNames.join(' → ')}`
+      );
+      const preview = formatTemplateStepsPreview(flatSteps);
+      previewLine.textContent = preview
+        ? `Suite : ${preview}`
         : 'Saisissez vos étapes pour prévisualiser l’enchaînement.';
     }
     updatePreviewLine();
