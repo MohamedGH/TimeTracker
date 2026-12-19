@@ -304,12 +304,12 @@ export function shiftActiveTimerStart(timer, deltaSecs = 0, nowTs = Date.now()) 
 
 export function setActiveTimerStartTime(timer, hhmm, nowTs = Date.now()) {
   if (!timer || !Number.isFinite(Number(timer.startTs))) return null;
-  const match = String(hhmm || '').trim().match(/^([01]\\d|2[0-3]):([0-5]\\d)$/);
+  const match = String(hhmm || '').trim().match(/^([01]\d|2[0-3]):([0-5]\d)$/);
   if (!match) return null;
 
   const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
   const rawDate = String(timer.date || formatLocalDateAndClock(timer.startTs).date);
-  const dateMatch = rawDate.match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+  const dateMatch = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!dateMatch) return null;
 
   const [, yearText, monthText, dayText] = dateMatch;
