@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   createDelayedStartFields,
   shiftActiveTimerStart,
+  setActiveTimerStartTime,
   formatDelayLabel,
   createActiveTimer,
 } from '../src/core/timer.js';
@@ -47,6 +48,26 @@ describe('Timer delay and start-time adjustment domain helpers', () => {
     const crossMidnight = createDelayedStartFields({ nowTs: justAfterMidnight, delaySecs: 600 });
     expect(crossMidnight.date).toBe('2026-11-27');
     expect(crossMidnight.startTime).toBe('23:52');
+  });
+
+  it('sets the exact start clock and clamps a future start to the effective current time', () => {
+    const nowTs = new Date(2026, 10, 28, 14, 20, 45).getTime();
+    const timer = createActiveTimer({
+      activity: 'Deep Work',
+      categoryId: 'travail',
+      startTs: nowTs - 120_000,
+      startTime: '14:18',
+      date: '2026-11-28',
+    });
+
+    const exact = setActiveTimerStartTime(timer, '13:45', nowTs);
+    expect(exact.startTs).toBe(new Date(2026, 10, 28, 13, 45, 0).getTime());
+    expect(exact.date).toBe('2026-11-28');
+    expect(exact.startTime).toBe('13:45');
+
+    const future = setActiveTimerStartTime(timer, '15:00', nowTs);
+    expect(future.startTs).toBe(nowTs);
+    expect(future.startTime).toBe('14:20');
   });
 
   it('shifts active timer start backwards and caps forward shifts at nowTs', () => {
@@ -224,6 +245,24 @@ describe('UI integration: cancel timer, shared delay shortcuts, and dashboard/en
 
     expect(uiStateRef.activeTimer.activity).toBe('Lecture tech');
     expect(beforeLaunch - uiStateRef.activeTimer.startTs).toBeGreaterThanOrEqual(55_000);
+
+    // Exact start and end controls are available as soon as the chrono is launched.
+    const startAdjustment = root.querySelector('[data-timer-adjustment="start"]');
+    const endAdjustment = root.querySelector('[data-timer-adjustment="end"]');
+    const exactStartInput = root.querySelector('[data-behavior-target="timer-start-time-input"]');
+    const exactEndInput = root.querySelector('[data-behavior-target="timer-end-time-input"]');
+    expect(startAdjustment).toBeTruthy();
+    expect(endAdjustment).toBeTruthy();
+    expect(exactStartInput?.value).toBe(uiStateRef.activeTimer.startTime);
+    expect(exactEndInput).toBeTruthy();
+    expect(startAdjustment.textContent).toContain('Heure exacte');
+    expect(endAdjustment.textContent).toContain('Heure exacte');
+
+    exactStartInput.value = '00:00';
+    exactStartInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(uiStateRef.activeTimer.startTime).toBe('00:00');
+    });
 
     // Adjust running timer start backwards by -1 min
     const prevStartTs = uiStateRef.activeTimer.startTs;

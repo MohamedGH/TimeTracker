@@ -10732,24 +10732,144 @@ html.is-keyboard-open .activity-suggestions,
   margin-top: 6px;
 }
 
-.timer-end-time-input {
-  height: 30px;
-  padding: 2px 6px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--paper-card);
-  color: var(--ink);
-  font-family: 'JetBrains Mono', monospace;
-  font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
-  width: auto;
-  min-width: 74px;
+.timer-adjust-exact-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   flex-shrink: 0;
 }
 
+.timer-adjust-exact-label {
+  color: var(--ink-soft);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.timer-start-time-input,
+.timer-end-time-input {
+  height: 32px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--paper-card);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  width: auto;
+  min-width: 82px;
+  flex-shrink: 0;
+}
+
+.timer-start-time-input:focus,
 .timer-end-time-input:focus {
   outline: 2px solid var(--moss);
   outline-offset: 1px;
+}
+
+@media (max-width: 640px) {
+  .timer-adjust-row,
+  .app-shell--mobile .timer-adjust-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: stretch;
+    justify-content: stretch;
+    gap: 7px;
+    padding: 10px;
+    margin: 8px 0;
+    border: 1px solid var(--line-subtle);
+    border-radius: 12px;
+    background: var(--paper-card);
+    overflow: visible;
+  }
+
+  .timer-adjust-label {
+    grid-column: 1 / -1;
+    margin: 0 0 2px;
+    font-size: 12px;
+  }
+
+  .timer-adjust-btn {
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    padding: 6px 3px;
+    font-size: 12px;
+  }
+
+  .timer-adjust-exact-field {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(100px, 42%);
+    align-items: center;
+    gap: 10px;
+    padding-top: 7px;
+    border-top: 1px solid var(--line-subtle);
+  }
+
+  .timer-adjust-exact-label {
+    font-size: 12px;
+  }
+
+  .timer-start-time-input,
+  .timer-end-time-input {
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    padding: 6px 9px;
+    font-size: 14px;
+  }
+}
+
+.app-shell--mobile .timer-adjust-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 7px;
+  padding: 10px;
+  margin: 8px 0;
+  border: 1px solid var(--line-subtle);
+  border-radius: 12px;
+  background: var(--paper-card);
+  overflow: visible;
+}
+
+.app-shell--mobile .timer-adjust-label,
+.app-shell--mobile .timer-adjust-exact-field {
+  grid-column: 1 / -1;
+}
+
+.app-shell--mobile .timer-adjust-label {
+  margin: 0 0 2px;
+  font-size: 12px;
+}
+
+.app-shell--mobile .timer-adjust-btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 3px;
+  font-size: 12px;
+}
+
+.app-shell--mobile .timer-adjust-exact-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 42%);
+  align-items: center;
+  gap: 10px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.app-shell--mobile .timer-start-time-input,
+.app-shell--mobile .timer-end-time-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 9px;
+  font-size: 14px;
 }
 
 /* ── Agenda & Gantt paused state & pause intervals ───────────────────────── */

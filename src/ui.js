@@ -53,6 +53,7 @@ import {
   createActiveTimer,
   createDelayedStartFields,
   shiftActiveTimerStart,
+  setActiveTimerStartTime,
   shiftActiveTimerEnd,
   setActiveTimerEndTime,
   resolveAdjustedTimerEnd,
@@ -5701,7 +5702,8 @@ export function createUI({
 
     const shiftRow = node('div', 'timer-adjust-row');
     shiftRow.dataset.timerAdjustRow = 'true';
-    const shiftTitle = node('span', 'timer-adjust-label', 'Ajuster le début :');
+    shiftRow.dataset.timerAdjustment = 'start';
+    const shiftTitle = node('span', 'timer-adjust-label', 'Changer le début :');
     shiftRow.appendChild(shiftTitle);
     const currentElapsed = elapsedSeconds(t, nowTsForView);
     for (const shiftOpt of [
@@ -5723,9 +5725,25 @@ export function createUI({
       shiftRow.appendChild(sBtn);
     }
 
+    const startExactField = node('label', 'timer-adjust-exact-field');
+    startExactField.appendChild(node('span', 'timer-adjust-exact-label', 'Heure exacte'));
+    const startTimeInput = document.createElement('input');
+    startTimeInput.type = 'time';
+    startTimeInput.className = 'timer-start-time-input';
+    startTimeInput.value = t.startTime;
+    startTimeInput.dataset.behaviorTarget = 'timer-start-time-input';
+    startTimeInput.setAttribute('aria-label', 'Heure de début exacte');
+    attachTooltip(startTimeInput, 'timer.adjustStart');
+    startTimeInput.onchange = () => {
+      if (startTimeInput.value) adjustActiveTimerStartClock(startTimeInput.value);
+    };
+    startExactField.appendChild(startTimeInput);
+    shiftRow.appendChild(startExactField);
+
     const endShiftRow = node('div', 'timer-adjust-row timer-end-adjust-row');
     endShiftRow.dataset.timerEndAdjustRow = 'true';
-    endShiftRow.appendChild(node('span', 'timer-adjust-label', 'Ajuster la fin :'));
+    endShiftRow.dataset.timerAdjustment = 'end';
+    endShiftRow.appendChild(node('span', 'timer-adjust-label', 'Changer la fin :'));
     for (const endOpt of [
       { secs: -300, label: '-5 min' },
       { secs: -60, label: '-1 min' },
@@ -5761,13 +5779,16 @@ export function createUI({
     endTimeInput.value = adjustedEndInfo.endTime;
     endTimeInput.dataset.behaviorTarget = 'timer-end-time-input';
     endTimeInput.setAttribute('aria-label', 'Heure de fin exacte');
+    const endExactField = node('label', 'timer-adjust-exact-field');
+    endExactField.appendChild(node('span', 'timer-adjust-exact-label', 'Heure exacte'));
     attachTooltip(shiftRow, 'timer.adjustStart');
     attachTooltip(endShiftRow, 'timer.adjustEnd');
     attachTooltip(endTimeInput, 'timer.adjustEnd');
     endTimeInput.onchange = () => {
       if (endTimeInput.value) adjustActiveTimerEndClock(endTimeInput.value);
     };
-    endShiftRow.appendChild(endTimeInput);
+    endExactField.appendChild(endTimeInput);
+    endShiftRow.appendChild(endExactField);
 
     const hasStartLoc = Boolean(t.startLocation || t.location);
     let geoRow = null;
@@ -5785,7 +5806,7 @@ export function createUI({
       geoRow.append(geoStatusEl, geoActionBtn);
     }
 
-    box.append(metaRow, clockNode, startMetaEl);
+    box.append(metaRow, clockNode, startMetaEl, shiftRow, endShiftRow);
 
     const activeTokens = renderEntryMetaTokens({
       entry: t,
@@ -5798,8 +5819,6 @@ export function createUI({
       }),
     });
     if (activeTokens) box.appendChild(activeTokens);
-
-    box.append(shiftRow, endShiftRow);
 
     const quickAttachBar = node('div', 'timer-quick-attach-bar');
     const toggleAttachBtn = button(
@@ -16987,6 +17006,25 @@ export function createUI({
     const nowTs = Date.now();
     const shifted = shiftActiveTimerStart(state.activeTimer, deltaSecs, nowTs);
     if (!shifted) return false;
+    recordUndoCheckpoint(`Ajustement début « ${state.activeTimer.activity} »`);
+    state.activeTimer = shifted;
+    state.timerUpdatedAt = nowTs;
+    const saved = await persistSafelyForAction('timer');
+    if (!saved) return false;
+    pushActiveTimerToNative(state.activeTimer, nowTs).catch(() => {});
+    errorManager.notifyInfo(`Début ajusté à ${shifted.startTime} (${clock(elapsedSeconds(shifted, nowTs))}).`);
+    rerender();
+    return true;
+  }
+
+  async function adjustActiveTimerStartClock(hhmm) {
+    if (!state.activeTimer) return false;
+    const nowTs = Date.now();
+    const shifted = setActiveTimerStartTime(state.activeTimer, hhmm, nowTs);
+    if (!shifted) {
+      errorManager.handleError(new Error('Heure de début invalide.'), 'timer');
+      return false;
+    }
     recordUndoCheckpoint(`Ajustement début « ${state.activeTimer.activity} »`);
     state.activeTimer = shifted;
     state.timerUpdatedAt = nowTs;
