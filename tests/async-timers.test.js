@@ -395,6 +395,44 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
 });
 
 
+describe('master activity tutorial', () => {
+  beforeEach(async () => {
+    await clearAllData();
+    document.body.innerHTML = '';
+  });
+
+  it('opens the guided tutorial and navigates through all five steps', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const app = await createAppState();
+    const ui = createUI({
+      root,
+      ...app,
+      authClient: { isConfigured: () => false, signOut: async () => {} },
+    });
+
+    root.querySelector('[data-behavior-target="master-activity-tutorial-open"]').click();
+    expect(root.querySelector('[data-master-activity-tutorial="true"]')?.textContent)
+      .toContain('1. Démarrer l’activité principale');
+    expect(root.querySelector('[data-behavior-target="master-activity-tutorial-previous"]').disabled).toBe(true);
+
+    const next = () => root.querySelector('[data-behavior-target="master-activity-tutorial-next"]').click();
+    next();
+    expect(root.querySelector('[data-master-activity-tutorial="true"]')?.textContent).toContain('2. Ajouter une sous-activité');
+    next();
+    expect(root.querySelector('[data-master-activity-tutorial="true"]')?.textContent).toContain('Les deux chronomètres avancent en même temps');
+    next();
+    expect(root.querySelector('[data-master-activity-tutorial="true"]')?.textContent).toContain('Terminer une sous-activité');
+    next();
+    expect(root.querySelector('[data-master-activity-tutorial="true"]')?.textContent).toContain('Terminer l’activité principale');
+    next();
+    expect(root.querySelector('[data-master-activity-tutorial="true"]')).toBeNull();
+
+    ui.destroy();
+    root.remove();
+  });
+});
+
 describe('master activity and linked subactivity timers', () => {
   it('keeps the master timer independent while a linked subactivity is timed and saved', () => {
     const masterStart = 1_800_000_000_000;
