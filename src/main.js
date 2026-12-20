@@ -8,6 +8,7 @@ import { initBehaviorTracking } from './core/behavior/index.js';
 import { registerAppServiceWorker } from './core/mobile/index.js';
 import { installMapsQuotaListener } from './core/geo/index.js';
 import { mountWorkflowRunFooter } from './core/build-info.js';
+import { mountTutorialCentre } from './core/tutorials.js';
 
 installMapsQuotaListener();
 
@@ -15,6 +16,7 @@ async function bootstrap() {
   const root = document.getElementById('app');
   if (!root) throw new Error('Conteneur #app introuvable.');
   mountWorkflowRunFooter({ runNumber: import.meta.env.VITE_GITHUB_RUN_NUMBER });
+  mountTutorialCentre();
   try {
     registerAppServiceWorker({
       importer: () => import('virtual:pwa-register'),
