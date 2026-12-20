@@ -62,6 +62,8 @@ export function createTimeEntry({
   isAsync,
   parallelWith,
   parallelEntryId,
+  parentTimerId,
+  parentActivity,
   appUsage,
   entryKind,
   provenance,
@@ -123,6 +125,12 @@ export function createTimeEntry({
   const resolvedParallelEntryId = resolvedIsAsync && typeof parallelEntryId === 'string'
     ? parallelEntryId.trim()
     : '';
+  const resolvedParentTimerId = resolvedIsAsync && typeof parentTimerId === 'string'
+    ? parentTimerId.trim()
+    : '';
+  const resolvedParentActivity = resolvedIsAsync && typeof parentActivity === 'string'
+    ? parentActivity.trim()
+    : '';
   const isObservation = isAppObservationEntry({ appUsage, entryKind, provenance });
   const resolvedKind = entryKind === ENTRY_KINDS.APP_OBSERVATION || entryKind === ENTRY_KINDS.PRIMARY
     ? entryKind
@@ -158,6 +166,8 @@ export function createTimeEntry({
     ...(resolvedIsAsync ? { isAsync: true } : {}),
     ...(resolvedParallelWith ? { parallelWith: resolvedParallelWith } : {}),
     ...(resolvedParallelEntryId ? { parallelEntryId: resolvedParallelEntryId } : {}),
+    ...(resolvedParentTimerId ? { parentTimerId: resolvedParentTimerId } : {}),
+    ...(resolvedParentActivity ? { parentActivity: resolvedParentActivity } : {}),
     ...(appUsage === true ? { appUsage: true } : {}),
     ...(resolvedKind ? { entryKind: resolvedKind } : {}),
     ...(resolvedProvenance ? { provenance: resolvedProvenance } : {}),
@@ -208,6 +218,8 @@ export function isTimeEntry(value) {
     (value.isAsync === undefined || typeof value.isAsync === 'boolean') &&
     (value.parallelWith === undefined || value.parallelWith === null || typeof value.parallelWith === 'string') &&
     (value.parallelEntryId === undefined || value.parallelEntryId === null || typeof value.parallelEntryId === 'string') &&
+    (value.parentTimerId === undefined || value.parentTimerId === null || typeof value.parentTimerId === 'string') &&
+    (value.parentActivity === undefined || value.parentActivity === null || typeof value.parentActivity === 'string') &&
     (value.appUsage === undefined || typeof value.appUsage === 'boolean') &&
     (value.entryKind === undefined || value.entryKind === ENTRY_KINDS.PRIMARY || value.entryKind === ENTRY_KINDS.APP_OBSERVATION) &&
     (value.provenance === undefined || value.provenance === null || (typeof value.provenance === 'object' && !Array.isArray(value.provenance))) &&

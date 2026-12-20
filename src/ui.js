@@ -7338,6 +7338,48 @@ export function createUI({
         datalist.appendChild(opt);
       }
 
+      if (templateMatches.length) {
+        resultsList.appendChild(node(
+          'span',
+          'muted activity-search-chips-label activity-search-template-section-label',
+          trimmed ? 'Gabarits correspondants :' : 'Gabarits disponibles :'
+        ));
+      }
+      for (const template of templateMatches.slice(0, 8)) {
+        const row = node('div', 'activity-search-result-row activity-search-template-result');
+        row.dataset.activityTemplateSearchResult = template.templateId;
+        const main = node('div', 'activity-search-result-main');
+        const titleRow = node('div', 'activity-search-result-title-row');
+        const dot = node('span', 'activity-search-result-dot');
+        dot.style.backgroundColor = template.color;
+        titleRow.append(dot, node('strong', 'activity-search-result-name', template.name));
+        const meta = [
+          'Gabarit réutilisable',
+          `${template.stepCount} étape${template.stepCount > 1 ? 's' : ''}`,
+          ...template.categoryPaths.slice(0, 2),
+        ];
+        if (template.totalTargetMins > 0) meta.push(`~${formatDuration(template.totalTargetMins)}`);
+        if (template.useCount > 0) meta.push(`${template.useCount} lancement${template.useCount > 1 ? 's' : ''}`);
+        main.append(titleRow, node('div', 'activity-search-result-meta', meta.join(' · ')));
+        if (template.choiceGroupCount || template.optionalGroupCount) {
+          const options = [];
+          if (template.choiceGroupCount) options.push(`${template.choiceGroupCount} choix de variantes`);
+          if (template.optionalGroupCount) options.push(`${template.optionalGroupCount} option${template.optionalGroupCount > 1 ? 's' : ''} facultative${template.optionalGroupCount > 1 ? 's' : ''}`);
+          main.appendChild(node('div', 'entry-meta activity-search-template-options', options.join(' · ')));
+        }
+        const actions = node('div', 'activity-search-row-actions');
+        const launchTemplateBtn = button(
+          '▶ Configurer / lancer',
+          'small primary activity-search-template-launch-btn',
+          'search-launch-template'
+        );
+        launchTemplateBtn.setAttribute('aria-label', `Configurer et lancer le gabarit ${template.name}`);
+        launchTemplateBtn.onclick = () => openTemplateStartModal(template.templateId);
+        actions.appendChild(launchTemplateBtn);
+        row.append(main, actions);
+        resultsList.appendChild(row);
+      }
+
       if (!trimmed) {
         const quickMatches = allFiltered.slice(0, 10);
         if (!quickMatches.length) {
@@ -7461,41 +7503,6 @@ export function createUI({
           btnCluster.append(launchBtn, asyncBtn);
         }
         row.append(main, btnCluster);
-        resultsList.appendChild(row);
-      }
-
-      for (const template of templateMatches.slice(0, 8)) {
-        const row = node('div', 'activity-search-result-row activity-search-template-result');
-        row.dataset.activityTemplateSearchResult = template.templateId;
-        const main = node('div', 'activity-search-result-main');
-        const titleRow = node('div', 'activity-search-result-title-row');
-        const dot = node('span', 'activity-search-result-dot');
-        dot.style.backgroundColor = template.color;
-        titleRow.append(dot, node('strong', 'activity-search-result-name', template.name));
-        const meta = [
-          'Gabarit réutilisable',
-          `${template.stepCount} étape${template.stepCount > 1 ? 's' : ''}`,
-          ...template.categoryPaths.slice(0, 2),
-        ];
-        if (template.totalTargetMins > 0) meta.push(`~${formatDuration(template.totalTargetMins)}`);
-        if (template.useCount > 0) meta.push(`${template.useCount} lancement${template.useCount > 1 ? 's' : ''}`);
-        main.append(titleRow, node('div', 'activity-search-result-meta', meta.join(' · ')));
-        if (template.choiceGroupCount || template.optionalGroupCount) {
-          const options = [];
-          if (template.choiceGroupCount) options.push(`${template.choiceGroupCount} choix de variantes`);
-          if (template.optionalGroupCount) options.push(`${template.optionalGroupCount} option${template.optionalGroupCount > 1 ? 's' : ''} facultative${template.optionalGroupCount > 1 ? 's' : ''}`);
-          main.appendChild(node('div', 'entry-meta activity-search-template-options', options.join(' · ')));
-        }
-        const actions = node('div', 'activity-search-row-actions');
-        const launchTemplateBtn = button(
-          '▶ Configurer / lancer',
-          'small primary activity-search-template-launch-btn',
-          'search-launch-template'
-        );
-        launchTemplateBtn.setAttribute('aria-label', `Configurer et lancer le gabarit ${template.name}`);
-        launchTemplateBtn.onclick = () => openTemplateStartModal(template.templateId);
-        actions.appendChild(launchTemplateBtn);
-        row.append(main, actions);
         resultsList.appendChild(row);
       }
 

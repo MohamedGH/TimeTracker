@@ -384,10 +384,10 @@ describe('Chrono launcher unified search UI', () => {
     notice: null,
   });
 
-  function mountSearchUi() {
+  function mountSearchUi(overrides = {}) {
     const root = document.createElement('div');
     document.body.replaceChildren(root);
-    const state = baseState();
+    const state = { ...baseState(), ...overrides };
     const persist = vi.fn().mockResolvedValue(undefined);
     const ui = createUI({
       root,
@@ -397,6 +397,22 @@ describe('Chrono launcher unified search UI', () => {
     });
     return { root, state, ui };
   }
+
+  it('shows saved templates immediately in the chrono search even when no activity history exists', () => {
+    const { root, ui } = mountSearchUi({ entries: [], activities: [] });
+    try {
+      const searchCard = root.querySelector('[data-activity-chrono-search="true"]');
+      expect(searchCard.querySelector('.activity-search-template-section-label').textContent)
+        .toBe('Gabarits disponibles :');
+      const templateRow = searchCard.querySelector('[data-activity-template-search-result="tpl-mosque-search"]');
+      expect(templateRow).toBeTruthy();
+      expect(templateRow.textContent).toContain('Gabarit réutilisable');
+      expect(templateRow.querySelector('[data-behavior-target="search-launch-template"]')).toBeTruthy();
+    } finally {
+      ui.destroy();
+      root.remove();
+    }
+  });
 
   it('finds a reusable template from the chrono search and launches its selected first step', async () => {
     const { root, state, ui } = mountSearchUi();
