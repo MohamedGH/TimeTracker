@@ -418,12 +418,14 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
     });
     const masterId = app.state.activeTimer.id;
 
+    const masterSnapshot = structuredClone(app.state.activeTimer);
+    root.querySelector('[data-behavior-target="search-mode-parallel"]').click();
     const childSearch = root.querySelector('[data-behavior-target="activity-chrono-search"]');
     childSearch.value = 'Sous-activité trouvée';
     childSearch.dispatchEvent(new Event('input', { bubbles: true }));
-    const launchChild = root.querySelector('[data-behavior-target="search-launch-async"]');
+    const launchChild = root.querySelector('[data-behavior-target="search-launch-chrono"]');
     expect(launchChild).toBeTruthy();
-    expect(launchChild.textContent).toContain('Sous-activité');
+    expect(launchChild.textContent).toContain('Démarrer la sous-activité');
     launchChild.click();
 
     await vi.waitFor(() => {
@@ -432,6 +434,7 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
     });
     expect(app.state.activeTimer.id).toBe(masterId);
     expect(app.state.activeTimer.activity).toBe('Activité principale');
+    expect(app.state.activeTimer).toEqual(masterSnapshot);
     expect(app.state.activeAsyncTimers[0].parentTimerId).toBe(masterId);
     expect(app.state.activeAsyncTimers[0].parentActivity).toBe('Activité principale');
 
