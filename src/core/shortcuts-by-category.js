@@ -360,6 +360,10 @@ export function searchLaunchableActivities({
       name,
       activityId: act.id || null,
       categoryId,
+      parentId: act.parentId || null,
+      parentName: act.parentId
+        ? String(safeActivities.find(parent => parent?.id === act.parentId)?.label || safeActivities.find(parent => parent?.id === act.parentId)?.name || '').trim()
+        : '',
       count: 0,
       avgDurationMins: Number.isFinite(Number(act.avgDurationMins)) ? Number(act.avgDurationMins) : null,
       defaultTargetMins: Number.isFinite(parsedTarget) && parsedTarget > 0 ? Math.round(parsedTarget) : null,
