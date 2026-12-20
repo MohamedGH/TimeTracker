@@ -7235,13 +7235,6 @@ export function createUI({
     };
 
     const launchSearchParallel = (item, { createIfMissing = false } = {}) => {
-      if (item?.parentId) {
-        errorManager.notifyInfo(
-          `« ${item.name} » est une sous-activité de « ${item.parentName || 'son activité principale'} » : utilisez « Changer / gérer » pour la sélectionner.`,
-          5000
-        );
-        return;
-      }
       const targetCatId = item.categoryId || getDefaultCreateCategoryId();
       const chosenMins = normalizeTargetMins(minsInput.value) ?? normalizeTargetMins(item.defaultTargetMins);
       const preTags = [...draftSearchTags];
@@ -7504,26 +7497,32 @@ export function createUI({
         launchBtn.setAttribute('aria-label', `Démarrer le chronomètre pour ${item.name}`);
         launchBtn.onclick = () => launchSearchResult(item, { pauseCurrent: false });
 
+        const asyncBtn = button(
+          item.parentId ? '⏳ Sous-activité' : '⏳ Parallèle',
+          `small ${isParallelPrimary ? 'primary' : 'secondary'} activity-search-async-btn`,
+          'search-launch-async'
+        );
+        asyncBtn.title = item.parentId
+          ? `Lancer « ${item.name} » comme sous-activité sans arrêter le chrono principal`
+          : 'Lancer en tâche parallèle sans couper le chrono principal';
+        asyncBtn.setAttribute('aria-label', item.parentId
+          ? `Lancer la sous-activité ${item.name} en parallèle`
+          : `Lancer ${item.name} en parallèle`);
+        asyncBtn.onclick = () => launchSearchParallel(item);
+
         if (item.parentId) {
           launchBtn.textContent = '⇄ Changer / gérer';
           launchBtn.title = `Sélectionner cette sous-activité dans « ${item.parentName || 'son activité principale'} »`;
-          btnCluster.append(launchBtn);
-        } else {
-          const asyncBtn = button(
-            '⏳ Parallèle',
-            `small ${isParallelPrimary ? 'primary' : 'secondary'} activity-search-async-btn`,
-            'search-launch-async'
-          );
-          asyncBtn.title = 'Lancer en tâche parallèle sans couper le chrono principal';
-          asyncBtn.setAttribute('aria-label', `Lancer ${item.name} en parallèle`);
-          asyncBtn.onclick = () => launchSearchParallel(item);
-
           if (isParallelPrimary) {
-            btnCluster.prepend(asyncBtn);
-            btnCluster.append(launchBtn);
+            btnCluster.append(asyncBtn, launchBtn);
           } else {
             btnCluster.append(launchBtn, asyncBtn);
           }
+        } else if (isParallelPrimary) {
+          btnCluster.prepend(asyncBtn);
+          btnCluster.append(launchBtn);
+        } else {
+          btnCluster.append(launchBtn, asyncBtn);
         }
         row.append(main, btnCluster);
         resultsList.appendChild(row);
