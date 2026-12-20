@@ -12390,3 +12390,24 @@ html.is-keyboard-open .activity-suggestions,
     flex: 1 1 auto;
   }
 }
+
+
+/* Guided tutorial: master activity and linked subactivities */
+.master-activity-tutorial-trigger { flex-shrink: 0; }
+.master-activity-tutorial-overlay { z-index: 80; }
+.master-activity-tutorial { max-width: 620px; }
+.master-tutorial-progress { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 4px 0 8px; }
+.master-tutorial-progress-segment { height: 5px; border-radius: 999px; background: var(--line); }
+.master-tutorial-progress-segment.is-done { background: var(--brass-deep); }
+.master-tutorial-step-count { color: var(--ink-subtle); font-size: 12px; font-weight: 650; margin-bottom: 12px; }
+.master-tutorial-step-title { margin: 0 0 10px; font: 600 19px var(--font-display); color: var(--ink); }
+.master-tutorial-step-text { color: var(--ink-soft); line-height: 1.6; }
+.master-tutorial-example { white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; margin: 14px 0; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper-card); color: var(--ink); font: 600 13px/1.7 var(--font-mono); }
+.master-tutorial-detail { font-size: 13px; line-height: 1.5; }
+.master-tutorial-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 20px; }
+.master-tutorial-actions button { min-width: 120px; margin: 0; }
+@media (max-width: 520px) {
+  .master-activity-tutorial-overlay { align-items: flex-end; padding: 8px; }
+  .master-activity-tutorial { border-radius: 18px 18px 12px 12px; padding: 18px 16px; max-height: 88dvh; }
+  .master-tutorial-actions button { flex: 1; min-width: 0; }
+}
