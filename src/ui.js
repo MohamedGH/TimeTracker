@@ -198,6 +198,8 @@ import {
 } from './core/suggestion-quality.js';
 import {
   searchLaunchableActivities,
+  searchLaunchableTemplates,
+  searchMatchingCategories,
 } from './core/shortcuts-by-category.js';
 import { installCategorySelectors } from './category-selector.js';
 import {
@@ -7046,7 +7048,7 @@ export function createUI({
     searchInput.type = 'search';
     searchInput.className = 'activity-chrono-search-input';
     searchInput.value = activitySearchQuery;
-    searchInput.setAttribute('aria-label', 'Rechercher une activité pour lancer le chronomètre');
+    searchInput.setAttribute('aria-label', 'Rechercher une activité, un gabarit ou une catégorie pour lancer le chronomètre');
     searchInput.dataset.behaviorTarget = 'activity-chrono-search';
     attachTooltip(searchInput, 'search.input');
 
@@ -7165,6 +7167,10 @@ export function createUI({
     );
     cardBody.appendChild(searchMetaDetails);
 
+    const categoryResultsWrap = node('div', 'activity-search-category-results');
+    categoryResultsWrap.dataset.activitySearchCategoryResults = 'true';
+    cardBody.appendChild(categoryResultsWrap);
+
     const resultsList = node('div', 'activity-search-results');
     resultsList.dataset.activitySearchResults = 'true';
     cardBody.appendChild(resultsList);
@@ -7252,7 +7258,7 @@ export function createUI({
       } else if (searchLaunchMode === 'pause' && state.activeTimer) {
         searchInput.placeholder = `Activité pour mettre « ${state.activeTimer.activity} » en pause…`;
       } else {
-        searchInput.placeholder = 'Rechercher une activité (ex : Lecture, Prière, Sport…)';
+        searchInput.placeholder = 'Activité, gabarit ou catégorie (ex : Prière, Mosquée, Sport…)';
       }
     };
 
@@ -7263,6 +7269,7 @@ export function createUI({
       clearBtn.hidden = !trimmed;
       resultsList.replaceChildren();
       quickChipsWrap.replaceChildren();
+      categoryResultsWrap.replaceChildren();
       datalist.replaceChildren();
 
       const allFiltered = searchLaunchableActivities({
@@ -7274,6 +7281,41 @@ export function createUI({
         prioritizeAsync: searchLaunchMode === 'parallel',
         limit: 50,
       });
+      const templateMatches = searchLaunchMode === 'parallel'
+        ? []
+        : searchLaunchableTemplates({
+            query: trimmed,
+            templates: state.activityTemplates,
+            categories: state.categories,
+            allowedCategoryIds,
+            limit: 12,
+          });
+      const categoryMatches = trimmed
+        ? searchMatchingCategories({ query: trimmed, categories: state.categories, limit: 6 })
+        : [];
+
+      if (categoryMatches.length) {
+        categoryResultsWrap.appendChild(node('span', 'muted activity-search-chips-label', 'Catégories correspondantes :'));
+        const categoryChips = node('div', 'activity-search-category-chip-list');
+        for (const category of categoryMatches) {
+          const categoryBtn = button(
+            category.pathLabel,
+            'small secondary activity-search-category-chip',
+            'search-category-match'
+          );
+          categoryBtn.dataset.categoryId = category.id;
+          const dot = node('span', 'activity-search-result-dot');
+          dot.style.backgroundColor = category.color;
+          categoryBtn.prepend(dot);
+          categoryBtn.onclick = () => {
+            catFilterSelect.value = category.id;
+            searchCategoryFilter = category.id;
+            renderResults();
+          };
+          categoryChips.appendChild(categoryBtn);
+        }
+        categoryResultsWrap.appendChild(categoryChips);
+      }
 
       for (const item of allFiltered) {
         const opt = document.createElement('option');
@@ -7407,8 +7449,48 @@ export function createUI({
         resultsList.appendChild(row);
       }
 
+      for (const template of templateMatches.slice(0, 8)) {
+        const row = node('div', 'activity-search-result-row activity-search-template-result');
+        row.dataset.activityTemplateSearchResult = template.templateId;
+        const main = node('div', 'activity-search-result-main');
+        const titleRow = node('div', 'activity-search-result-title-row');
+        const dot = node('span', 'activity-search-result-dot');
+        dot.style.backgroundColor = template.color;
+        titleRow.append(dot, node('strong', 'activity-search-result-name', template.name));
+        const meta = [
+          'Gabarit réutilisable',
+          `${template.stepCount} étape${template.stepCount > 1 ? 's' : ''}`,
+          ...template.categoryPaths.slice(0, 2),
+        ];
+        if (template.totalTargetMins > 0) meta.push(`~${formatDuration(template.totalTargetMins)}`);
+        if (template.useCount > 0) meta.push(`${template.useCount} lancement${template.useCount > 1 ? 's' : ''}`);
+        main.append(titleRow, node('div', 'activity-search-result-meta', meta.join(' · ')));
+        if (template.choiceGroupCount || template.optionalGroupCount) {
+          const options = [];
+          if (template.choiceGroupCount) options.push(`${template.choiceGroupCount} choix de variantes`);
+          if (template.optionalGroupCount) options.push(`${template.optionalGroupCount} option${template.optionalGroupCount > 1 ? 's' : ''} facultative${template.optionalGroupCount > 1 ? 's' : ''}`);
+          main.appendChild(node('div', 'entry-meta activity-search-template-options', options.join(' · ')));
+        }
+        const actions = node('div', 'activity-search-row-actions');
+        const launchTemplateBtn = button(
+          '▶ Configurer / lancer',
+          'small primary activity-search-template-launch-btn',
+          'search-launch-template'
+        );
+        launchTemplateBtn.setAttribute('aria-label', `Configurer et lancer le gabarit ${template.name}`);
+        launchTemplateBtn.onclick = () => openTemplateStartModal(template.templateId);
+        actions.appendChild(launchTemplateBtn);
+        row.append(main, actions);
+        resultsList.appendChild(row);
+      }
+
       const hasExactMatch = matches.some(
         m => normalizeSearchText(m.name) === normalizeSearchText(trimmed)
+      ) || templateMatches.some(
+        item => normalizeSearchText(item.name) === normalizeSearchText(trimmed)
+      ) || categoryMatches.some(
+        category => normalizeSearchText(category.pathLabel) === normalizeSearchText(trimmed)
+          || normalizeSearchText(category.label) === normalizeSearchText(trimmed)
       );
       if (!hasExactMatch) {
         const createCatId = getDefaultCreateCategoryId();
@@ -7544,6 +7626,38 @@ export function createUI({
           prioritizeAsync: searchLaunchMode === 'parallel',
           limit: 1,
         });
+        const matchingTemplates = searchLaunchMode === 'parallel'
+          ? []
+          : searchLaunchableTemplates({
+              query: trimmed,
+              templates: state.activityTemplates,
+              categories: state.categories,
+              allowedCategoryIds: getAllowedCategoryIds(),
+              limit: 8,
+            });
+        const matchingCategories = searchMatchingCategories({
+          query: trimmed,
+          categories: state.categories,
+          limit: 6,
+        });
+        const exactTemplate = matchingTemplates.find(item =>
+          normalizeSearchText(item.name) === normalizeSearchText(trimmed)
+        );
+        if (searchLaunchMode !== 'parallel' && exactTemplate) {
+          openTemplateStartModal(exactTemplate.templateId);
+          return;
+        }
+        if (searchLaunchMode !== 'parallel' && !matches.length && matchingTemplates.length) {
+          openTemplateStartModal(matchingTemplates[0].templateId);
+          return;
+        }
+        if (searchLaunchMode !== 'parallel' && !matches.length && matchingCategories.length) {
+          const selectedCategory = matchingCategories[0];
+          catFilterSelect.value = selectedCategory.id;
+          searchCategoryFilter = selectedCategory.id;
+          renderResults();
+          return;
+        }
         if (searchLaunchMode === 'parallel') {
           if (matches.length > 0) {
             launchSearchParallel(matches[0]);

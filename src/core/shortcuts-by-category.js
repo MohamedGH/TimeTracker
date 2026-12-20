@@ -6,6 +6,7 @@
 import { formatCategoryPath, getAncestors, compareFrenchLabels } from './category-tree.js';
 import { getCategoryColor } from './category-palette.js';
 import { normalizeSearchText } from './ui-state.js';
+import { flattenTemplateSteps } from '../state/template-actions.js';
 import {
   getRecentActivities,
   getFrequentActivities,
@@ -466,4 +467,132 @@ export function searchLaunchableActivities({
     ))
     .slice(0, Math.max(1, limit))
     .map(({ _matchScore, ...item }) => item);
+}
+
+
+/**
+ * Searches reusable activity templates from the Chrono launcher.
+ * Matches the template name, its nested activity names, and every possible
+ * category path, including optional steps and mutually exclusive variants.
+ */
+export function searchLaunchableTemplates({
+  query = '',
+  templates = [],
+  categories = [],
+  allowedCategoryIds = null,
+  limit = 20,
+} = {}) {
+  const safeTemplates = Array.isArray(templates) ? templates : [];
+  const safeCategories = Array.isArray(categories) ? categories : [];
+  const categoryMap = new Map(safeCategories.map(category => [category.id, category]));
+  const allowedSet = allowedCategoryIds instanceof Set
+    ? allowedCategoryIds
+    : (Array.isArray(allowedCategoryIds) ? new Set(allowedCategoryIds) : null);
+  const cleanQuery = normalizeSearchText(query);
+  const results = [];
+
+  for (const template of safeTemplates) {
+    if (!template?.id || !String(template.name || '').trim()) continue;
+    const steps = flattenTemplateSteps(template, safeTemplates);
+    if (!steps.length) continue;
+
+    const stepCategories = steps
+      .filter(step => step.categoryId && categoryMap.has(step.categoryId))
+      .map(step => {
+        const category = categoryMap.get(step.categoryId);
+        return {
+          id: step.categoryId,
+          path: formatCategoryPath(safeCategories, step.categoryId) || category.label,
+        };
+      });
+    const categoryIds = [...new Set(stepCategories.map(item => item.id))];
+    if (allowedSet && !categoryIds.some(id => allowedSet.has(id))) continue;
+
+    const stepNames = steps.map(step => String(step.activity || '').trim()).filter(Boolean);
+    const categoryPaths = [...new Set(stepCategories.map(item => item.path))];
+    let matchScore = 0;
+
+    if (cleanQuery) {
+      const templateName = normalizeSearchText(template.name);
+      const normalizedSteps = stepNames.map(normalizeSearchText);
+      const normalizedPaths = categoryPaths.map(normalizeSearchText);
+      if (templateName === cleanQuery) matchScore = 8;
+      else if (templateName.startsWith(cleanQuery)) matchScore = 7;
+      else if (templateName.includes(cleanQuery)) matchScore = 6;
+      else if (normalizedSteps.some(name => name === cleanQuery)) matchScore = 5;
+      else if (normalizedSteps.some(name => name.startsWith(cleanQuery))) matchScore = 4;
+      else if (normalizedSteps.some(name => name.includes(cleanQuery))) matchScore = 3;
+      else if (normalizedPaths.some(path => path.includes(cleanQuery)) ) matchScore = 2;
+      else continue;
+    }
+
+    const uniqueChoices = new Set(steps.map(step => step.choiceGroup).filter(Boolean));
+    const optionalGroups = new Set(steps.map(step => step.optionalGroupId).filter(Boolean));
+    const totalTargetMins = steps.reduce((sum, step) => sum + (Number(step.targetMins) || 0), 0);
+    results.push({
+      kind: 'template',
+      templateId: template.id,
+      name: String(template.name).trim(),
+      stepCount: steps.length,
+      categoryIds,
+      categoryPaths,
+      stepNames,
+      choiceGroupCount: uniqueChoices.size,
+      optionalGroupCount: optionalGroups.size,
+      totalTargetMins,
+      useCount: Math.max(0, Number(template.useCount) || 0),
+      lastUsedAt: template.lastUsedAt || null,
+      color: categoryIds.length
+        ? getCategoryColor(categoryMap.get(categoryIds[0]) || categoryIds[0], safeCategories)
+        : '#8B93A1',
+      _matchScore: matchScore,
+    });
+  }
+
+  return results
+    .sort((a, b) => (
+      (cleanQuery ? b._matchScore - a._matchScore : 0)
+      || b.useCount - a.useCount
+      || compareFrenchLabels(a.name, b.name)
+    ))
+    .slice(0, Math.max(1, limit))
+    .map(({ _matchScore, ...item }) => item);
+}
+
+/**
+ * Finds selectable categories whose hierarchical path matches the Chrono search.
+ */
+export function searchMatchingCategories({
+  query = '',
+  categories = [],
+  limit = 8,
+} = {}) {
+  const cleanQuery = normalizeSearchText(query);
+  if (!cleanQuery) return [];
+  const safeCategories = Array.isArray(categories) ? categories : [];
+
+  return safeCategories
+    .map(category => {
+      const pathLabel = formatCategoryPath(safeCategories, category.id) || category.label || '';
+      const normalizedPath = normalizeSearchText(pathLabel);
+      const normalizedLabel = normalizeSearchText(category.label);
+      const matchScore = normalizedLabel === cleanQuery || normalizedPath === cleanQuery
+        ? 4
+        : normalizedLabel.startsWith(cleanQuery) || normalizedPath.startsWith(cleanQuery)
+          ? 3
+          : normalizedPath.includes(cleanQuery)
+            ? 2
+            : 0;
+      return {
+        id: category.id,
+        label: category.label,
+        pathLabel,
+        color: getCategoryColor(category, safeCategories),
+        matchScore,
+      };
+    })
+    .filter(category => category.matchScore > 0)
+    .sort((a, b) => b.matchScore - a.matchScore || compareFrenchLabels(a.pathLabel, b.pathLabel))
+    .slice(0, Math.max(1, limit))
+    .map(({ matchScore, ...category }) => category);
 }

@@ -1910,3 +1910,53 @@
     font-size: .67rem;
   }
 }
+
+
+/* Chrono search: template and category matches share the same search field. */
+.activity-search-category-results {
+  display: grid;
+  gap: 7px;
+  margin: 8px 0 10px;
+}
+.activity-search-category-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.activity-search-category-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.activity-search-category-chip .activity-search-result-dot {
+  flex: 0 0 8px;
+}
+.activity-search-template-result {
+  border-color: var(--accent-border, var(--border, rgba(128, 128, 128, .28)));
+}
+.activity-search-template-options {
+  font-size: .75rem;
+}
+@media (max-width: 480px) {
+  .activity-search-category-chip-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .activity-search-category-chip {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .activity-search-template-result {
+    align-items: stretch;
+  }
+  .activity-search-template-result .activity-search-row-actions {
+    width: 100%;
+  }
+  .activity-search-template-launch-btn {
+    width: 100%;
+    min-height: 42px;
+  }
+}

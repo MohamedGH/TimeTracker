@@ -3,6 +3,8 @@ import {
   collectCategoryShortcuts,
   filterShortcutGroups,
   searchLaunchableActivities,
+  searchLaunchableTemplates,
+  searchMatchingCategories,
   UNCATEGORIZED_SHORTCUT_KEY,
 } from '../src/core/shortcuts-by-category.js';
 import { createStateManager } from '../src/core/state-manager.js';
@@ -125,6 +127,58 @@ describe('shortcuts-by-category (pure functional module)', () => {
     });
     expect(res.totalShortcuts).toBe(4);
     expect(res.groups).toHaveLength(3); // Every category kept at least 1 shortcut
+  });
+});
+
+describe('Chrono search for templates and categories', () => {
+  const categories = [
+    { id: 'travel', label: 'Transport', color: '#8B93A1', parentId: null },
+    { id: 'personal', label: 'Personnel', color: '#5C7A5E', parentId: null },
+    { id: 'work', label: 'Travail', color: '#4A5A75', parentId: null },
+  ];
+
+  const templates = [
+    {
+      id: 'tpl-mosque',
+      name: 'Aller à la mosquée',
+      steps: [
+        { id: 'walk', activity: 'Trajet à pied', categoryId: 'travel', targetMins: 15 },
+        { id: 'pray', activity: 'Prière', categoryId: 'personal', targetMins: 20 },
+      ],
+      useCount: 3,
+    },
+  ];
+
+  it('finds templates by their name, nested activity name, or any of their categories', () => {
+    expect(searchLaunchableTemplates({ query: 'mosquee', templates, categories }))
+      .toMatchObject([{ templateId: 'tpl-mosque', name: 'Aller à la mosquée', stepCount: 2 }]);
+    expect(searchLaunchableTemplates({ query: 'pied', templates, categories })[0].templateId)
+      .toBe('tpl-mosque');
+    expect(searchLaunchableTemplates({ query: 'transport', templates, categories })[0].templateId)
+      .toBe('tpl-mosque');
+  });
+
+  it('keeps templates visible when one of their possible steps belongs to the selected category', () => {
+    expect(searchLaunchableTemplates({
+      query: '',
+      templates,
+      categories,
+      allowedCategoryIds: new Set(['travel']),
+    }).map(item => item.templateId)).toEqual(['tpl-mosque']);
+    expect(searchLaunchableTemplates({
+      query: '',
+      templates,
+      categories,
+      allowedCategoryIds: new Set(['work']),
+    })).toEqual([]);
+  });
+
+  it('suggests categories by accent-insensitive hierarchical path', () => {
+    const matches = searchMatchingCategories({ query: 'transp', categories });
+    expect(matches.map(item => item.id)).toEqual(['travel']);
+    expect(searchMatchingCategories({ query: 'TRAVAIL', categories })[0].pathLabel)
+      .toBe('Travail');
+    expect(searchMatchingCategories({ query: '', categories })).toEqual([]);
   });
 });
 
@@ -282,6 +336,109 @@ describe('stateManager shortcut category filter & UI integration', () => {
     expect(state.activeTimer.activity).toBe('Course');
     expect(state.activeTimer.categoryId).toBe('sport');
 
+    ui.destroy();
+    root.remove();
+  });
+});
+
+
+describe('Chrono launcher unified search UI', () => {
+  beforeEach(() => {
+    window.localStorage.setItem('time-analytics-consent', 'false');
+    window.location.hash = '#entry';
+  });
+
+  const baseState = () => ({
+    entries: [
+      { id: 'e1', activity: 'Course', categoryId: 'sport', date: '2026-12-19', start: '08:00', end: '08:30', mins: 30 },
+      { id: 'e2', activity: 'Révision', categoryId: 'etude', date: '2026-12-19', start: '09:00', end: '09:30', mins: 30 },
+    ],
+    activities: [
+      { id: 'a1', label: 'Course', categoryId: 'sport' },
+      { id: 'a2', label: 'Révision', categoryId: 'etude' },
+    ],
+    categories: DEFAULT_CATEGORIES.map(category => ({ ...category })),
+    activityTemplates: [{
+      id: 'tpl-mosque-search',
+      name: 'Aller à la mosquée',
+      steps: [
+        { id: 's1', activity: 'Trajet à pied', categoryId: 'transport', targetMins: 15 },
+        { id: 's2', activity: 'Prière', categoryId: 'autre', targetMins: 20 },
+      ],
+      useCount: 2,
+      updatedAt: 1000,
+    }],
+    activeTemplateRun: null,
+    activeTimer: null,
+    timerUpdatedAt: 0,
+    quickTilesConfig: null,
+    authUser: null,
+    tab: 'entry',
+    period: '7',
+    shortcutCategoryFilter: 'all',
+    customStart: null,
+    customEnd: null,
+    editingEntryId: null,
+    modal: null,
+    error: null,
+    notice: null,
+  });
+
+  function mountSearchUi() {
+    const root = document.createElement('div');
+    document.body.replaceChildren(root);
+    const state = baseState();
+    const persist = vi.fn().mockResolvedValue(undefined);
+    const ui = createUI({
+      root,
+      state,
+      persist,
+      authClient: { isConfigured: () => false, signOut: vi.fn() },
+    });
+    return { root, state, ui };
+  }
+
+  it('finds a reusable template from the chrono search and launches its selected first step', async () => {
+    const { root, state, ui } = mountSearchUi();
+    const searchCard = root.querySelector('[data-activity-chrono-search="true"]');
+    const input = searchCard.querySelector('[data-behavior-target="activity-chrono-search"]');
+    expect(input).toBeTruthy();
+    input.value = 'mosquée';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const templateRow = searchCard.querySelector('[data-activity-template-search-result="tpl-mosque-search"]');
+    expect(templateRow).toBeTruthy();
+    expect(templateRow.textContent).toContain('Gabarit réutilisable');
+    templateRow.querySelector('[data-behavior-target="search-launch-template"]').click();
+
+    const picker = root.querySelector('.template-start-picker-modal');
+    expect(picker).toBeTruthy();
+    picker.querySelector('[data-behavior-target="template-start-confirm"]').click();
+
+    await vi.waitFor(() => {
+      expect(state.activeTimer?.activity).toBe('Trajet à pied');
+    });
+    expect(state.activeTemplateRun?.steps.map(step => step.activity)).toEqual(['Trajet à pied', 'Prière']);
+    ui.destroy();
+    root.remove();
+  });
+
+  it('suggests matching categories and filters chrono results when the category is selected', () => {
+    const { root, ui } = mountSearchUi();
+    const searchCard = root.querySelector('[data-activity-chrono-search="true"]');
+    const input = searchCard.querySelector('[data-behavior-target="activity-chrono-search"]');
+    input.value = 'sport';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const categoryMatch = searchCard.querySelector('[data-behavior-target="search-category-match"][data-category-id="sport"]');
+    expect(categoryMatch).toBeTruthy();
+    categoryMatch.click();
+
+    const categoryFilter = searchCard.querySelector('[data-behavior-target="search-category-filter"]');
+    expect(categoryFilter.value).toBe('sport');
+    const rows = [...searchCard.querySelectorAll('.activity-search-result-row:not(.is-create-new)')];
+    expect(rows.some(row => row.textContent.includes('Course'))).toBe(true);
+    expect(rows.some(row => row.textContent.includes('Révision'))).toBe(false);
     ui.destroy();
     root.remove();
   });
