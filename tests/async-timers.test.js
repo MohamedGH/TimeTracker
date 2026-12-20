@@ -408,6 +408,10 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
+    root.querySelector('#nav-entry').click();
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-behavior-target="activity-chrono-search"]')).toBeTruthy();
+    });
     const search = root.querySelector('[data-behavior-target="activity-chrono-search"]');
     search.value = 'Activité principale';
     search.dispatchEvent(new Event('input', { bubbles: true }));
