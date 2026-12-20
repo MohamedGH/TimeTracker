@@ -5284,10 +5284,17 @@ export function createUI({
     const section = node('div', 'timer-async-section');
     section.dataset.timerAsyncSection = 'true';
 
+    const linkedToMaster = state.activeTimer
+      ? asyncList.filter(item => item.parentTimerId === state.activeTimer.id)
+      : [];
     const header = node('div', 'paused-timers-header');
     header.append(
-      node('strong', 'paused-timers-title', `Activités en parallèle (${asyncList.length})`),
-      node('span', 'muted paused-timers-subtitle', 'Le chronomètre principal reste libre')
+      node('strong', 'paused-timers-title', linkedToMaster.length
+        ? `Sous-activités de « ${state.activeTimer.activity} » (${linkedToMaster.length})`
+        : `Activités en parallèle (${asyncList.length})`),
+      node('span', 'muted paused-timers-subtitle', linkedToMaster.length
+        ? 'Le chrono maître continue pendant chaque sous-activité.'
+        : 'Le chronomètre principal reste libre')
     );
     section.appendChild(header);
 
@@ -5306,7 +5313,10 @@ export function createUI({
       titleLine.appendChild(node('strong', 'async-timer-name', item.activity));
       titleLine.appendChild(createCategoryBadge(item.categoryId ?? item.cat, state.categories, { showPath: false, size: 'small' }));
 
-      const metaParts = [`Début ${item.startTime}`];
+      const metaParts = [
+        `Début ${item.startTime}`,
+        ...(item.parentActivity ? [`Dans : ${item.parentActivity}`] : []),
+      ];
       if (item.targetMins) {
         metaParts.push(`Cible ${item.targetMins} min`);
       }
@@ -7038,7 +7048,10 @@ export function createUI({
     parallelModeBtn.type = 'button';
     parallelModeBtn.className = 'mode-toggle-btn';
     parallelModeBtn.dataset.behaviorTarget = 'search-mode-parallel';
-    parallelModeBtn.textContent = '⏳ En parallèle';
+    parallelModeBtn.textContent = state.activeTimer ? '↳ Sous-activité' : '⏳ En parallèle';
+    parallelModeBtn.title = state.activeTimer
+      ? `Démarrer une sous-activité sans arrêter « ${state.activeTimer.activity} »`
+      : 'Démarrer une activité parallèle indépendante';
     attachTooltip(parallelModeBtn, 'search.async');
 
     modeBar.append(normalModeBtn, pauseModeBtn, parallelModeBtn);
@@ -7254,7 +7267,9 @@ export function createUI({
       asyncOptionsWrap.hidden = searchLaunchMode !== 'parallel';
 
       if (searchLaunchMode === 'parallel') {
-        searchInput.placeholder = 'Activité en parallèle (ex : Faire à manger, Lessive…)';
+        searchInput.placeholder = state.activeTimer
+          ? `Sous-activité de « ${state.activeTimer.activity} » (ex : Se laver, S’habiller…)`
+          : 'Activité en parallèle (ex : Faire à manger, Lessive…)';
       } else if (searchLaunchMode === 'pause' && state.activeTimer) {
         searchInput.placeholder = `Activité pour mettre « ${state.activeTimer.activity} » en pause…`;
       } else {
@@ -7488,9 +7503,6 @@ export function createUI({
         m => normalizeSearchText(m.name) === normalizeSearchText(trimmed)
       ) || templateMatches.some(
         item => normalizeSearchText(item.name) === normalizeSearchText(trimmed)
-      ) || categoryMatches.some(
-        category => normalizeSearchText(category.pathLabel) === normalizeSearchText(trimmed)
-          || normalizeSearchText(category.label) === normalizeSearchText(trimmed)
       );
       if (!hasExactMatch) {
         const createCatId = getDefaultCreateCategoryId();
@@ -17411,6 +17423,8 @@ export function createUI({
       tags: normalizeEntryTagRefs(options?.tags || []),
       milestones: normalizeEntryMilestones(options?.milestones || []),
       referenceLinks: normalizeReferenceLinks(options?.referenceLinks || []),
+      parentTimerId: state.activeTimer?.id || null,
+      parentActivity: state.activeTimer?.activity || null,
     });
     state.activeAsyncTimers = started.timers;
     if (state.geoTrackingEnabled) {

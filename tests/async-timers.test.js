@@ -393,3 +393,41 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
     root.remove();
   });
 });
+
+
+describe('master activity and linked subactivity timers', () => {
+  it('keeps the master timer independent while a linked subactivity is timed and saved', () => {
+    const masterStart = 1_800_000_000_000;
+    const master = {
+      id: 'master-mosque',
+      activity: 'Aller à la mosquée',
+      categoryId: 'autre',
+      startTs: masterStart,
+      startTime: '08:00',
+      date: '2026-12-20',
+    };
+    const { timers, timer: child } = startAsyncTimerInList([], {
+      id: 'child-wash',
+      activity: 'Se laver',
+      categoryId: 'autre',
+      startTs: masterStart + 5 * 60_000,
+      startTime: '08:05',
+      date: '2026-12-20',
+      parentTimerId: master.id,
+      parentActivity: master.activity,
+    });
+
+    expect(child.parentTimerId).toBe(master.id);
+    expect(child.parentActivity).toBe(master.activity);
+    const stopped = stopAsyncTimerInList(timers, child.id, {
+      nowTs: masterStart + 12 * 60_000,
+      endTime: '08:12',
+      endDate: '2026-12-20',
+    });
+    expect(stopped.entry.parentTimerId).toBe(master.id);
+    expect(stopped.entry.parentActivity).toBe(master.activity);
+    expect(stopped.durationMinutes).toBe(7);
+    expect(master.startTs).toBe(masterStart);
+    expect(master.activity).toBe('Aller à la mosquée');
+  });
+});

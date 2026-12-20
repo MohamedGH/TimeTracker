@@ -49,6 +49,8 @@ export function normalizeAsyncTimer(raw) {
     activity,
     categoryId,
     cat: categoryId,
+    ...(typeof raw.parentTimerId === 'string' && raw.parentTimerId.trim() ? { parentTimerId: raw.parentTimerId.trim() } : {}),
+    ...(typeof raw.parentActivity === 'string' && raw.parentActivity.trim() ? { parentActivity: raw.parentActivity.trim() } : {}),
     startTs,
     startTime,
     date,
@@ -95,6 +97,8 @@ export function createAsyncTimer({
   tags = [],
   milestones = [],
   referenceLinks = [],
+  parentTimerId = null,
+  parentActivity = null,
 } = {}) {
   const cleanActivity = cleanText(activity);
   const resolvedCategoryId = categoryId ?? cat ?? null;
@@ -117,6 +121,8 @@ export function createAsyncTimer({
     tags,
     milestones,
     referenceLinks,
+    parentTimerId,
+    parentActivity,
   });
 }
 
@@ -166,6 +172,8 @@ export function stopAsyncTimerInList(
     durationSecs,
     viaTimer: true,
     isAsync: true,
+    ...(target.parentTimerId ? { parentTimerId: target.parentTimerId } : {}),
+    ...(target.parentActivity ? { parentActivity: target.parentActivity } : {}),
     startLocation: target.startLocation ?? null,
     endLocation: normalizeLocation(endLocation),
     content: target.content || '',
