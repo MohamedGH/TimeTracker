@@ -7014,10 +7014,17 @@ export function createUI({
       node(
         'p',
         'muted activity-search-subtitle',
-        'Chrono normal, pause & reprise, ou activité en parallèle — depuis un seul endroit'
+        'Chrono normal, pause & reprise, ou sous-activité — depuis un seul endroit'
       ),
       createFeatureInfoButton('search.info', 'Aide sur le lancement rapide')
     );
+    const masterTutorialBtn = button('ⓘ Comprendre l’activité principale', 'small secondary master-activity-tutorial-trigger', 'master-activity-tutorial-open');
+    masterTutorialBtn.setAttribute('aria-haspopup', 'dialog');
+    masterTutorialBtn.onclick = () => {
+      state.modal = { type: 'master-activity-tutorial', step: 0 };
+      rerender();
+    };
+    subtitleRow.appendChild(masterTutorialBtn);
     cardBody.appendChild(subtitleRow);
 
     if (searchLaunchMode === 'pause' && !state.activeTimer) {
@@ -13927,6 +13934,58 @@ export function createUI({
       }
       rerender();
     };
+
+    if (m.type === 'master-activity-tutorial') {
+      const steps = [
+        { title: '1. Démarrer l’activité principale', text: 'Dans « Lancer un chrono par recherche », choisissez « Chrono normal », saisissez l’activité globale (par exemple « Aller à la mosquée »), puis démarrez-la. Son chronomètre mesure toute la durée, du début à la fin.', example: 'Activité principale · Aller à la mosquée', detail: 'Le chronomètre principal reste actif pendant tout le parcours.' },
+        { title: '2. Ajouter une sous-activité', text: 'Sans arrêter l’activité principale, sélectionnez « ↳ Sous-activité ». Recherchez une action précise, par exemple « Se laver », puis démarrez-la.', example: 'Sous-activité · Se laver', detail: 'La sous-activité est automatiquement rattachée à l’activité principale en cours.' },
+        { title: '3. Mesurer les deux durées séparément', text: 'Les deux chronomètres avancent en même temps : le principal mesure la durée globale et la sous-activité mesure uniquement sa propre durée. Vous pouvez ensuite démarrer une autre sous-activité.', example: 'Aller à la mosquée  00:18:42\n└ Se laver          00:04:10', detail: 'Terminer une sous-activité ne met jamais fin à l’activité principale.' },
+        { title: '4. Terminer une sous-activité', text: 'Appuyez sur « Terminer » dans la ligne de la sous-activité. Son temps est enregistré dans l’historique avec le lien vers l’activité principale. Le chronomètre principal continue.', example: '✓ Se laver · enregistré · Dans : Aller à la mosquée', detail: 'Vous pouvez lancer une nouvelle sous-activité tant que le principal tourne.' },
+        { title: '5. Terminer l’activité principale', text: 'Lorsque l’ensemble de l’activité est terminé, arrêtez le chronomètre principal. Son temps global est enregistré indépendamment des sous-activités.', example: 'Activité principale · durée totale : 00:32:15', detail: 'Vous retrouvez ensuite le temps global et les durées détaillées dans l’historique.' }
+      ];
+      const stepIndex = Math.max(0, Math.min(steps.length - 1, Number(m.step) || 0));
+      const current = steps[stepIndex];
+      const overlay = node('div', 'modal-overlay master-activity-tutorial-overlay');
+      const box = node('div', 'modal-box master-activity-tutorial');
+      box.dataset.masterActivityTutorial = 'true';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', 'Tutoriel : activité principale et sous-activités');
+      const head = node('div', 'modal-head');
+      head.appendChild(node('h2', 'card-title', 'Tutoriel · Activité principale'));
+      const closeBtn = button('×', 'modal-close', 'master-activity-tutorial-close');
+      closeBtn.setAttribute('aria-label', 'Fermer le tutoriel');
+      closeBtn.onclick = closeModal;
+      head.appendChild(closeBtn);
+      box.appendChild(head);
+      const progress = node('div', 'master-tutorial-progress');
+      progress.setAttribute('aria-label', `Étape ${stepIndex + 1} sur ${steps.length}`);
+      for (let idx = 0; idx < steps.length; idx += 1) {
+        progress.appendChild(node('span', `master-tutorial-progress-segment${idx <= stepIndex ? ' is-done' : ''}`));
+      }
+      box.append(progress, node('div', 'master-tutorial-step-count', `Étape ${stepIndex + 1} / ${steps.length}`));
+      box.appendChild(node('h3', 'master-tutorial-step-title', current.title));
+      box.appendChild(node('p', 'master-tutorial-step-text', current.text));
+      const example = node('pre', 'master-tutorial-example', current.example);
+      example.setAttribute('aria-label', 'Exemple visuel');
+      box.appendChild(example);
+      box.appendChild(node('p', 'master-tutorial-detail muted', current.detail));
+      const actions = node('div', 'master-tutorial-actions');
+      const previous = button('← Précédent', 'secondary', 'master-activity-tutorial-previous');
+      previous.disabled = stepIndex === 0;
+      previous.onclick = () => { state.modal = { ...m, step: stepIndex - 1 }; rerender(); };
+      const next = button(stepIndex === steps.length - 1 ? 'Terminer ✓' : 'Suivant →', 'primary', 'master-activity-tutorial-next');
+      next.onclick = () => {
+        if (stepIndex === steps.length - 1) { closeModal(); return; }
+        state.modal = { ...m, step: stepIndex + 1 };
+        rerender();
+      };
+      actions.append(previous, next);
+      box.appendChild(actions);
+      overlay.appendChild(box);
+      isolateModalEvents(overlay, box, { onBackdropClose: closeModal });
+      return overlay;
+    }
 
     if (m.type === 'timer-end-prompt') {
       const box = node('div', 'modal-box timer-end-prompt-modal');
