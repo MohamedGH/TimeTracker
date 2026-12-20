@@ -7490,16 +7490,22 @@ export function createUI({
         }
 
         const launchBtn = button(
-          state.activeTimer ? '⇄ Changer / gérer' : '▶ Démarrer',
-          `small ${isNormalPrimary ? 'primary' : 'secondary'} activity-search-launch-btn`,
+          isParallelPrimary
+            ? (item.parentId ? '▶ Démarrer la sous-activité' : '▶ Démarrer en parallèle')
+            : (state.activeTimer ? '⇄ Changer / gérer' : '▶ Démarrer'),
+          `small ${isParallelPrimary ? 'primary' : (isNormalPrimary ? 'primary' : 'secondary')} activity-search-launch-btn`,
           'search-launch-chrono'
         );
-        launchBtn.setAttribute('aria-label', `Démarrer le chronomètre pour ${item.name}`);
-        launchBtn.onclick = () => launchSearchResult(item, { pauseCurrent: false });
+        launchBtn.setAttribute('aria-label', isParallelPrimary
+          ? `Démarrer ${item.name} sans interrompre le chronomètre principal`
+          : `Démarrer le chronomètre pour ${item.name}`);
+        launchBtn.onclick = () => isParallelPrimary
+          ? launchSearchParallel(item)
+          : launchSearchResult(item, { pauseCurrent: false });
 
         const asyncBtn = button(
           item.parentId ? '⏳ Sous-activité' : '⏳ Parallèle',
-          `small ${isParallelPrimary ? 'primary' : 'secondary'} activity-search-async-btn`,
+          'small secondary activity-search-async-btn',
           'search-launch-async'
         );
         asyncBtn.title = item.parentId
@@ -7510,16 +7516,7 @@ export function createUI({
           : `Lancer ${item.name} en parallèle`);
         asyncBtn.onclick = () => launchSearchParallel(item);
 
-        if (item.parentId) {
-          launchBtn.textContent = '⇄ Changer / gérer';
-          launchBtn.title = `Sélectionner cette sous-activité dans « ${item.parentName || 'son activité principale'} »`;
-          if (isParallelPrimary) {
-            btnCluster.append(asyncBtn, launchBtn);
-          } else {
-            btnCluster.append(launchBtn, asyncBtn);
-          }
-        } else if (isParallelPrimary) {
-          btnCluster.prepend(asyncBtn);
+        if (isParallelPrimary) {
           btnCluster.append(launchBtn);
         } else {
           btnCluster.append(launchBtn, asyncBtn);
@@ -7576,11 +7573,17 @@ export function createUI({
           btnCluster.appendChild(pauseAndNewBtn);
         }
         const startNewBtn = button(
-          state.activeTimer ? '⇄ Changer / gérer' : '▶ Démarrer',
-          `small ${isNormalPrimary ? 'primary' : 'secondary'} activity-search-launch-btn`,
+          isParallelPrimary
+            ? '▶ Démarrer en parallèle'
+            : (state.activeTimer ? '⇄ Changer / gérer' : '▶ Démarrer'),
+          `small ${isParallelPrimary ? 'primary' : (isNormalPrimary ? 'primary' : 'secondary')} activity-search-launch-btn`,
           'search-launch-chrono-new'
         );
         startNewBtn.onclick = () => {
+          if (isParallelPrimary) {
+            launchSearchParallel({ name: trimmed, categoryId: createCatId }, { createIfMissing: true });
+            return;
+          }
           const preTags = [...draftSearchTags];
           const preMilestones = [...draftSearchMilestones];
           const preRefs = [...draftSearchReferenceLinks];
@@ -7609,7 +7612,6 @@ export function createUI({
           );
         };
         if (isParallelPrimary) {
-          btnCluster.prepend(startNewAsyncBtn);
           btnCluster.append(startNewBtn);
         } else {
           btnCluster.append(startNewBtn, startNewAsyncBtn);
