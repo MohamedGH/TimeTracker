@@ -19,6 +19,8 @@ jobs:
   validate:
     name: Lint, tests and production build
     runs-on: ubuntu-latest
+    env:
+      VITE_GITHUB_RUN_NUMBER: ${{ github.run_number }}
     timeout-minutes: 20
     steps:
       - name: Checkout branch
