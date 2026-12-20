@@ -392,6 +392,53 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
     ui.destroy();
     root.remove();
   });
+
+  it('starts a found subactivity in parallel without pausing or replacing its master timer', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const app = await createAppState();
+    const categoryId = app.state.categories[0].id;
+    app.state.activities = [
+      { id: 'master-worship', label: 'Activité principale', categoryId },
+      { id: 'child-reading', label: 'Sous-activité trouvée', categoryId, parentId: 'master-worship' },
+    ];
+    const ui = createUI({
+      root,
+      ...app,
+      authClient: { isConfigured: () => false, signOut: async () => {} },
+    });
+
+    const search = root.querySelector('[data-behavior-target="activity-chrono-search"]');
+    search.value = 'Activité principale';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('[data-behavior-target="search-launch-chrono"]').click();
+
+    await vi.waitFor(() => {
+      expect(app.state.activeTimer?.activity).toBe('Activité principale');
+    });
+    const masterId = app.state.activeTimer.id;
+
+    const childSearch = root.querySelector('[data-behavior-target="activity-chrono-search"]');
+    childSearch.value = 'Sous-activité trouvée';
+    childSearch.dispatchEvent(new Event('input', { bubbles: true }));
+    const launchChild = root.querySelector('[data-behavior-target="search-launch-async"]');
+    expect(launchChild).toBeTruthy();
+    expect(launchChild.textContent).toContain('Sous-activité');
+    launchChild.click();
+
+    await vi.waitFor(() => {
+      expect(app.state.activeAsyncTimers).toHaveLength(1);
+      expect(app.state.activeAsyncTimers[0].activity).toBe('Sous-activité trouvée');
+    });
+    expect(app.state.activeTimer.id).toBe(masterId);
+    expect(app.state.activeTimer.activity).toBe('Activité principale');
+    expect(app.state.activeAsyncTimers[0].parentTimerId).toBe(masterId);
+    expect(app.state.activeAsyncTimers[0].parentActivity).toBe('Activité principale');
+
+    ui.destroy();
+    root.remove();
+  });
+
 });
 
 
