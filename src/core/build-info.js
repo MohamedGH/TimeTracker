@@ -2,7 +2,7 @@ const WORKFLOW_ACTIONS_URL = 'https://github.com/MohamedGH/TimeTracker/actions/w
 
 export function normalizeWorkflowRunNumber(value) {
   const candidate = String(value ?? '').trim();
-  if (!/^\\d+$/.test(candidate)) return '0';
+  if (!/^\d+$/.test(candidate)) return '0';
   return Number.isSafeInteger(Number(candidate)) ? candidate : '0';
 }
 
@@ -47,14 +47,14 @@ export function mountWorkflowRunFooter({ documentRef = document, runNumber } = {
   link.href = WORKFLOW_ACTIONS_URL;
   link.textContent = normalizedNumber === '0'
     ? 'Workflow GitHub Actions n° 0 · build local'
-    : `Workflow GitHub Actions n° ${normalizedNumber}`;
+    : \`Workflow GitHub Actions n° \${normalizedNumber}\`;
   link.setAttribute('aria-label', normalizedNumber === '0'
     ? 'Aucun workflow GitHub Actions pour cette compilation locale'
-    : `Ouvrir les exécutions GitHub Actions, workflow numéro ${normalizedNumber}`);
+    : \`Ouvrir les exécutions GitHub Actions, workflow numéro \${normalizedNumber}\`);
   footer.dataset.workflowRunNumber = normalizedNumber;
   footer.title = normalizedNumber === '0'
     ? 'Compilation locale : aucun numéro GitHub Actions associé.'
-    : `Version construite par le workflow GitHub Actions numéro ${normalizedNumber}.`;
+    : \`Version construite par le workflow GitHub Actions numéro \${normalizedNumber}.\`;
 
   return footer;
 }
