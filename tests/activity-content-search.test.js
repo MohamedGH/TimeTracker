@@ -198,6 +198,28 @@ describe('activity content, startContent / endContent & searchLaunchableActiviti
     const byCategory = searchLaunchableActivities({ query: 'travail', entries, activities, categories });
     expect(byCategory.some(r => r.name === 'Revue Code')).toBe(true);
   });
+
+  it('identifies saved sub-activities and their parent in chrono search results', () => {
+    const categories = [{ id: 'work', label: 'Travail' }];
+    const activities = [
+      { id: 'parent-work', label: 'Projet', categoryId: 'work' },
+      { id: 'child-work', label: 'Rédiger le rapport', categoryId: 'work', parentId: 'parent-work' },
+    ];
+
+    const results = searchLaunchableActivities({
+      query: 'rapport',
+      activities,
+      categories,
+    });
+
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({
+      activityId: 'child-work',
+      parentId: 'parent-work',
+      parentName: 'Projet',
+    });
+  });
+
 });
 
 describe('UI activity content, permanent content & launch-from-search workflow', () => {
