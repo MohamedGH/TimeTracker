@@ -411,6 +411,10 @@ describe('master activity tutorial', () => {
       authClient: { isConfigured: () => false, signOut: async () => {} },
     });
 
+    root.querySelector('#nav-entry').click();
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-behavior-target="master-activity-tutorial-open"]')).toBeTruthy();
+    });
     root.querySelector('[data-behavior-target="master-activity-tutorial-open"]').click();
     expect(root.querySelector('[data-master-activity-tutorial="true"]')?.textContent)
       .toContain('1. Démarrer l’activité principale');
