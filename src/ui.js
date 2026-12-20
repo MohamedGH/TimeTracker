@@ -7235,6 +7235,13 @@ export function createUI({
     };
 
     const launchSearchParallel = (item, { createIfMissing = false } = {}) => {
+      if (item?.parentId) {
+        errorManager.notifyInfo(
+          `« ${item.name} » est une sous-activité de « ${item.parentName || 'son activité principale'} » : utilisez « Changer / gérer » pour la sélectionner.`,
+          5000
+        );
+        return;
+      }
       const targetCatId = item.categoryId || getDefaultCreateCategoryId();
       const chosenMins = normalizeTargetMins(minsInput.value) ?? normalizeTargetMins(item.defaultTargetMins);
       const preTags = [...draftSearchTags];
@@ -7455,7 +7462,10 @@ export function createUI({
         const nameEl = node('strong', 'activity-search-result-name', item.name);
         titleRow.append(dot, nameEl);
 
-        const metaParts = [item.categoryPath];
+        const metaParts = [
+          item.categoryPath,
+          ...(item.parentId ? [`Sous-activité de ${item.parentName || 'activité principale'}`] : []),
+        ];
         if (item.defaultTargetMins) metaParts.push(`${item.defaultTargetMins} min`);
         if (item.count > 0) metaParts.push(`${item.count}×`);
         if (item.avgDurationMins) metaParts.push(`~${formatDuration(item.avgDurationMins)}`);
@@ -7494,20 +7504,26 @@ export function createUI({
         launchBtn.setAttribute('aria-label', `Démarrer le chronomètre pour ${item.name}`);
         launchBtn.onclick = () => launchSearchResult(item, { pauseCurrent: false });
 
-        const asyncBtn = button(
-          '⏳ Parallèle',
-          `small ${isParallelPrimary ? 'primary' : 'secondary'} activity-search-async-btn`,
-          'search-launch-async'
-        );
-        asyncBtn.title = 'Lancer en tâche parallèle sans couper le chrono principal';
-        asyncBtn.setAttribute('aria-label', `Lancer ${item.name} en parallèle`);
-        asyncBtn.onclick = () => launchSearchParallel(item);
-
-        if (isParallelPrimary) {
-          btnCluster.prepend(asyncBtn);
+        if (item.parentId) {
+          launchBtn.textContent = '⇄ Changer / gérer';
+          launchBtn.title = `Sélectionner cette sous-activité dans « ${item.parentName || 'son activité principale'} »`;
           btnCluster.append(launchBtn);
         } else {
-          btnCluster.append(launchBtn, asyncBtn);
+          const asyncBtn = button(
+            '⏳ Parallèle',
+            `small ${isParallelPrimary ? 'primary' : 'secondary'} activity-search-async-btn`,
+            'search-launch-async'
+          );
+          asyncBtn.title = 'Lancer en tâche parallèle sans couper le chrono principal';
+          asyncBtn.setAttribute('aria-label', `Lancer ${item.name} en parallèle`);
+          asyncBtn.onclick = () => launchSearchParallel(item);
+
+          if (isParallelPrimary) {
+            btnCluster.prepend(asyncBtn);
+            btnCluster.append(launchBtn);
+          } else {
+            btnCluster.append(launchBtn, asyncBtn);
+          }
         }
         row.append(main, btnCluster);
         resultsList.appendChild(row);
