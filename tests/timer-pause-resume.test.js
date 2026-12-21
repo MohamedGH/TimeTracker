@@ -279,7 +279,7 @@ describe('UI integration: pause active timer when launching another & auto-resum
     });
     const adjustedMeta = root.querySelector('[data-timer-start-meta="true"]');
     expect(adjustedMeta?.textContent).toContain('Début ajusté :');
-    expect(adjustedMeta?.textContent).toContain('Reprise :');
+    expect(adjustedMeta?.textContent).not.toContain('Reprise :');
 
     // 4. Pause "Code Backend" manually, verify floating bar shows paused state on another tab
     root.querySelector('[data-behavior-target="timer-pause"]').click();
