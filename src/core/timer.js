@@ -250,7 +250,7 @@ export function resolveAdjustedTimerStart(timer) {
       && pauseEnd > 0;
   });
   const resumeTs = latestCompletedPause ? Number(latestCompletedPause.endTs) : null;
-  const adjustedStartTs = startTs + pausedMs;
+  const adjustedStartTs = resumeTs ?? (startTs + pausedMs);
   const adjustedStart = formatLocalDateAndClock(adjustedStartTs);
   const resume = resumeTs ? formatLocalDateAndClock(resumeTs) : null;
 
