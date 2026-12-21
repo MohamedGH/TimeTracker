@@ -67,7 +67,8 @@ describe('Pause & Resume Timer domain helpers', () => {
     const secondResume = resumeTimerState(secondPause, t0 + 60 * 60_000);
     const adjusted = resolveAdjustedTimerStart(secondResume);
 
-    expect(adjusted.startTime).toBe('09:25');
+    expect(adjusted.adjustedStartTs).toBe(t0 + 60 * 60_000);
+    expect(adjusted.startTime).toBe('10:00');
     expect(adjusted.resumeTime).toBe('10:00');
     expect(adjusted.hasPause).toBe(true);
     expect(elapsedMinutes(secondResume, t0 + 70 * 60_000)).toBe(45);
