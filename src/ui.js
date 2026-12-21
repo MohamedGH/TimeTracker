@@ -5727,7 +5727,6 @@ export function createUI({
       : `Début : ${t.startTime}${t.date && t.date !== today() ? ` (${t.date})` : ''}`;
     const startMetaParts = [
       startLabel,
-      adjustedStartInfo?.resumeTime ? `Reprise : ${adjustedStartInfo.resumeTime}` : null,
       pausedSummary.totalPausedMs > 0
         ? `Pause : ${formatDuration(pausedSummary.totalPausedMins, { durationSecs: pausedSummary.totalPausedSecs })}`
         : null,
