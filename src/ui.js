@@ -1591,10 +1591,21 @@ export function createUI({
   }
 
   function openActivityCreateModal(categoryId = null, parentId = null) {
+    if (parentId) {
+      openActivityCreateMode('sub', categoryId, parentId);
+      return;
+    }
+    state.modal = { type: 'activity-create-mode', categoryId: categoryId || null };
+    state.error = null;
+    rerender();
+  }
+
+  function openActivityCreateMode(creationMode, categoryId = null, parentId = null) {
     const parentAct = parentId ? state.activities.find(a => a.id === parentId) : null;
     state.modal = {
       type: 'activity',
       mode: 'create',
+      creationMode: creationMode === 'sub' ? 'sub' : 'main',
       categoryId: categoryId ?? parentAct?.categoryId ?? state.categories[0]?.id ?? null,
       parentId: parentAct?.id || null,
       content: '',
@@ -9352,10 +9363,10 @@ export function createUI({
       forceOpen: true,
     });
     const actionRow = node('div', 'action-row');
-    const add = button('Ajouter une activité', 'secondary', 'activity-add-open');
-    add.onclick = () => {
-      openActivityCreateModal();
-    };
+    const add = button('＋ Activité principale', 'secondary', 'activity-add-open');
+    add.onclick = () => openActivityCreateMode('main');
+    const addSubActivity = button('↳ Sous-activité', 'secondary', 'activity-add-sub-open');
+    addSubActivity.onclick = () => openActivityCreateMode('sub');
     const mergeActivitiesBtn = button('⇄ Fusionner', 'secondary', 'activity-merge-open');
     const mergeableCount = collectMergeableActivities({
       activities: state.activities,
@@ -9366,7 +9377,7 @@ export function createUI({
     attachTooltip(mergeActivitiesBtn, 'activities.merge');
     mergeActivitiesBtn.onclick = () => openMergeModal({ mode: 'activities' });
 
-    actionRow.append(add, mergeActivitiesBtn, createFeatureInfoButton('activities.info', 'Aide sur le catalogue d’activités'));
+    actionRow.append(add, addSubActivity, mergeActivitiesBtn, createFeatureInfoButton('activities.info', 'Aide sur le catalogue d’activités'));
     cardBody.appendChild(actionRow);
 
     const { details: filtersDetails, body: filtersDetailsBody } = createCollapsibleSubpanel({
@@ -9684,7 +9695,7 @@ export function createUI({
         };
         const addSubBtn = button('+ Sous-activité', 'small secondary', 'activity-add-sub');
         addSubBtn.title = `Créer une sous-activité dans « ${a.label || a.activity || ''} »`;
-        addSubBtn.onclick = () => openActivityCreateModal(a.categoryId ?? null, a.id);
+        addSubBtn.onclick = () => openActivityCreateMode('sub', a.categoryId ?? null, a.id);
 
         const editBtn = button('Modifier', 'small secondary', 'activity-edit');
         editBtn.onclick = () => openActivityEditModal({
@@ -13449,13 +13460,22 @@ export function createUI({
     const buildCommands = () => {
       const commands = [
         {
-          id: 'create-activity',
+          id: 'create-main-activity',
           section: 'Actions rapides',
           icon: '+',
-          label: 'Créer une activité',
-          description: 'Ajouter une activité enregistrée au catalogue',
-          keywords: 'nouvelle activité ajouter enregistrer favori',
-          action: () => openActivityCreateModal(),
+          label: 'Créer une activité principale',
+          description: 'Créer une activité autonome avec son chronomètre global',
+          keywords: 'nouvelle activité principale ajouter enregistrer',
+          action: () => openActivityCreateMode('main'),
+        },
+        {
+          id: 'create-sub-activity',
+          section: 'Actions rapides',
+          icon: '↳',
+          label: 'Créer une sous-activité',
+          description: 'Créer une action rattachée à une activité principale',
+          keywords: 'nouvelle sous activité enfant rattacher',
+          action: () => openActivityCreateMode('sub'),
         },
         {
           id: 'manual-entry',
@@ -13951,6 +13971,34 @@ export function createUI({
       }
       rerender();
     };
+
+    if (m.type === 'activity-create-mode') {
+      const box = node('div', 'modal-box activity-create-mode-modal');
+      box.dataset.activityCreateMode = 'true';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', 'Choisir le type d’activité à créer');
+      const head = node('div', 'modal-head');
+      head.appendChild(node('h2', 'card-title', 'Que souhaitez-vous créer ?'));
+      const close = button('×', 'modal-close', 'activity-create-mode-close');
+      close.setAttribute('aria-label', 'Fermer');
+      close.onclick = closeModal;
+      head.appendChild(close);
+      box.appendChild(head);
+      box.appendChild(node('p', 'muted', 'Choisissez un mode de création. Les deux types d’activité sont enregistrés séparément dans le catalogue.'));
+      const choices = node('div', 'activity-create-mode-choices');
+      const mainChoice = button('Activité principale', 'activity-create-mode-choice', 'create-main-activity');
+      mainChoice.appendChild(node('span', 'activity-create-mode-description', 'Créer une activité autonome, qui pourra servir de chronomètre global.'));
+      mainChoice.onclick = () => openActivityCreateMode('main', m.categoryId || null);
+      const subChoice = button('Sous-activité', 'activity-create-mode-choice', 'create-sub-activity');
+      subChoice.appendChild(node('span', 'activity-create-mode-description', 'Créer une action rattachée obligatoirement à une activité principale.'));
+      subChoice.onclick = () => openActivityCreateMode('sub', m.categoryId || null);
+      choices.append(mainChoice, subChoice);
+      box.appendChild(choices);
+      overlay.appendChild(box);
+      isolateModalEvents(overlay, box, { onBackdropClose: closeModal });
+      return overlay;
+    }
 
     if (m.type === 'master-activity-tutorial') {
       const steps = [
@@ -14900,9 +14948,10 @@ export function createUI({
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
     const head = node('div', 'modal-head');
+    const creationMode = isEditActivity ? null : (m.creationMode === 'sub' ? 'sub' : 'main');
     const titleText = isEditActivity
       ? 'Modifier l’activité'
-      : (m.parentId ? 'Nouvelle sous-activité' : 'Nouvelle activité');
+      : (creationMode === 'sub' ? 'Créer une sous-activité' : 'Créer une activité principale');
     box.setAttribute('aria-label', titleText);
     const title = node('h2', 'card-title', titleText);
     const close = button('×', 'modal-close', 'modal-close');
@@ -14919,17 +14968,18 @@ export function createUI({
     );
 
     const parentFieldWrap = node('div', 'field');
-    parentFieldWrap.appendChild(label('Activité parente (optionnel)'));
+    parentFieldWrap.appendChild(label(isEditActivity ? 'Activité principale / parente' : 'Activité principale à laquelle rattacher cette sous-activité'));
     const parentSelect = document.createElement('select');
     parentSelect.dataset.behaviorField = 'activity-parent';
     const noneOpt = document.createElement('option');
     noneOpt.value = '';
-    noneOpt.textContent = '— Aucune (activité principale) —';
+    noneOpt.textContent = isEditActivity ? '— Aucune (activité principale) —' : '— Sélectionner une activité principale —';
     noneOpt.selected = !m.parentId;
     parentSelect.appendChild(noneOpt);
 
     const eligibleParents = state.activities.filter((cand) => {
       if (!cand?.id) return false;
+      if (!isEditActivity && creationMode === 'sub' && cand.parentId) return false;
       if (isEditActivity && m.activityId) {
         if (cand.id === m.activityId) return false;
         if (wouldActivityCreateCycle(state.activities, m.activityId, cand.id)) return false;
@@ -14944,6 +14994,7 @@ export function createUI({
       parentSelect.appendChild(opt);
     }
     parentFieldWrap.appendChild(parentSelect);
+    parentFieldWrap.hidden = !isEditActivity && creationMode !== 'sub';
 
     const isActivitiesPage = state.tab === 'activities';
     const alwaysContentField = isActivitiesPage
@@ -15091,7 +15142,7 @@ export function createUI({
     form.append(
       a.wrap,
       c.wrap,
-      parentFieldWrap,
+      ...(!parentFieldWrap.hidden ? [parentFieldWrap] : []),
       ...(alwaysContentField ? [alwaysContentField.wrap] : []),
       startContentField.wrap,
       endContentField.wrap,
@@ -15110,6 +15161,10 @@ export function createUI({
       }
 
       const selectedParentId = parentSelect.value ? parentSelect.value : null;
+      if (!isEditActivity && creationMode === 'sub' && !selectedParentId) {
+        errorManager.handleError(new Error('Sélectionnez une activité principale pour rattacher cette sous-activité.'), 'activity');
+        return;
+      }
       const alwaysContentVal = alwaysContentField
         ? alwaysContentField.textarea.value.trim()
         : String(m.content || '').trim();

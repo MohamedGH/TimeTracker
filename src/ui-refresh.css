@@ -1960,3 +1960,42 @@
     min-height: 42px;
   }
 }
+
+
+/* Distinct creation modes for main activities and attached subactivities. */
+.activity-create-mode-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.activity-create-mode-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 9px;
+  min-height: 112px;
+  padding: 16px;
+  border: 1px solid var(--border, #d7dce3);
+  border-radius: 14px;
+  background: var(--surface, #fff);
+  color: inherit;
+  text-align: left;
+  font-weight: 700;
+}
+.activity-create-mode-choice:hover,
+.activity-create-mode-choice:focus-visible {
+  border-color: var(--accent, #64748b);
+  outline: 2px solid color-mix(in srgb, var(--accent, #64748b) 18%, transparent);
+}
+.activity-create-mode-description {
+  font-size: .88rem;
+  line-height: 1.45;
+  font-weight: 400;
+  color: var(--muted, #687386);
+}
+@media (max-width: 520px) {
+  .activity-create-mode-choices { grid-template-columns: minmax(0, 1fr); }
+  .activity-create-mode-choice { min-height: 88px; }
+}

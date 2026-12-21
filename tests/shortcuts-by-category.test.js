@@ -459,3 +459,70 @@ describe('Chrono launcher unified search UI', () => {
     root.remove();
   });
 });
+
+
+describe('distinct activity creation modes', () => {
+  beforeEach(() => {
+    window.localStorage.setItem('time-analytics-consent', 'false');
+    window.location.hash = '#entry';
+  });
+
+  function mountCreateMode() {
+    const root = document.createElement('div');
+    document.body.replaceChildren(root);
+    const state = {
+      entries: [],
+      activities: [
+        { id: 'main-mosque', label: 'Aller à la mosquée', categoryId: 'autre' },
+        { id: 'existing-child', label: 'Préparation', categoryId: 'autre', parentId: 'main-mosque' },
+      ],
+      categories: DEFAULT_CATEGORIES.map(category => ({ ...category })),
+      activityTemplates: [],
+      activeTemplateRun: null,
+      activeTimer: null,
+      authUser: null,
+      tab: 'entry',
+      period: '7',
+      shortcutCategoryFilter: 'all',
+      customStart: null,
+      customEnd: null,
+      modal: { type: 'activity-create-mode' },
+      notice: null,
+    };
+    const ui = createUI({
+      root,
+      state,
+      persist: vi.fn().mockResolvedValue(undefined),
+      authClient: { isConfigured: () => false, signOut: vi.fn() },
+    });
+    return { root, state, ui };
+  }
+
+  it('offers two explicit creation modes and opens the main-activity form without a parent field', () => {
+    const { root, ui } = mountCreateMode();
+    try {
+      expect(root.querySelector('[data-activity-create-mode="true"]')).toBeTruthy();
+      root.querySelector('[data-behavior-target="create-main-activity"]').click();
+      expect(root.querySelector('[aria-label="Créer une activité principale"]')).toBeTruthy();
+      expect(root.querySelector('[data-behavior-field="activity-parent"]')).toBeNull();
+    } finally {
+      ui.destroy();
+      root.remove();
+    }
+  });
+
+  it('requires a top-level main activity when creating a subactivity', () => {
+    const { root, ui } = mountCreateMode();
+    try {
+      root.querySelector('[data-behavior-target="create-sub-activity"]').click();
+      expect(root.querySelector('[aria-label="Créer une sous-activité"]')).toBeTruthy();
+      const parent = root.querySelector('[data-behavior-field="activity-parent"]');
+      expect(parent).toBeTruthy();
+      expect([...parent.options].map(option => option.value)).toContain('main-mosque');
+      expect([...parent.options].map(option => option.value)).not.toContain('existing-child');
+    } finally {
+      ui.destroy();
+      root.remove();
+    }
+  });
+});
