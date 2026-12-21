@@ -58,6 +58,7 @@ import {
   setActiveTimerEndTime,
   resolveAdjustedTimerEnd,
   computePauseSummary,
+  resolveAdjustedTimerStart,
   formatDelayLabel,
   elapsedSeconds,
   elapsedMinutes,
@@ -5220,13 +5221,20 @@ export function createUI({
         nowTs: Date.now(),
         pausedAt: p.pausedAt,
       });
+      const adjustedStartInfo = resolveAdjustedTimerStart(p);
+      const startLabel = adjustedStartInfo?.hasPause
+        ? `Début ajusté : ${adjustedStartInfo.startTime}`
+        : `Début : ${p.startTime}`;
+      const pauseStateLabel = adjustedStartInfo?.pauseStartTime
+        ? ` · Pause depuis : ${adjustedStartInfo.pauseStartTime}`
+        : (adjustedStartInfo?.resumeTime ? ` · Reprise : ${adjustedStartInfo.resumeTime}` : '');
       const pauseLabel = pSummary.totalPausedMs > 0
         ? ` · En pause : ${formatDuration(pSummary.totalPausedMins, { durationSecs: pSummary.totalPausedSecs })}`
         : '';
       const meta = node(
         'div',
         'paused-timer-meta',
-        `Début ${p.startTime} · Temps actif cumulé : ${elapsedClock}${pauseLabel}`
+        `${startLabel} · Temps actif cumulé : ${elapsedClock}${pauseStateLabel}${pauseLabel}`
       );
       info.append(titleLine, meta);
 
@@ -5712,9 +5720,14 @@ export function createUI({
       pausedAt: t.pausedAt,
     });
     const adjustedEndInfo = resolveAdjustedTimerEnd(t, nowTsForView);
+    const adjustedStartInfo = resolveAdjustedTimerStart(t);
     const hasAdjustedEnd = Boolean(Number.isFinite(Number(t.adjustedEndTs)) && Number(t.adjustedEndTs) > 0);
+    const startLabel = adjustedStartInfo?.hasPause
+      ? `Début ajusté : ${adjustedStartInfo.startTime}${adjustedStartInfo.date && adjustedStartInfo.date !== today() ? ` (${adjustedStartInfo.date})` : ''}`
+      : `Début : ${t.startTime}${t.date && t.date !== today() ? ` (${t.date})` : ''}`;
     const startMetaParts = [
-      `Début : ${t.startTime}${t.date && t.date !== today() ? ` (${t.date})` : ''}`,
+      startLabel,
+      adjustedStartInfo?.resumeTime ? `Reprise : ${adjustedStartInfo.resumeTime}` : null,
       pausedSummary.totalPausedMs > 0
         ? `Pause : ${formatDuration(pausedSummary.totalPausedMins, { durationSecs: pausedSummary.totalPausedSecs })}`
         : null,

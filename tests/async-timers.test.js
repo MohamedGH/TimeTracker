@@ -270,7 +270,7 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
     const asyncInput = searchCard.querySelector('[data-behavior-target="activity-chrono-search"]');
     asyncInput.value = 'Faire à manger (réchauffer le plat)';
     asyncInput.dispatchEvent(new Event('input', { bubbles: true }));
-    searchCard.querySelector('[data-behavior-target="search-launch-async-new"]').click();
+    searchCard.querySelector('[data-behavior-target="search-launch-chrono-new"]').click();
 
     await vi.waitFor(() => {
       expect(app.state.activeAsyncTimers).toHaveLength(1);

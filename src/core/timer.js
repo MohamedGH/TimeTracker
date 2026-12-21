@@ -234,6 +234,43 @@ export function resumeTimerState(timer, nowTs = Date.now()) {
   });
 }
 
+export function resolveAdjustedTimerStart(timer) {
+  const startTs = Number(timer?.startTs);
+  if (!Number.isFinite(startTs) || startTs <= 0) return null;
+
+  const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
+  const pauseHistory = Array.isArray(timer.pauseHistory) ? timer.pauseHistory : [];
+  const latestCompletedPause = [...pauseHistory].reverse().find((pause) => {
+    const pauseStart = Number(pause?.startTs);
+    const pauseEnd = Number(pause?.endTs);
+    return Number.isFinite(pauseStart)
+      && pauseStart > 0
+      && Number.isFinite(pauseEnd)
+      && pauseEnd >= pauseStart
+      && pauseEnd > 0;
+  });
+  const resumeTs = latestCompletedPause ? Number(latestCompletedPause.endTs) : null;
+  const adjustedStartTs = startTs + pausedMs;
+  const adjustedStart = formatLocalDateAndClock(adjustedStartTs);
+  const resume = resumeTs ? formatLocalDateAndClock(resumeTs) : null;
+
+  const rawPausedAt = Number(timer.pausedAt);
+  const pauseStartTs = Number.isFinite(rawPausedAt) && rawPausedAt > 0 ? rawPausedAt : null;
+  const pauseStart = pauseStartTs ? formatLocalDateAndClock(pauseStartTs) : null;
+
+  return {
+    startTs,
+    adjustedStartTs,
+    date: adjustedStart.date,
+    startTime: adjustedStart.startTime,
+    resumeTs,
+    resumeTime: resume?.startTime ?? null,
+    pauseStartTs,
+    pauseStartTime: pauseStart?.startTime ?? null,
+    hasPause: pausedMs > 0 || pauseHistory.length > 0 || pauseStartTs !== null,
+  };
+}
+
 export function formatLocalDateAndClock(ts = Date.now()) {
   const safeTs = Number.isFinite(Number(ts)) ? Number(ts) : Date.now();
   const d = new Date(safeTs);

@@ -7,6 +7,7 @@ import {
   elapsedSeconds,
   elapsedMinutes,
   timerToEntry,
+  resolveAdjustedTimerStart,
 } from '../src/core/timer.js';
 import { createStateManager } from '../src/core/state-manager.js';
 import { DEFAULT_CATEGORIES } from '../src/core/model.js';
@@ -48,6 +49,29 @@ describe('Pause & Resume Timer domain helpers', () => {
     expect(entry.activity).toBe('Deep Work');
   });
 });
+
+  it('shows an adjusted start and the latest resume time across multiple pauses', () => {
+    const t0 = new Date(2026, 11, 1, 9, 0, 0, 0).getTime();
+    const running = createTimerState({
+      id: 't-adjusted-start',
+      activity: 'Deep Work',
+      categoryId: 'travail',
+      startTs: t0,
+      startTime: '09:00',
+      date: '2026-12-01',
+    });
+
+    const firstPause = pauseTimerState(running, t0 + 15 * 60_000);
+    const firstResume = resumeTimerState(firstPause, t0 + 30 * 60_000);
+    const secondPause = pauseTimerState(firstResume, t0 + 50 * 60_000);
+    const secondResume = resumeTimerState(secondPause, t0 + 60 * 60_000);
+    const adjusted = resolveAdjustedTimerStart(secondResume);
+
+    expect(adjusted.startTime).toBe('09:25');
+    expect(adjusted.resumeTime).toBe('10:00');
+    expect(adjusted.hasPause).toBe(true);
+    expect(elapsedMinutes(secondResume, t0 + 70 * 60_000)).toBe(45);
+  });
 
 describe('StateManager pause stack & auto-resume', () => {
   it('pauses active timer on START_TIMER(pauseCurrent), auto-resumes on STOP_TIMER and CANCEL_TIMER, and supports Undo/Redo', () => {
@@ -253,6 +277,9 @@ describe('UI integration: pause active timer when launching another & auto-resum
       expect(app.state.activeTimer?.activity).toBe('Code Backend');
       expect(root.querySelector('[data-paused-timers-section="true"]')).toBeNull();
     });
+    const adjustedMeta = root.querySelector('[data-timer-start-meta="true"]');
+    expect(adjustedMeta?.textContent).toContain('Début ajusté :');
+    expect(adjustedMeta?.textContent).toContain('Reprise :');
 
     // 4. Pause "Code Backend" manually, verify floating bar shows paused state on another tab
     root.querySelector('[data-behavior-target="timer-pause"]').click();
