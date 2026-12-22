@@ -350,8 +350,9 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
     const searchInput = root.querySelector('[data-behavior-target="activity-chrono-search"]');
     searchInput.value = 'Faire à manger';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    const searchAsyncBtn = root.querySelector('[data-behavior-target="search-launch-async"]');
+    const searchAsyncBtn = root.querySelector('[data-behavior-target="search-launch-chrono"]');
     expect(searchAsyncBtn).toBeTruthy();
+    expect(searchAsyncBtn.textContent).toContain('Démarrer en parallèle');
     searchAsyncBtn.click();
 
     await vi.waitFor(() => {
