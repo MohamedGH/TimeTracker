@@ -516,6 +516,7 @@ export function filterEntriesForList({
   milestonePhaseFilter = 'all',
   searchQuery = '',
   todayDate = '',
+  selectedDate = '',
 } = {}) {
   const safeEntries = Array.isArray(entries) ? entries : [];
   const safeCategories = Array.isArray(categories) ? categories : [];
@@ -536,7 +537,10 @@ export function filterEntriesForList({
   return safeEntries.filter((entry) => {
     if (!entry || typeof entry !== 'object') return false;
 
-    if (dateFilter === 'today') {
+    if (dateFilter === 'selected') {
+      const matchesSelectedDate = Boolean(selectedDate) && (entry.date === selectedDate || entry.endDate === selectedDate);
+      if (!matchesSelectedDate) return false;
+    } else if (dateFilter === 'today') {
       const matchesToday = entry.date === refToday || (entry.endDate && entry.endDate === refToday);
       if (!matchesToday) return false;
     } else if (dateFilter === '7d') {
