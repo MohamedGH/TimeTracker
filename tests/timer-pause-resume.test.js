@@ -148,12 +148,11 @@ describe('Pause history normalization and exact audit trail', () => {
       { startTs: 700, endTs: 800 },
     ]);
     expect(normalized).toEqual([
-      { startTs: 100, endTs: 250 },
-      { startTs: 250, endTs: 500 },
+      { startTs: 100, endTs: 500 },
       { startTs: 600, endTs: 700 },
       { startTs: 700, endTs: 800 },
     ]);
-    expect(resolveTimerPauseData({ pauseHistory: normalized }).pausedMs).toBe(500);
+    expect(resolveTimerPauseData({ pauseHistory: normalized }).pausedMs).toBe(600);
   });
 });
 

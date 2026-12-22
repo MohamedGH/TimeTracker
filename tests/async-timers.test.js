@@ -346,7 +346,8 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
       expect(app.state.activeAsyncTimers[0].activity).toBe('Lecture');
     });
 
-    // 6. Launch another parallel activity directly from search ("⏳ Parallèle")
+    // 6. Switch the search to parallel mode, then launch another parallel activity.
+    root.querySelector('[data-behavior-target="search-mode-parallel"]').click();
     const searchInput = root.querySelector('[data-behavior-target="activity-chrono-search"]');
     searchInput.value = 'Faire à manger';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
@@ -398,6 +399,7 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
     const root = document.createElement('div');
     document.body.appendChild(root);
     const app = await createAppState();
+    expect(app.state.activeAsyncTimers).toHaveLength(0);
     const categoryId = app.state.categories[0].id;
     app.state.activities = [
       { id: 'master-worship', label: 'Activité principale', categoryId },
@@ -421,6 +423,7 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
     await vi.waitFor(() => {
       expect(app.state.activeTimer?.activity).toBe('Activité principale');
     });
+    expect(app.state.activeAsyncTimers).toHaveLength(0);
     const masterId = app.state.activeTimer.id;
 
     const masterSnapshot = structuredClone(app.state.activeTimer);
@@ -434,8 +437,7 @@ describe('UI integration: parallel/asynchronous activities alongside foreground 
     launchChild.click();
 
     await vi.waitFor(() => {
-      expect(app.state.activeAsyncTimers).toHaveLength(1);
-      expect(app.state.activeAsyncTimers[0].activity).toBe('Sous-activité trouvée');
+      expect(app.state.activeAsyncTimers.map(timer => timer.activity)).toEqual(['Sous-activité trouvée']);
     });
     expect(app.state.activeTimer.id).toBe(masterId);
     expect(app.state.activeTimer.activity).toBe('Activité principale');

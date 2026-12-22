@@ -50,13 +50,20 @@ export function normalizePauseHistory(pauseHistory = [], { startTs = null } = {}
       if (intervalStart <= previous.startTs) continue;
       previous.endTs = intervalStart;
     }
-    if (previous && isPositiveTimestamp(previous.endTs) && intervalStart < previous.endTs) {
-      intervalStart = previous.endTs;
-    }
 
     const hasEnd = isPositiveTimestamp(candidate.endTs);
     const intervalEnd = hasEnd ? Math.max(intervalStart, candidate.endTs) : null;
     if (hasEnd && intervalEnd <= intervalStart) continue;
+
+    // Overlapping imported/corrupted intervals represent one continuous pause.
+    // Merge their union instead of counting the overlap twice or inventing
+    // artificial pause/resume boundaries.
+    if (previous && isPositiveTimestamp(previous.endTs) && intervalStart < previous.endTs) {
+      if (intervalEnd !== null && intervalEnd > previous.endTs) {
+        previous.endTs = intervalEnd;
+      }
+      continue;
+    }
 
     normalized.push({
       startTs: intervalStart,
@@ -99,11 +106,15 @@ export function resolveTimerPauseData(timer = {}) {
     ? Math.max(0, Number(timer.pausedMs))
     : 0;
   const historyPausedMs = sumClosedPauseMs(pauseHistory);
+  const hasCompletedHistory = pauseHistory.some(interval => isPositiveTimestamp(interval.endTs));
+  // Once exact completed intervals exist, they are authoritative. Use the
+  // cumulative legacy field only for records without any completed intervals.
+  const reconciledPausedMs = hasCompletedHistory ? historyPausedMs : storedPausedMs;
 
   return {
     pauseHistory,
     pausedAt: openPause?.startTs ?? null,
-    pausedMs: Math.max(storedPausedMs, historyPausedMs),
+    pausedMs: reconciledPausedMs,
     completedPausedMs: historyPausedMs,
   };
 }
