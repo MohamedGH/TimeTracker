@@ -8324,6 +8324,28 @@ canvas {
   width: auto;
 }
 
+.entries-calendar-filter {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-height: 36px;
+  font-size: 13px;
+}
+
+.entries-calendar-input {
+  min-height: 36px;
+  min-width: 145px;
+  width: auto;
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--border, #c9c9c9);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--paper-raised, #fff);
+  color: var(--ink, inherit);
+  font: inherit;
+}
+
 .entries-filter-toggle .mode-toggle-btn {
   min-height: 36px;
   padding: 6px 12px;
