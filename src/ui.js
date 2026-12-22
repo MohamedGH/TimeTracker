@@ -59,6 +59,7 @@ import {
   resolveAdjustedTimerEnd,
   computePauseSummary,
   resolveAdjustedTimerStart,
+  formatPauseTimestamp,
   formatDelayLabel,
   elapsedSeconds,
   elapsedMinutes,
@@ -5238,6 +5239,14 @@ export function createUI({
         `${startLabel} · Temps actif cumulé : ${elapsedClock}${pauseStateLabel}${pauseLabel}`
       );
       info.append(titleLine, meta);
+      if (pSummary.intervals.length > 0) {
+        const historyText = pSummary.intervals.map((interval) => (
+          `${formatPauseTimestamp(interval.startTs)} → ${interval.isOngoing ? 'En cours' : formatPauseTimestamp(interval.endTs)} (${clock(interval.durationSecs)})`
+        ));
+        const history = node('div', 'paused-timer-pause-history', `Historique : ${historyText.join(' · ')}`);
+        history.dataset.timerPauseHistory = 'true';
+        info.appendChild(history);
+      }
 
       const pausedTokens = renderEntryMetaTokens({ entry: p, compact: true });
       if (pausedTokens) info.appendChild(pausedTokens);
@@ -5735,6 +5744,13 @@ export function createUI({
     ].filter(Boolean);
     const startMetaEl = node('div', 'timer-start-meta', startMetaParts.join(' · '));
     startMetaEl.dataset.timerStartMeta = 'true';
+    const pauseHistoryText = pausedSummary.intervals.map((interval) => (
+      `${formatPauseTimestamp(interval.startTs)} → ${interval.isOngoing ? 'En cours' : formatPauseTimestamp(interval.endTs)} (${clock(interval.durationSecs)})`
+    ));
+    const pauseHistoryEl = pauseHistoryText.length > 0
+      ? node('div', 'timer-pause-history', `Historique des pauses : ${pauseHistoryText.join(' · ')}`)
+      : null;
+    if (pauseHistoryEl) pauseHistoryEl.dataset.timerPauseHistory = 'true';
 
     const shiftRow = node('div', 'timer-adjust-row');
     shiftRow.dataset.timerAdjustRow = 'true';
@@ -5842,7 +5858,7 @@ export function createUI({
       geoRow.append(geoStatusEl, geoActionBtn);
     }
 
-    box.append(metaRow, clockNode, startMetaEl, shiftRow, endShiftRow);
+    box.append(metaRow, clockNode, startMetaEl, ...(pauseHistoryEl ? [pauseHistoryEl] : []), shiftRow, endShiftRow);
 
     const activeTokens = renderEntryMetaTokens({
       entry: t,
@@ -10503,7 +10519,9 @@ export function createUI({
             );
           }
           if (entryPauseSummary.intervals.length > 0) {
-            const intervalLabels = entryPauseSummary.intervals.map(iv => `${iv.startTime}→${iv.endTime}`);
+            const intervalLabels = entryPauseSummary.intervals.map(iv => (
+              `${formatPauseTimestamp(iv.startTs)}→${iv.endTs ? formatPauseTimestamp(iv.endTs) : 'En cours'} (${clock(iv.durationSecs)})`
+            ));
             parts.push(
               entryPauseSummary.totalPausedMs > 0
                 ? `(${intervalLabels.join(', ')})`

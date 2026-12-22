@@ -13,6 +13,10 @@ import {
   pauseTimerState,
   resumeTimerState,
   shiftActiveTimerStart,
+  computePauseSummary,
+  finalizePauseHistory,
+  formatLocalDateAndClock,
+  resolveAdjustedTimerEnd,
 } from './timer.js';
 import { today } from './time.js';
 import { createDefaultQuickTilesConfig } from './mobile/quick-tiles.js';
@@ -391,10 +395,15 @@ export function appReducer(state, action) {
       if (!state.activeTimer) return state;
       const t = state.activeTimer;
       const nowTs = Number.isFinite(Number(action.payload?.nowTs)) ? Number(action.payload.nowTs) : Date.now();
-      const end = action.payload?.end || formatCurrentClock();
-      const activeMs = getTimerActiveMs(t, nowTs);
+      const resolvedEnd = resolveAdjustedTimerEnd(t, nowTs);
+      const end = action.payload?.end || action.payload?.endTime || resolvedEnd.endTime;
+      const endDate = action.payload?.endDate || resolvedEnd.endDate;
+      const effectiveEndTs = resolvedEnd.endTs;
+      const activeMs = getTimerActiveMs(t, effectiveEndTs);
       const durationMinutes = Math.max(0, Math.floor(activeMs / 60000));
       const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
+      const closedPauseHistory = finalizePauseHistory(t, effectiveEndTs);
+      const pauseSummary = computePauseSummary(closedPauseHistory, { pausedMs: t.pausedMs });
       const entry = createTimeEntry({
         id: action.payload?.entryId || crypto.randomUUID(),
         activity: t.activity,
@@ -402,10 +411,12 @@ export function appReducer(state, action) {
         date: t.date,
         start: t.startTime,
         end,
-        endDate: t.date === today() ? t.date : today(),
+        endDate,
         mins: durationMinutes,
         durationSecs,
         viaTimer: true,
+        ...(closedPauseHistory.length > 0 ? { pauseHistory: closedPauseHistory } : {}),
+        ...(pauseSummary.totalPausedMs > 0 ? { pausedMs: pauseSummary.totalPausedMs } : {}),
         startLocation: t.startLocation ?? t.location ?? null,
         endLocation: action.payload?.endLocation ?? action.payload?.location ?? null,
         content: action.payload?.content ?? t.content ?? '',
@@ -421,7 +432,6 @@ export function appReducer(state, action) {
         processStepIndex: t.processStepIndex ?? state.activeTemplateRun?.currentIndex,
       });
 
-      // Update or record the activity usage metadata
       const nextActivities = updateActivityUsage(
         state.activities,
         t.activity,
@@ -518,8 +528,6 @@ export function appReducer(state, action) {
       const {
         timerId,
         nowTs = Date.now(),
-        end = formatCurrentClock(),
-        endDate = today(),
         entryId,
         endLocation = null,
       } = action.payload || {};
@@ -527,9 +535,14 @@ export function appReducer(state, action) {
       const target = timerId ? list.find(t => t.id === timerId) : list[0];
       if (!target) return state;
 
+      const stopClock = formatLocalDateAndClock(nowTs);
+      const end = action.payload?.end || action.payload?.endTime || stopClock.startTime;
+      const endDate = action.payload?.endDate || stopClock.date;
       const activeMs = getTimerActiveMs(target, nowTs);
       const durationMinutes = Math.max(0, Math.floor(activeMs / 60000));
       const durationSecs = activeMs > 0 ? Math.max(1, Math.floor(activeMs / 1000)) : 0;
+      const closedPauseHistory = finalizePauseHistory(target, nowTs);
+      const pauseSummary = computePauseSummary(closedPauseHistory, { pausedMs: target.pausedMs });
       const entry = createTimeEntry({
         id: entryId || crypto.randomUUID(),
         activity: target.activity,
@@ -537,10 +550,12 @@ export function appReducer(state, action) {
         date: target.date,
         start: target.startTime,
         end,
-        endDate: target.date === endDate ? target.date : endDate,
+        endDate,
         mins: durationMinutes,
         durationSecs,
         viaTimer: true,
+        ...(closedPauseHistory.length > 0 ? { pauseHistory: closedPauseHistory } : {}),
+        ...(pauseSummary.totalPausedMs > 0 ? { pausedMs: pauseSummary.totalPausedMs } : {}),
         startLocation: target.startLocation ?? target.location ?? null,
         endLocation,
         content: target.content || '',

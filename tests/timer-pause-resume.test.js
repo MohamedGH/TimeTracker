@@ -8,6 +8,10 @@ import {
   elapsedMinutes,
   timerToEntry,
   resolveAdjustedTimerStart,
+  normalizePauseHistory,
+  resolveTimerPauseData,
+  computePauseSummary,
+  formatPauseTimestamp,
 } from '../src/core/timer.js';
 import { createStateManager } from '../src/core/state-manager.js';
 import { DEFAULT_CATEGORIES } from '../src/core/model.js';
@@ -73,6 +77,158 @@ describe('Pause & Resume Timer domain helpers', () => {
     expect(adjusted.hasPause).toBe(true);
     expect(elapsedMinutes(secondResume, t0 + 70 * 60_000)).toBe(45);
   });
+
+describe('Pause history normalization and exact audit trail', () => {
+  it('keeps exact pause intervals and dates across midnight and multiple resumptions', () => {
+    const t0 = new Date(2026, 11, 1, 23, 50, 0, 0).getTime();
+    const timer = createTimerState({
+      id: 'midnight-pause',
+      activity: 'Travail de nuit',
+      categoryId: 'travail',
+      startTs: t0,
+      startTime: '23:50',
+      date: '2026-12-01',
+    });
+
+    const firstPause = pauseTimerState(timer, t0 + 5 * 60_000);
+    const firstResume = resumeTimerState(firstPause, t0 + 15 * 60_000);
+    const secondPause = pauseTimerState(firstResume, t0 + 25 * 60_000);
+    const secondResume = resumeTimerState(secondPause, t0 + 30 * 60_000);
+    const summary = computePauseSummary(secondResume.pauseHistory, {
+      pausedMs: secondResume.pausedMs,
+      nowTs: t0 + 40 * 60_000,
+    });
+
+    expect(secondResume.pauseHistory).toEqual([
+      { startTs: t0 + 5 * 60_000, endTs: t0 + 15 * 60_000 },
+      { startTs: t0 + 25 * 60_000, endTs: t0 + 30 * 60_000 },
+    ]);
+    expect(secondResume.pausedMs).toBe(15 * 60_000);
+    expect(summary.pauseCount).toBe(2);
+    expect(summary.totalPausedMs).toBe(15 * 60_000);
+    expect(summary.intervals[0].startDate).toBe('2026-12-01');
+    expect(summary.intervals[0].endDate).toBe('2026-12-02');
+    expect(formatPauseTimestamp(t0 + 5 * 60_000)).toBe('01/12/2026 23:55:00');
+    expect(formatPauseTimestamp(t0 + 15 * 60_000)).toBe('02/12/2026 00:05:00');
+  });
+
+  it('makes repeated pause actions idempotent and restores a missing pausedAt from an open interval', () => {
+    const t0 = 1_800_000_000_000;
+    const running = createTimerState({
+      id: 'pause-idempotent',
+      activity: 'Analyse',
+      categoryId: 'travail',
+      startTs: t0,
+      startTime: '10:00',
+      date: '2027-01-15',
+    });
+    const paused = pauseTimerState(running, t0 + 60_000);
+    const pausedAgain = pauseTimerState(paused, t0 + 90_000);
+    expect(pausedAgain.pauseHistory).toHaveLength(1);
+    expect(pausedAgain.pausedAt).toBe(t0 + 60_000);
+
+    const legacyOpen = createTimerState({
+      ...running,
+      pausedAt: undefined,
+      pauseHistory: [{ startTs: t0 + 120_000 }],
+    });
+    expect(legacyOpen.pausedAt).toBe(t0 + 120_000);
+    const resumed = resumeTimerState(legacyOpen, t0 + 180_000);
+    expect(resumed.pausedAt).toBeUndefined();
+    expect(resumed.pausedMs).toBe(60_000);
+    expect(resumed.pauseHistory[0].endTs).toBe(t0 + 180_000);
+  });
+
+  it('sorts pause intervals, closes missing boundaries and removes overlaps', () => {
+    const normalized = normalizePauseHistory([
+      { startTs: 300, endTs: 500 },
+      { startTs: 100, endTs: 250 },
+      { startTs: 200, endTs: 400 },
+      { startTs: 600 },
+      { startTs: 700, endTs: 800 },
+    ]);
+    expect(normalized).toEqual([
+      { startTs: 100, endTs: 250 },
+      { startTs: 250, endTs: 500 },
+      { startTs: 600, endTs: 700 },
+      { startTs: 700, endTs: 800 },
+    ]);
+    expect(resolveTimerPauseData({ pauseHistory: normalized }).pausedMs).toBe(500);
+  });
+});
+
+describe('Pause history persistence on stop', () => {
+  it('stores the complete pause history and cumulative pause duration when stopping a resumed timer', () => {
+    const t0 = new Date(2026, 11, 1, 9, 0, 0, 0).getTime();
+    const sm = createStateManager({
+      initialState: {
+        entries: [],
+        activities: [],
+        categories: [...DEFAULT_CATEGORIES],
+        activeTimer: null,
+        pausedTimers: [],
+      },
+      persistFn: () => Promise.resolve(),
+    });
+
+    sm.actions.startTimer({
+      id: 'timer-with-pauses',
+      activity: 'Rédaction',
+      categoryId: 'travail',
+      startTs: t0,
+      startTime: '09:00',
+      date: '2026-12-01',
+    });
+    sm.actions.pauseActiveTimer({ nowTs: t0 + 60_000 });
+    sm.actions.resumePausedTimer({ timerId: 'timer-with-pauses', nowTs: t0 + 180_000 });
+    sm.actions.pauseActiveTimer({ nowTs: t0 + 240_000 });
+    sm.actions.resumePausedTimer({ timerId: 'timer-with-pauses', nowTs: t0 + 300_000 });
+    sm.actions.stopTimer({ nowTs: t0 + 360_000 });
+
+    const entry = sm.getState().entries[0];
+    expect(entry.pauseHistory).toEqual([
+      { startTs: t0 + 60_000, endTs: t0 + 180_000 },
+      { startTs: t0 + 240_000, endTs: t0 + 300_000 },
+    ]);
+    expect(entry.pausedMs).toBe(180_000);
+    expect(entry.mins).toBe(3);
+    expect(entry.end).toBe('09:06');
+    expect(entry.endDate).toBe('2026-12-01');
+  });
+
+  it('records the end of an ongoing pause when a paused timer is finished', () => {
+    const t0 = new Date(2026, 11, 1, 23, 59, 0, 0).getTime();
+    const sm = createStateManager({
+      initialState: {
+        entries: [],
+        activities: [],
+        categories: [...DEFAULT_CATEGORIES],
+        activeTimer: null,
+        pausedTimers: [],
+      },
+      persistFn: () => Promise.resolve(),
+    });
+    sm.actions.startTimer({
+      id: 'timer-stopped-paused',
+      activity: 'Lecture',
+      categoryId: 'travail',
+      startTs: t0,
+      startTime: '23:59',
+      date: '2026-12-01',
+    });
+    sm.actions.pauseActiveTimer({ nowTs: t0 + 60_000 });
+    sm.actions.stopPausedTimer({ timerId: 'timer-stopped-paused', nowTs: t0 + 180_000 });
+
+    const entry = sm.getState().entries[0];
+    expect(entry.pauseHistory).toEqual([
+      { startTs: t0 + 60_000, endTs: t0 + 180_000 },
+    ]);
+    expect(entry.pausedMs).toBe(120_000);
+    expect(entry.mins).toBe(1);
+    expect(entry.end).toBe('00:02');
+    expect(entry.endDate).toBe('2026-12-02');
+  });
+});
 
 describe('StateManager pause stack & auto-resume', () => {
   it('pauses active timer on START_TIMER(pauseCurrent), auto-resumes on STOP_TIMER and CANCEL_TIMER, and supports Undo/Redo', () => {
