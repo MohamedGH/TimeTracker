@@ -616,7 +616,8 @@ export function createUI({
   let pausedQuickAttachId = null;
   let asyncQuickAttachId = null;
   const expandedCoalescedGroupKeys = new Set();
-  let entriesDateFilter = 'all'; // 'all' | 'today' | '7d'
+  let entriesDateFilter = 'all'; // 'all' | 'today' | '7d' | 'selected'
+  let entriesSelectedDate = ''; // YYYY-MM-DD selected in the history calendar
   let entriesCategoryFilter = 'all';
   let entriesActivityFilter = 'all';
   let entriesSearchQuery = '';
@@ -10147,13 +10148,23 @@ export function createUI({
 
     toggleWrap.append(allBtn, todayBtn, weekBtn);
 
+    const calendarWrap = node('label', 'entries-calendar-filter');
+    calendarWrap.appendChild(node('span', 'muted', 'Afficher le jour :'));
+    const calendarInput = document.createElement('input');
+    calendarInput.type = 'date';
+    calendarInput.className = 'entries-calendar-input';
+    calendarInput.value = entriesSelectedDate;
+    calendarInput.dataset.behaviorTarget = 'entries-calendar-date';
+    calendarInput.setAttribute('aria-label', 'Choisir le jour à afficher');
+    calendarWrap.appendChild(calendarInput);
+
     const filterActions = node('div', 'entries-filter-meta');
     const summarySpan = node('span', 'entries-today-total muted', '');
     const selectAllBtn = button('Tout sélectionner', 'small secondary', 'entries-select-all');
     const resetBtn = button('Réinitialiser', 'small secondary', 'entries-filter-reset');
     filterActions.append(summarySpan, selectAllBtn, resetBtn);
 
-    filterRow.append(toggleWrap, filterActions);
+    filterRow.append(toggleWrap, calendarWrap, filterActions);
 
     const { details: entriesFiltersDetails, body: entriesFiltersBody } = createCollapsibleSubpanel({
       key: 'entries-filters',
@@ -10186,6 +10197,7 @@ export function createUI({
         milestonePhaseFilter: entriesMilestonePhaseFilter,
         searchQuery: entriesSearchQuery,
         todayDate: todayStr,
+        selectedDate: entriesSelectedDate,
       });
       const hasCustomFilter = Boolean(
         entriesSearchQuery.trim()
@@ -10780,23 +10792,37 @@ export function createUI({
       entriesMilestonePhaseFilter = milestonePhaseSelect.value || 'all';
       renderEntriesList();
     });
+    calendarInput.addEventListener('change', () => {
+      entriesSelectedDate = calendarInput.value || '';
+      entriesDateFilter = entriesSelectedDate ? 'selected' : 'all';
+      rebuildActivitySelectOptions();
+      renderEntriesList();
+    });
     allBtn.onclick = () => {
       entriesDateFilter = 'all';
+      entriesSelectedDate = '';
+      calendarInput.value = '';
       rebuildActivitySelectOptions();
       renderEntriesList();
     };
     todayBtn.onclick = () => {
       entriesDateFilter = 'today';
+      entriesSelectedDate = '';
+      calendarInput.value = '';
       rebuildActivitySelectOptions();
       renderEntriesList();
     };
     weekBtn.onclick = () => {
       entriesDateFilter = '7d';
+      entriesSelectedDate = '';
+      calendarInput.value = '';
       rebuildActivitySelectOptions();
       renderEntriesList();
     };
     resetBtn.onclick = () => {
       entriesDateFilter = 'all';
+      entriesSelectedDate = '';
+      calendarInput.value = '';
       entriesCategoryFilter = 'all';
       entriesActivityFilter = 'all';
       entriesTagFilter = 'all';
