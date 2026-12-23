@@ -5224,9 +5224,11 @@ export function createUI({
         pausedAt: p.pausedAt,
       });
       const adjustedStartInfo = resolveAdjustedTimerStart(p);
-      const startLabel = adjustedStartInfo?.hasPause
-        ? `Début ajusté : ${adjustedStartInfo.startTime}`
-        : `Début : ${p.startTime}`;
+      const startLabel = adjustedStartInfo?.resumeTime
+        ? `Reprise : ${adjustedStartInfo.resumeTime}`
+        : (adjustedStartInfo?.hasPause
+          ? `Début ajusté : ${adjustedStartInfo.startTime}`
+          : `Début : ${p.startTime}`);
       const pauseStateLabel = adjustedStartInfo?.pauseStartTime
         ? ` · Pause depuis : ${adjustedStartInfo.pauseStartTime}`
         : (adjustedStartInfo?.resumeTime ? ` · Reprise : ${adjustedStartInfo.resumeTime}` : '');
@@ -5732,9 +5734,15 @@ export function createUI({
     const adjustedEndInfo = resolveAdjustedTimerEnd(t, nowTsForView);
     const adjustedStartInfo = resolveAdjustedTimerStart(t);
     const hasAdjustedEnd = Boolean(Number.isFinite(Number(t.adjustedEndTs)) && Number(t.adjustedEndTs) > 0);
-    const startLabel = adjustedStartInfo?.hasPause
-      ? `Début ajusté : ${adjustedStartInfo.startTime}${adjustedStartInfo.date && adjustedStartInfo.date !== today() ? ` (${adjustedStartInfo.date})` : ''}`
-      : `Début : ${t.startTime}${t.date && t.date !== today() ? ` (${t.date})` : ''}`;
+    const adjustedStartDateLabel = adjustedStartInfo?.date && adjustedStartInfo.date !== today()
+      ? ` (${adjustedStartInfo.date})`
+      : '';
+    const originalStartDateLabel = t.date && t.date !== today() ? ` (${t.date})` : '';
+    const startLabel = adjustedStartInfo?.resumeTime
+      ? `Reprise : ${adjustedStartInfo.resumeTime}${adjustedStartDateLabel}`
+      : (adjustedStartInfo?.hasPause
+        ? `Début ajusté : ${adjustedStartInfo.startTime}${adjustedStartDateLabel}`
+        : `Début : ${t.startTime}${originalStartDateLabel}`);
     const startMetaParts = [
       startLabel,
       pausedSummary.totalPausedMs > 0
