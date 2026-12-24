@@ -301,6 +301,9 @@ export function appReducer(state, action) {
       const resolvedEndContent = typeof endContent === 'string'
         ? endContent
         : (savedMatch?.endContent || '');
+      const inheritedTimerGroupId = pauseCurrent && state.activeTimer
+        ? (state.activeTimer.timerGroupId || state.activeTimer.id || null)
+        : (state.pausedTimers?.[0]?.timerGroupId || state.pausedTimers?.[0]?.id || null);
       const timer = createActiveTimer({
         id: action.payload?.id ?? null,
         activity,
@@ -308,6 +311,7 @@ export function appReducer(state, action) {
         date: date || today(),
         startTime: startTime || formatCurrentClock(),
         startTs,
+        timerGroupId: inheritedTimerGroupId,
         startLocation: startLocation ?? location,
         content: resolvedContent,
         startContent: resolvedStartContent,
@@ -344,6 +348,7 @@ export function appReducer(state, action) {
           mins: prevMins,
           durationSecs: prevDurationSecs,
           viaTimer: true,
+          timerGroupId: prevTimer.timerGroupId || null,
           startLocation: prevTimer.startLocation ?? prevTimer.location ?? null,
           endLocation: endLocation ?? null,
           content: prevTimer.content ?? '',
@@ -420,6 +425,7 @@ export function appReducer(state, action) {
         mins: durationMinutes,
         durationSecs,
         viaTimer: true,
+        timerGroupId: t.timerGroupId || null,
         ...(closedPauseHistory.length > 0 ? { pauseHistory: closedPauseHistory } : {}),
         ...(pauseSummary.totalPausedMs > 0 ? { pausedMs: pauseSummary.totalPausedMs } : {}),
         startLocation: t.startLocation ?? t.location ?? null,
@@ -561,7 +567,8 @@ export function appReducer(state, action) {
         mins: durationMinutes,
         durationSecs,
         viaTimer: true,
-        ...(closedPauseHistory.length > 0 ? { pauseHistory: closedPauseHistory } : {}),
+        timerGroupId: target.timerGroupId || target.id || null,
+        ...(closedPauseHistory.length > 0 ? { pauseHistory: closedPauseHistory } : {})
         ...(pauseSummary.totalPausedMs > 0 ? { pausedMs: pauseSummary.totalPausedMs } : {}),
         startLocation: target.startLocation ?? target.location ?? null,
         endLocation,
@@ -1833,13 +1840,17 @@ function createPausedSnapshot(activeTimer, activeTemplateRun, nowTs = Date.now()
   if (!activeTimer) return null;
   const paused = pauseTimerState(activeTimer, nowTs);
   if (!paused) return null;
+  const groupedPaused = {
+    ...paused,
+    timerGroupId: activeTimer.timerGroupId || activeTimer.id || crypto.randomUUID(),
+  };
   if (activeTemplateRun && activeTemplateRun.stepState === 'running') {
     return {
-      ...paused,
+      ...groupedPaused,
       pausedTemplateRun: activeTemplateRun,
     };
   }
-  return paused;
+  return groupedPaused;
 }
 
 function resumeFromPausedQueue(pausedTimers = [], timerId = null, nowTs = Date.now()) {
