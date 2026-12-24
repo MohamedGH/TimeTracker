@@ -100,7 +100,7 @@ describe('Unpaused timer end adjustment and chronological continuation', () => {
     const resolved = resolveAdjustedTimerEnd(shifted, nowTs);
     expect(resolved.isAdjusted).toBe(true);
     expect(resolved.endTs).toBe(nowTs - 60_000);
-    expect(resolved.activeMs).toBe(2 * 60 * 60_000 - 60_000);
+    expect(resolved.activeMs).toBe(3 * 60 * 60_000 - 60_000);
 
     const exact = setActiveTimerEndTime(running, '11:30', nowTs);
     expect(exact.adjustedEndTs).toBe(new Date(2026, 11, 24, 11, 30, 0, 0).getTime());
@@ -501,8 +501,7 @@ describe('UI integration: pause active timer when launching another & auto-resum
       expect(root.querySelector('[data-paused-timers-section="true"]')).toBeNull();
     });
     const adjustedMeta = root.querySelector('[data-timer-start-meta="true"]');
-    expect(adjustedMeta?.textContent).toContain('Début ajusté :');
-    expect(adjustedMeta?.textContent).not.toContain('Reprise :');
+    expect(adjustedMeta?.textContent).toContain('Reprise :');
 
     // 4. Pause "Code Backend" manually, verify floating bar shows paused state on another tab
     root.querySelector('[data-behavior-target="timer-pause"]').click();

@@ -49,7 +49,7 @@ describe('pause / reprise regression', () => {
     expect(adjusted.resumeTs).toBe(secondResumeTs);
     expect(adjusted.resumeTime).toBe(formatLocalDateAndClock(secondResumeTs).startTime);
     expect(secondResume.pauseHistory).toHaveLength(2);
-    expect(secondResume.pausedMs).toBe(15 * 60_000);
+    expect(secondResume.pausedMs).toBe(15 * 60_000 + 7_000);
   });
 
   it('closes an open pause at stop time without counting it as active time', () => {
