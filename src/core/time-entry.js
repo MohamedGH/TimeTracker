@@ -61,6 +61,7 @@ export function createTimeEntry({
   mins,
   durationSecs,
   viaTimer,
+  timerGroupId,
   isAsync,
   parallelWith,
   parallelEntryId,
@@ -98,6 +99,7 @@ export function createTimeEntry({
   const resolvedDurationSecs = hasDurationSecs ? Math.round(Number(durationSecs)) : null;
   const resolvedStartTs = Number.isFinite(Number(startTs)) && Number(startTs) > 0 ? Number(startTs) : null;
   const resolvedEndTs = Number.isFinite(Number(endTs)) && Number(endTs) > 0 ? Number(endTs) : null;
+  const resolvedTimerGroupId = typeof timerGroupId === 'string' && timerGroupId.trim() ? timerGroupId.trim() : '';
   const resolvedStartLoc = normalizeLocation(startLocation ?? location);
   const resolvedEndLoc = normalizeLocation(endLocation);
   const resolvedLocations = Array.isArray(locations)
@@ -169,6 +171,7 @@ export function createTimeEntry({
     mins: duration,
     ...(resolvedDurationSecs !== null ? { durationSecs: resolvedDurationSecs } : {}),
     ...(typeof viaTimer === 'boolean' ? { viaTimer } : {}),
+    ...(resolvedTimerGroupId ? { timerGroupId: resolvedTimerGroupId } : {}),
     ...(resolvedIsAsync ? { isAsync: true } : {}),
     ...(resolvedParallelWith ? { parallelWith: resolvedParallelWith } : {}),
     ...(resolvedParallelEntryId ? { parallelEntryId: resolvedParallelEntryId } : {}),
@@ -223,6 +226,7 @@ export function isTimeEntry(value) {
     (value.startTs === undefined || (Number.isFinite(Number(value.startTs)) && Number(value.startTs) > 0)) &&
     (value.endTs === undefined || (Number.isFinite(Number(value.endTs)) && Number(value.endTs) > 0)) &&
     (value.viaTimer === undefined || typeof value.viaTimer === 'boolean') &&
+    (value.timerGroupId === undefined || value.timerGroupId === null || typeof value.timerGroupId === 'string') &&
     (value.isAsync === undefined || typeof value.isAsync === 'boolean') &&
     (value.parallelWith === undefined || value.parallelWith === null || typeof value.parallelWith === 'string') &&
     (value.parallelEntryId === undefined || value.parallelEntryId === null || typeof value.parallelEntryId === 'string') &&
