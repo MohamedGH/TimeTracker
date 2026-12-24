@@ -568,7 +568,7 @@ export function appReducer(state, action) {
         durationSecs,
         viaTimer: true,
         timerGroupId: target.timerGroupId || target.id || null,
-        ...(closedPauseHistory.length > 0 ? { pauseHistory: closedPauseHistory } : {})
+        ...(closedPauseHistory.length > 0 ? { pauseHistory: closedPauseHistory } : {}),
         ...(pauseSummary.totalPausedMs > 0 ? { pausedMs: pauseSummary.totalPausedMs } : {}),
         startLocation: target.startLocation ?? target.location ?? null,
         endLocation,
