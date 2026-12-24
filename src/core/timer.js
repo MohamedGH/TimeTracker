@@ -728,7 +728,7 @@ export function timerToEntry(timer, endTime = null, endDate = null, id = crypto.
     durationSecs,
     viaTimer: true,
     ...(typeof timer.timerGroupId === 'string' && timer.timerGroupId.trim() ? { timerGroupId: timer.timerGroupId.trim() } : {}),
-    ...(closedHistory.length > 0 ? { pauseHistory: closedHistory } : {})
+    ...(closedHistory.length > 0 ? { pauseHistory: closedHistory } : {}),
     ...(pauseSummary.totalPausedMs > 0 ? { pausedMs: pauseSummary.totalPausedMs } : {}),
     ...(startLocation ? { startLocation } : {}),
     ...(normalizedEnd ? { endLocation: normalizedEnd } : {}),
