@@ -28,6 +28,7 @@ describe('Pause & Resume Timer domain helpers', () => {
     const t0 = 1_700_000_000_000;
     const running = createTimerState({
       id: 't-a',
+      timerGroupId: 'group-t-a',
       activity: 'Deep Work',
       categoryId: 'travail',
       startTs: t0,
@@ -55,6 +56,7 @@ describe('Pause & Resume Timer domain helpers', () => {
     const entry = timerToEntry(resumed, '09:15', '2026-12-01', 'entry-1', null, finalNow);
     expect(entry.mins).toBe(5);
     expect(entry.activity).toBe('Deep Work');
+    expect(entry.timerGroupId).toBe('group-t-a');
   });
 });
 
@@ -528,5 +530,79 @@ describe('UI integration: pause active timer when launching another & auto-resum
 
     ui.destroy();
     root.remove();
+  });
+});
+
+
+describe('Paused timer activity grouping', () => {
+  it('shares one stable group reference across an interrupted activity and its resumed timer', () => {
+    const t0 = new Date(2026, 11, 24, 9, 0, 0, 0).getTime();
+    const sm = createStateManager({
+      initialState: {
+        entries: [],
+        activities: [],
+        categories: [...DEFAULT_CATEGORIES],
+        activeTimer: null,
+        pausedTimers: [],
+      },
+      persistFn: () => Promise.resolve(),
+    });
+
+    sm.actions.startTimer({
+      id: 'paused-parent-timer',
+      activity: 'Travail principal',
+      categoryId: 'travail',
+      startTs: t0,
+      startTime: '09:00',
+      date: '2026-12-24',
+    });
+    sm.actions.startTimer({
+      id: 'interruption-timer',
+      activity: 'Interruption',
+      categoryId: 'travail',
+      startTs: t0 + 5 * 60_000,
+      startTime: '09:05',
+      date: '2026-12-24',
+    }, { pauseCurrent: true });
+
+    const groupId = sm.getState().activeTimer.timerGroupId;
+    expect(groupId).toBe('paused-parent-timer');
+    expect(sm.getState().pausedTimers[0].timerGroupId).toBe(groupId);
+
+    sm.actions.stopTimer({ nowTs: t0 + 10 * 60_000 });
+    expect(sm.getState().entries[0].activity).toBe('Interruption');
+    expect(sm.getState().entries[0].timerGroupId).toBe(groupId);
+    expect(sm.getState().activeTimer.id).toBe('paused-parent-timer');
+    expect(sm.getState().activeTimer.timerGroupId).toBe(groupId);
+
+    sm.actions.stopTimer({ nowTs: t0 + 15 * 60_000 });
+    expect(sm.getState().entries.map(entry => entry.timerGroupId)).toEqual([groupId, groupId]);
+  });
+
+  it('retains the group reference when a paused timer is ended without resuming it', () => {
+    const t0 = new Date(2026, 11, 24, 10, 0, 0, 0).getTime();
+    const sm = createStateManager({
+      initialState: {
+        entries: [],
+        activities: [],
+        categories: [...DEFAULT_CATEGORIES],
+        activeTimer: null,
+        pausedTimers: [],
+      },
+      persistFn: () => Promise.resolve(),
+    });
+
+    sm.actions.startTimer({
+      id: 'stopped-while-paused',
+      activity: 'Lecture',
+      categoryId: 'travail',
+      startTs: t0,
+      startTime: '10:00',
+      date: '2026-12-24',
+    });
+    sm.actions.pauseActiveTimer({ nowTs: t0 + 60_000 });
+    sm.actions.stopPausedTimer({ timerId: 'stopped-while-paused', nowTs: t0 + 5 * 60_000 });
+
+    expect(sm.getState().entries[0].timerGroupId).toBe('stopped-while-paused');
   });
 });
