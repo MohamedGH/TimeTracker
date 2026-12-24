@@ -220,6 +220,7 @@ export function createActiveTimer({
   tags = [],
   milestones = [],
   referenceLinks = [],
+  timerGroupId = null,
   processId = null,
   processName = null,
   processRunId = null,
@@ -237,6 +238,7 @@ export function createActiveTimer({
   const resolvedTags = normalizeEntryTagRefs(tags, { defaultPhase: TAG_PHASES.AVANT });
   const resolvedMilestones = normalizeEntryMilestones(milestones, { defaultPhase: MILESTONE_PHASES.AVANT });
   const resolvedReferenceLinks = normalizeReferenceLinks(referenceLinks);
+  const resolvedTimerGroupId = typeof timerGroupId === 'string' && timerGroupId.trim() ? timerGroupId.trim() : '';
   const resolvedProcessId = typeof processId === 'string' && processId.trim() ? processId.trim() : '';
   const resolvedProcessName = typeof processName === 'string' && processName.trim() ? processName.trim() : '';
   const resolvedProcessRunId = typeof processRunId === 'string' && processRunId.trim() ? processRunId.trim() : '';
@@ -255,6 +257,7 @@ export function createActiveTimer({
     startTs,
     startTime,
     date,
+    ...(resolvedTimerGroupId ? { timerGroupId: resolvedTimerGroupId } : {}),
     ...(safePausedMs > 0 ? { pausedMs: safePausedMs } : {}),
     ...(safePausedAt ? { pausedAt: safePausedAt } : {}),
     ...(safeAdjustedEndTs ? { adjustedEndTs: safeAdjustedEndTs } : {}),
@@ -724,7 +727,8 @@ export function timerToEntry(timer, endTime = null, endDate = null, id = crypto.
     mins,
     durationSecs,
     viaTimer: true,
-    ...(closedHistory.length > 0 ? { pauseHistory: closedHistory } : {}),
+    ...(typeof timer.timerGroupId === 'string' && timer.timerGroupId.trim() ? { timerGroupId: timer.timerGroupId.trim() } : {}),
+    ...(closedHistory.length > 0 ? { pauseHistory: closedHistory } : {})
     ...(pauseSummary.totalPausedMs > 0 ? { pausedMs: pauseSummary.totalPausedMs } : {}),
     ...(startLocation ? { startLocation } : {}),
     ...(normalizedEnd ? { endLocation: normalizedEnd } : {}),
