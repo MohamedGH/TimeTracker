@@ -517,11 +517,17 @@ export function filterEntriesForList({
   searchQuery = '',
   todayDate = '',
   selectedDate = '',
+  dateFrom = '',
+  dateTo = '',
 } = {}) {
   const safeEntries = Array.isArray(entries) ? entries : [];
   const safeCategories = Array.isArray(categories) ? categories : [];
   const refToday = isDate(todayDate) ? todayDate : new Date().toISOString().slice(0, 10);
   const cutoff7d = addDays(refToday, -6);
+  const validDateFrom = isDate(dateFrom) ? dateFrom : '';
+  const validDateTo = isDate(dateTo) ? dateTo : '';
+  const rangeStart = validDateFrom && validDateTo && validDateFrom > validDateTo ? validDateTo : validDateFrom;
+  const rangeEnd = validDateFrom && validDateTo && validDateFrom > validDateTo ? validDateFrom : validDateTo;
 
   let allowedCategoryIds = null;
   if (categoryFilter && categoryFilter !== 'all' && categoryFilter !== '__uncategorized__') {
@@ -537,7 +543,16 @@ export function filterEntriesForList({
   return safeEntries.filter((entry) => {
     if (!entry || typeof entry !== 'object') return false;
 
-    if (dateFilter === 'selected') {
+    if (dateFilter === 'range') {
+      if (!rangeStart && !rangeEnd) return false;
+      const entryStartDate = isDate(entry.date) ? entry.date : '';
+      const entryEndDate = isDate(entry.endDate) ? entry.endDate : entryStartDate;
+      const effectiveStart = entryStartDate || entryEndDate;
+      const effectiveEnd = entryEndDate || entryStartDate;
+      const overlapsStart = !rangeStart || Boolean(effectiveEnd && effectiveEnd >= rangeStart);
+      const overlapsEnd = !rangeEnd || Boolean(effectiveStart && effectiveStart <= rangeEnd);
+      if (!overlapsStart || !overlapsEnd) return false;
+    } else if (dateFilter === 'selected') {
       const matchesSelectedDate = Boolean(selectedDate) && (entry.date === selectedDate || entry.endDate === selectedDate);
       if (!matchesSelectedDate) return false;
     } else if (dateFilter === 'today') {

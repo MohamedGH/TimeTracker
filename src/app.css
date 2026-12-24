@@ -8328,9 +8328,16 @@ canvas {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 9px;
   min-height: 36px;
   font-size: 13px;
+}
+
+.entries-date-filter-field {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 7px;
 }
 
 .entries-calendar-input {
@@ -8346,6 +8353,10 @@ canvas {
   font: inherit;
 }
 
+.entries-date-range-input {
+  min-width: 132px;
+}
+
 .entries-filter-toggle .mode-toggle-btn {
   min-height: 36px;
   padding: 6px 12px;
@@ -8359,6 +8370,21 @@ canvas {
 }
 
 @media (max-width: 560px) {
+  .entries-calendar-filter {
+    width: 100%;
+    align-items: stretch;
+  }
+
+  .entries-date-filter-field {
+    flex: 1 1 155px;
+    justify-content: space-between;
+  }
+
+  .entries-calendar-input {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+
   .today-timeline-row {
     flex-wrap: wrap;
     row-gap: 6px;

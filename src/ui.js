@@ -618,8 +618,10 @@ export function createUI({
   let pausedQuickAttachId = null;
   let asyncQuickAttachId = null;
   const expandedCoalescedGroupKeys = new Set();
-  let entriesDateFilter = 'all'; // 'all' | 'today' | '7d' | 'selected'
+  let entriesDateFilter = 'all'; // 'all' | 'today' | '7d' | 'selected' | 'range'
   let entriesSelectedDate = ''; // YYYY-MM-DD selected in the history calendar
+  let entriesDateRangeStart = '';
+  let entriesDateRangeEnd = '';
   let entriesCategoryFilter = 'all';
   let entriesActivityFilter = 'all';
   let entriesSearchQuery = '';
@@ -10059,6 +10061,9 @@ export function createUI({
             activityFilter: 'all',
             searchQuery: '',
             todayDate: todayStr,
+            selectedDate: entriesSelectedDate,
+            dateFrom: entriesDateRangeStart,
+            dateTo: entriesDateRangeEnd,
           });
       const scopedSaved = entriesDateFilter === 'all' ? state.activities : [];
       for (const actName of collectAvailableActivities(scopedEntries, scopedSaved)) {
@@ -10182,15 +10187,38 @@ export function createUI({
 
     toggleWrap.append(allBtn, todayBtn, weekBtn);
 
-    const calendarWrap = node('label', 'entries-calendar-filter');
-    calendarWrap.appendChild(node('span', 'muted', 'Afficher le jour :'));
+    const calendarWrap = node('div', 'entries-calendar-filter');
+    const calendarDayLabel = node('label', 'entries-date-filter-field');
+    calendarDayLabel.appendChild(node('span', 'muted', 'Jour :'));
     const calendarInput = document.createElement('input');
     calendarInput.type = 'date';
     calendarInput.className = 'entries-calendar-input';
     calendarInput.value = entriesSelectedDate;
     calendarInput.dataset.behaviorTarget = 'entries-calendar-date';
     calendarInput.setAttribute('aria-label', 'Choisir le jour à afficher');
-    calendarWrap.appendChild(calendarInput);
+    calendarDayLabel.appendChild(calendarInput);
+
+    const rangeStartLabel = node('label', 'entries-date-filter-field');
+    rangeStartLabel.appendChild(node('span', 'muted', 'Du :'));
+    const rangeStartInput = document.createElement('input');
+    rangeStartInput.type = 'date';
+    rangeStartInput.className = 'entries-calendar-input entries-date-range-input';
+    rangeStartInput.value = entriesDateRangeStart;
+    rangeStartInput.dataset.behaviorTarget = 'entries-date-range-start';
+    rangeStartInput.setAttribute('aria-label', 'Date de début de la période');
+    rangeStartLabel.appendChild(rangeStartInput);
+
+    const rangeEndLabel = node('label', 'entries-date-filter-field');
+    rangeEndLabel.appendChild(node('span', 'muted', 'Au :'));
+    const rangeEndInput = document.createElement('input');
+    rangeEndInput.type = 'date';
+    rangeEndInput.className = 'entries-calendar-input entries-date-range-input';
+    rangeEndInput.value = entriesDateRangeEnd;
+    rangeEndInput.dataset.behaviorTarget = 'entries-date-range-end';
+    rangeEndInput.setAttribute('aria-label', 'Date de fin de la période');
+    rangeEndLabel.appendChild(rangeEndInput);
+
+    calendarWrap.append(calendarDayLabel, rangeStartLabel, rangeEndLabel);
 
     const filterActions = node('div', 'entries-filter-meta');
     const summarySpan = node('span', 'entries-today-total muted', '');
@@ -10232,6 +10260,8 @@ export function createUI({
         searchQuery: entriesSearchQuery,
         todayDate: todayStr,
         selectedDate: entriesSelectedDate,
+        dateFrom: entriesDateRangeStart,
+        dateTo: entriesDateRangeEnd,
       });
       const hasCustomFilter = Boolean(
         entriesSearchQuery.trim()
@@ -10828,37 +10858,89 @@ export function createUI({
       entriesMilestonePhaseFilter = milestonePhaseSelect.value || 'all';
       renderEntriesList();
     });
+    function syncDateRangeInputs(changedInput = null) {
+      if (rangeStartInput.value && rangeEndInput.value && rangeStartInput.value > rangeEndInput.value) {
+        if (changedInput === rangeStartInput) {
+          rangeEndInput.value = rangeStartInput.value;
+        } else {
+          rangeStartInput.value = rangeEndInput.value;
+        }
+      }
+      rangeStartInput.max = rangeEndInput.value || '';
+      rangeEndInput.min = rangeStartInput.value || '';
+      entriesDateRangeStart = rangeStartInput.value || '';
+      entriesDateRangeEnd = rangeEndInput.value || '';
+    }
+
+    function applyDateRangeFilter(changedInput) {
+      syncDateRangeInputs(changedInput);
+      entriesSelectedDate = '';
+      calendarInput.value = '';
+      entriesDateFilter = (entriesDateRangeStart || entriesDateRangeEnd) ? 'range' : 'all';
+      rebuildActivitySelectOptions();
+      renderEntriesList();
+    }
+
     calendarInput.addEventListener('change', () => {
       entriesSelectedDate = calendarInput.value || '';
+      entriesDateRangeStart = '';
+      entriesDateRangeEnd = '';
+      rangeStartInput.value = '';
+      rangeEndInput.value = '';
+      syncDateRangeInputs();
       entriesDateFilter = entriesSelectedDate ? 'selected' : 'all';
       rebuildActivitySelectOptions();
       renderEntriesList();
     });
+    rangeStartInput.addEventListener('change', () => applyDateRangeFilter(rangeStartInput));
+    rangeEndInput.addEventListener('change', () => applyDateRangeFilter(rangeEndInput));
+    syncDateRangeInputs();
+
     allBtn.onclick = () => {
       entriesDateFilter = 'all';
       entriesSelectedDate = '';
+      entriesDateRangeStart = '';
+      entriesDateRangeEnd = '';
       calendarInput.value = '';
+      rangeStartInput.value = '';
+      rangeEndInput.value = '';
+      syncDateRangeInputs();
       rebuildActivitySelectOptions();
       renderEntriesList();
     };
     todayBtn.onclick = () => {
       entriesDateFilter = 'today';
       entriesSelectedDate = '';
+      entriesDateRangeStart = '';
+      entriesDateRangeEnd = '';
       calendarInput.value = '';
+      rangeStartInput.value = '';
+      rangeEndInput.value = '';
+      syncDateRangeInputs();
       rebuildActivitySelectOptions();
       renderEntriesList();
     };
     weekBtn.onclick = () => {
       entriesDateFilter = '7d';
       entriesSelectedDate = '';
+      entriesDateRangeStart = '';
+      entriesDateRangeEnd = '';
       calendarInput.value = '';
+      rangeStartInput.value = '';
+      rangeEndInput.value = '';
+      syncDateRangeInputs();
       rebuildActivitySelectOptions();
       renderEntriesList();
     };
     resetBtn.onclick = () => {
       entriesDateFilter = 'all';
       entriesSelectedDate = '';
+      entriesDateRangeStart = '';
+      entriesDateRangeEnd = '';
       calendarInput.value = '';
+      rangeStartInput.value = '';
+      rangeEndInput.value = '';
+      syncDateRangeInputs();
       entriesCategoryFilter = 'all';
       entriesActivityFilter = 'all';
       entriesTagFilter = 'all';
