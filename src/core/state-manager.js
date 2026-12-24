@@ -325,11 +325,12 @@ export function appReducer(state, action) {
       if (state.activeTimer && stopCurrent) {
         const prevTimer = state.activeTimer;
         const stopTs = Number.isFinite(Number(startTs)) ? Number(startTs) : Date.now();
-        const prevActiveMs = getTimerActiveMs(prevTimer, stopTs);
+        const prevEndInfo = resolveAdjustedTimerEnd(prevTimer, stopTs);
+        const prevActiveMs = getTimerActiveMs(prevTimer, prevEndInfo.endTs);
         const prevMins = Math.max(0, Math.floor(prevActiveMs / 60000));
         const prevDurationSecs = prevActiveMs > 0 ? Math.max(1, Math.floor(prevActiveMs / 1000)) : 0;
-        const prevEnd = end || startTime || formatCurrentClock();
-        const prevEndDate = prevTimer.date === (date || today()) ? prevTimer.date : (date || today());
+        const prevEnd = end || prevEndInfo.endTime;
+        const prevEndDate = prevEndInfo.endDate;
         const recordedEntry = createTimeEntry({
           id: previousEntryId || crypto.randomUUID(),
           activity: prevTimer.activity,
@@ -338,6 +339,8 @@ export function appReducer(state, action) {
           start: prevTimer.startTime,
           end: prevEnd,
           endDate: prevEndDate,
+          startTs: Number(prevTimer.startTs),
+          endTs: prevEndInfo.endTs,
           mins: prevMins,
           durationSecs: prevDurationSecs,
           viaTimer: true,
@@ -412,6 +415,8 @@ export function appReducer(state, action) {
         start: t.startTime,
         end,
         endDate,
+        startTs: Number(t.startTs),
+        endTs: effectiveEndTs,
         mins: durationMinutes,
         durationSecs,
         viaTimer: true,
@@ -551,6 +556,8 @@ export function appReducer(state, action) {
         start: target.startTime,
         end,
         endDate,
+        startTs: Number(target.startTs),
+        endTs: nowTs,
         mins: durationMinutes,
         durationSecs,
         viaTimer: true,

@@ -57,6 +57,7 @@ import {
   shiftActiveTimerEnd,
   setActiveTimerEndTime,
   resolveAdjustedTimerEnd,
+  resolveLatestChronologicalTimerEnd,
   computePauseSummary,
   resolveAdjustedTimerStart,
   formatPauseTimestamp,
@@ -2354,6 +2355,8 @@ export function createUI({
       start: t.startTime,
       end: resolvedEnd,
       endDate,
+      startTs: Number(t.startTs),
+      endTs: adjusted.endTs,
       mins: durationMinutes,
       durationSecs,
       viaTimer: true,
@@ -17027,6 +17030,8 @@ export function createUI({
         start: target.startTime,
         end,
         endDate,
+        startTs: Number(target.startTs),
+        endTs: nowTs,
         mins: durationMinutes,
         durationSecs,
         viaTimer: true,
@@ -17241,14 +17246,25 @@ export function createUI({
     const delaySecs = options?.delaySecs !== undefined
       ? Math.max(0, Math.round(Number(options.delaySecs) || 0))
       : getTimerDelaySecs();
+    const latestChronologicalEnd = (!pausedPrevious && !options?.confirmedAbandon && options?.startAtNow !== true && delaySecs === 0)
+      ? resolveLatestChronologicalTimerEnd(state.entries, nowTs, { sameDayOnly: true })
+      : null;
     const startFields = delaySecs > 0
       ? createDelayedStartFields({ nowTs, delaySecs })
-      : {
-          startTs: nowTs,
-          startTime: startTime || nowTime(),
-          date: date || today(),
-          delaySecs: 0,
-        };
+      : (latestChronologicalEnd
+          ? {
+              startTs: latestChronologicalEnd.endTs,
+              startTime: latestChronologicalEnd.startTime,
+              date: latestChronologicalEnd.date,
+              delaySecs: 0,
+              startedFromLastEnd: true,
+            }
+          : {
+              startTs: nowTs,
+              startTime: startTime || nowTime(),
+              date: date || today(),
+              delaySecs: 0,
+            });
 
     lastCompletedEndPrompt = null;
     state.activeTimer = createActiveTimer({
@@ -17282,6 +17298,7 @@ export function createUI({
       hasLocation: Boolean(state.geoTrackingEnabled),
     }));
     const delayNote = startFields.delaySecs > 0 ? ` (retard -${formatDelayLabel(startFields.delaySecs)})` : '';
+    const chronologyNote = startFields.startedFromLastEnd ? ` (début à la dernière fin : ${startFields.startTime})` : '';
     const transitionNote = pausedPrevious
       ? ` (« ${pausedPrevious.activity} » mis en pause)`
       : (stoppedPrevious
@@ -17289,8 +17306,8 @@ export function createUI({
           : '');
     errorManager.notifySuccess(
       createdActivity
-        ? `Activité « ${cleanActivity} » créée et chronomètre lancé${delayNote}${transitionNote} !`
-        : `Chronomètre lancé pour « ${cleanActivity} »${delayNote}${transitionNote}`
+        ? `Activité « ${cleanActivity} » créée et chronomètre lancé${delayNote}${chronologyNote}${transitionNote} !`
+        : `Chronomètre lancé pour « ${cleanActivity} »${delayNote}${chronologyNote}${transitionNote}`
     );
     if (!options?.keepTodayOpen) {
       entryExpandedKey = 'entry-timer';

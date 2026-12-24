@@ -3,6 +3,7 @@
  */
 
 import { normalizeLocation } from './geo/geo-location.js';
+import { parseTime } from './time.js';
 import { normalizeEntryTagRefs, TAG_PHASES } from './tags.js';
 import { MILESTONE_PHASES, normalizeEntryMilestones } from './milestones.js';
 import { normalizeReferenceLinks } from './reference-times.js';
@@ -489,6 +490,52 @@ export function setActiveTimerStartTime(timer, hhmm, nowTs = Date.now()) {
   });
 }
 
+function timestampFromLocalDateAndTime(dateValue, timeValue) {
+  const dateMatch = String(dateValue || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const minutes = parseTime(timeValue);
+  if (!dateMatch || minutes === null) return null;
+  const [, yearText, monthText, dayText] = dateMatch;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const value = new Date(year, month - 1, day, Math.floor(minutes / 60), minutes % 60, 0, 0);
+  if (value.getFullYear() !== year || value.getMonth() !== month - 1 || value.getDate() !== day) return null;
+  return value.getTime();
+}
+
+/**
+ * Finds the latest completed timer end chronologically, regardless of entry array order.
+ * Older records without endTs are reconstructed from date/endDate + end clock, including midnight rollover.
+ */
+export function resolveLatestChronologicalTimerEnd(entries = [], nowTs = Date.now(), { sameDayOnly = false } = {}) {
+  const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
+  const currentDate = formatLocalDateAndClock(safeNow).date;
+  let latest = null;
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (entry?.viaTimer !== true) continue;
+    let endTs = Number(entry.endTs);
+    if (!isPositiveTimestamp(endTs)) {
+      let endDate = entry.endDate || entry.date;
+      const startMinutes = parseTime(entry.start);
+      const endMinutes = parseTime(entry.end);
+      if (!entry.endDate && startMinutes !== null && endMinutes !== null && endMinutes < startMinutes) {
+        const base = new Date(`${endDate}T12:00:00`);
+        if (!Number.isNaN(base.getTime())) {
+          base.setDate(base.getDate() + 1);
+          endDate = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+        }
+      }
+      endTs = timestampFromLocalDateAndTime(endDate, entry.end);
+    }
+    if (!isPositiveTimestamp(endTs) || endTs > safeNow) continue;
+    const clockInfo = formatLocalDateAndClock(endTs);
+    if (sameDayOnly && clockInfo.date !== currentDate) continue;
+    if (!latest || endTs > latest.endTs) {
+      latest = { endTs, date: clockInfo.date, startTime: clockInfo.startTime, activity: String(entry.activity || ''), entryId: entry.id || null };
+    }
+  }
+  return latest;
+}
 export function resolveAdjustedTimerEnd(timer, nowTs = Date.now(), explicitEndTs = null) {
   const safeNow = Number.isFinite(Number(nowTs)) ? Number(nowTs) : Date.now();
   if (!timer || !Number.isFinite(Number(timer.startTs))) {
@@ -506,7 +553,7 @@ export function resolveAdjustedTimerEnd(timer, nowTs = Date.now(), explicitEndTs
   const pauseData = resolveTimerPauseData(timer);
   const pausedMs = pauseData.pausedMs;
   const pausedAt = pauseData.pausedAt;
-  const minEndTs = Number(timer.startTs) + pausedMs;
+  const minEndTs = pauseData.pausedAt !== null ? pauseData.pausedAt : (Number(timer.startTs) + pausedMs);
   const hasExplicit = explicitEndTs !== null && explicitEndTs !== undefined && Number.isFinite(Number(explicitEndTs));
   const hasStored = Number.isFinite(Number(timer.adjustedEndTs)) && Number(timer.adjustedEndTs) > 0;
   const rawEndTs = hasExplicit
@@ -539,11 +586,10 @@ export function shiftActiveTimerEnd(timer, deltaSecs = 0, nowTs = Date.now()) {
     return createTimerState(rest);
   }
   const shiftMs = Math.round(Number(deltaSecs) || 0) * 1000;
-  const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
-  const pausedAt = Number(timer.pausedAt);
-  const minEndTs = Number.isFinite(pausedAt) && pausedAt > 0
-    ? pausedAt
-    : Number(timer.startTs) + pausedMs;
+  const pauseData = resolveTimerPauseData(timer);
+  const minEndTs = pauseData.pausedAt !== null
+    ? pauseData.pausedAt
+    : Number(timer.startTs) + pauseData.pausedMs;
   const baseEndTs = Number.isFinite(Number(timer.adjustedEndTs)) && Number(timer.adjustedEndTs) > 0
     ? Math.min(safeNow, Number(timer.adjustedEndTs))
     : safeNow;
@@ -573,12 +619,14 @@ export function setActiveTimerEndTime(timer, hhmm, nowTs = Date.now()) {
   if (targetTs > safeNow) {
     targetTs = safeNow;
   }
-  const pausedMs = Math.max(0, Number(timer.pausedMs) || 0);
-  const minEndTs = Number(timer.startTs) + pausedMs;
+  const pauseData = resolveTimerPauseData(timer);
+  const minEndTs = pauseData.pausedAt !== null
+    ? pauseData.pausedAt
+    : Number(timer.startTs) + pauseData.pausedMs;
   if (targetTs < minEndTs) {
     targetTs = minEndTs;
   }
-  if (safeNow - targetTs < 5000) {
+  if (Math.abs(safeNow - targetTs) < 1000) {
     const { adjustedEndTs: _removed, ...rest } = timer;
     return createTimerState(rest);
   }
@@ -670,6 +718,8 @@ export function timerToEntry(timer, endTime = null, endDate = null, id = crypto.
     date: timer.date,
     start: timer.startTime,
     end: finalEndTime,
+    startTs: Number(timer.startTs),
+    endTs: adjusted.endTs,
     ...(finalEndDate ? { endDate: finalEndDate } : {}),
     mins,
     durationSecs,

@@ -8,6 +8,10 @@ import {
   elapsedMinutes,
   timerToEntry,
   resolveAdjustedTimerStart,
+  resolveAdjustedTimerEnd,
+  resolveLatestChronologicalTimerEnd,
+  shiftActiveTimerEnd,
+  setActiveTimerEndTime,
   normalizePauseHistory,
   resolveTimerPauseData,
   computePauseSummary,
@@ -77,6 +81,69 @@ describe('Pause & Resume Timer domain helpers', () => {
     expect(adjusted.hasPause).toBe(true);
     expect(elapsedMinutes(secondResume, t0 + 70 * 60_000)).toBe(45);
   });
+
+describe('Unpaused timer end adjustment and chronological continuation', () => {
+  it('lets a timer with no pause history adjust its end and persists the adjusted timestamp', () => {
+    const nowTs = new Date(2026, 11, 24, 12, 0, 0, 0).getTime();
+    const startTs = new Date(2026, 11, 24, 9, 0, 0, 0).getTime();
+    const running = createTimerState({
+      id: 'unpaused-end-adjustment',
+      activity: 'Travail',
+      categoryId: 'travail',
+      startTs,
+      startTime: '09:00',
+      date: '2026-12-24',
+    });
+
+    const shifted = shiftActiveTimerEnd(running, -60, nowTs);
+    expect(shifted.adjustedEndTs).toBe(nowTs - 60_000);
+    const resolved = resolveAdjustedTimerEnd(shifted, nowTs);
+    expect(resolved.isAdjusted).toBe(true);
+    expect(resolved.endTs).toBe(nowTs - 60_000);
+    expect(resolved.activeMs).toBe(2 * 60 * 60_000 - 60_000);
+
+    const exact = setActiveTimerEndTime(running, '11:30', nowTs);
+    expect(exact.adjustedEndTs).toBe(new Date(2026, 11, 24, 11, 30, 0, 0).getTime());
+    const entry = timerToEntry(exact, null, null, 'unpaused-adjusted-entry', null, nowTs);
+    expect(entry.end).toBe('11:30');
+    expect(entry.endDate).toBe('2026-12-24');
+    expect(entry.startTs).toBe(startTs);
+    expect(entry.endTs).toBe(exact.adjustedEndTs);
+    expect(entry.durationSecs).toBe(150 * 60);
+  });
+
+  it('selects the latest timer end chronologically, including old records across midnight', () => {
+    const nowTs = new Date(2026, 11, 24, 12, 0, 0, 0).getTime();
+    const latestTs = new Date(2026, 11, 24, 11, 45, 0, 0).getTime();
+    const earlierTs = new Date(2026, 11, 24, 10, 30, 0, 0).getTime();
+    const midnightTs = new Date(2026, 11, 24, 0, 20, 0, 0).getTime();
+    const result = resolveLatestChronologicalTimerEnd([
+      { id: 'earlier', viaTimer: true, date: '2026-12-24', start: '10:00', end: '10:30', endDate: '2026-12-24' },
+      { id: 'manual', viaTimer: false, date: '2026-12-24', start: '11:00', end: '11:59' },
+      { id: 'latest', viaTimer: true, date: '2026-12-24', start: '11:00', end: '11:45', endDate: '2026-12-24' },
+      { id: 'previous-day', viaTimer: true, date: '2026-12-23', start: '23:50', end: '00:20' },
+    ], nowTs, { sameDayOnly: true });
+
+    expect(result).toMatchObject({
+      endTs: latestTs,
+      date: '2026-12-24',
+      startTime: '11:45',
+      entryId: 'latest',
+    });
+    expect(result.endTs).toBeGreaterThan(earlierTs);
+    expect(midnightTs).toBeLessThan(earlierTs);
+  });
+
+  it('reconstructs the exact end timestamp when the entry only stores start/end clocks', () => {
+    const nowTs = new Date(2026, 11, 24, 12, 0, 0, 0).getTime();
+    const expectedTs = new Date(2026, 11, 24, 0, 20, 0, 0).getTime();
+    const result = resolveLatestChronologicalTimerEnd([
+      { id: 'overnight', viaTimer: true, date: '2026-12-23', start: '23:50', end: '00:20' },
+    ], nowTs);
+    expect(result.endTs).toBe(expectedTs);
+    expect(result.date).toBe('2026-12-24');
+  });
+});
 
 describe('Pause history normalization and exact audit trail', () => {
   it('keeps exact pause intervals and dates across midnight and multiple resumptions', () => {
@@ -459,6 +526,120 @@ describe('UI integration: pause active timer when launching another & auto-resum
       expect(app.state.activeTimer?.activity).toBe('Code Backend');
       expect(app.state.pausedTimers).toHaveLength(0);
     });
+
+    ui.destroy();
+    root.remove();
+  });
+});
+
+
+describe('UI integration: unpaused end adjustment and chronological next start', () => {
+  beforeEach(async () => {
+    await clearAllData();
+    document.body.innerHTML = '';
+  });
+
+  it('saves the adjusted finish timestamp when an unpaused timer is stopped', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const app = await createAppState();
+    const startTs = Date.now() - 30 * 60_000;
+    const startDate = new Date(startTs);
+    const date = `${startDate.getFullYear()}-${String(startDate.getMonth() + 1).padStart(2, '0')}-${String(startDate.getDate()).padStart(2, '0')}`;
+    const startTime = `${String(startDate.getHours()).padStart(2, '0')}:${String(startDate.getMinutes()).padStart(2, '0')}`;
+    app.state.activeTimer = createTimerState({
+      id: 'unpaused-ui-timer',
+      activity: 'Chrono sans pause',
+      categoryId: 'travail',
+      startTs,
+      startTime,
+      date,
+    });
+    const ui = createUI({
+      root,
+      ...app,
+      authClient: { isConfigured: () => false, signOut: async () => {} },
+    });
+
+    const adjustButton = root.querySelector('[data-end-shift-secs="-60"]');
+    expect(adjustButton).toBeTruthy();
+    expect(adjustButton.disabled).toBe(false);
+    adjustButton.click();
+
+    await vi.waitFor(() => {
+      expect(Number(app.state.activeTimer?.adjustedEndTs)).toBeGreaterThan(startTs);
+    });
+    const expectedEndTs = app.state.activeTimer.adjustedEndTs;
+    root.querySelector('[data-behavior-target="timer-stop"]').click();
+
+    await vi.waitFor(() => {
+      expect(app.state.entries.some(entry => entry.activity === 'Chrono sans pause')).toBe(true);
+    });
+    const entry = app.state.entries.find(item => item.activity === 'Chrono sans pause');
+    expect(entry.endTs).toBe(expectedEndTs);
+    expect(entry.end).toBe(new Date(expectedEndTs).toTimeString().slice(0, 5));
+
+    ui.destroy();
+    root.remove();
+  });
+
+  it('starts the next timer at the latest same-day timer end, not the newest array item', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const app = await createAppState();
+    const nowTs = Date.now();
+    const latestEndTs = nowTs - 60_000;
+    const earlierEndTs = nowTs - 10 * 60_000;
+    const latestDate = new Date(latestEndTs);
+    const date = `${latestDate.getFullYear()}-${String(latestDate.getMonth() + 1).padStart(2, '0')}-${String(latestDate.getDate()).padStart(2, '0')}`;
+    const formatClock = (ts) => {
+      const d = new Date(ts);
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    };
+    app.state.entries = [
+      {
+        id: 'older-timer-entry',
+        activity: 'Plus ancien',
+        categoryId: 'travail',
+        viaTimer: true,
+        date,
+        endDate: date,
+        start: formatClock(earlierEndTs - 20 * 60_000),
+        end: formatClock(earlierEndTs),
+        startTs: earlierEndTs - 20 * 60_000,
+        endTs: earlierEndTs,
+        mins: 20,
+      },
+      {
+        id: 'latest-timer-entry',
+        activity: 'Dernier chrono',
+        categoryId: 'travail',
+        viaTimer: true,
+        date,
+        endDate: date,
+        start: formatClock(latestEndTs - 15 * 60_000),
+        end: formatClock(latestEndTs),
+        startTs: latestEndTs - 15 * 60_000,
+        endTs: latestEndTs,
+        mins: 15,
+      },
+    ];
+    const ui = createUI({
+      root,
+      ...app,
+      authClient: { isConfigured: () => false, signOut: async () => {} },
+    });
+    const searchInput = root.querySelector('[data-behavior-target="activity-chrono-search"]');
+    searchInput.value = 'Chrono suivant';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('[data-behavior-target="search-launch-chrono-new"]').click();
+
+    await vi.waitFor(() => {
+      expect(app.state.activeTimer?.activity).toBe('Chrono suivant');
+    });
+    expect(app.state.activeTimer.startTs).toBe(latestEndTs);
+    expect(app.state.activeTimer.startTime).toBe(formatClock(latestEndTs));
+    expect(app.state.activeTimer.date).toBe(date);
 
     ui.destroy();
     root.remove();
