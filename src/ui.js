@@ -1552,6 +1552,7 @@ export function createUI({
         content: contents.content,
         startContent: contents.startContent,
         endContent: contents.endContent,
+        timerGroupId: getPausedTimerGroupId(),
         processId,
         processName,
         processRunId,
@@ -2054,6 +2055,7 @@ export function createUI({
         content: contents.content,
         startContent: contents.startContent,
         endContent: contents.endContent,
+        timerGroupId: getPausedTimerGroupId() || state.activeTimer?.timerGroupId || null,
       });
       lastCompletedEndPrompt = null;
       state.timerUpdatedAt = nowTs;
@@ -2360,6 +2362,7 @@ export function createUI({
       mins: durationMinutes,
       durationSecs,
       viaTimer: true,
+      timerGroupId: t.timerGroupId || null,
       startLocation,
       ...(Number(t.pausedMs) > 0 ? { pausedMs: Math.round(Number(t.pausedMs)) } : {}),
       ...(Array.isArray(t.pauseHistory) && t.pauseHistory.length > 0 ? { pauseHistory: t.pauseHistory } : {}),
@@ -2478,6 +2481,7 @@ export function createUI({
         content: contents.content,
         startContent: contents.startContent,
         endContent: contents.endContent,
+        timerGroupId: getPausedTimerGroupId() || state.activeTimer?.timerGroupId || null,
       });
       lastCompletedEndPrompt = null;
       state.timerUpdatedAt = nowTs;
@@ -2542,6 +2546,7 @@ export function createUI({
         content: contents.content,
         startContent: contents.startContent,
         endContent: contents.endContent,
+        timerGroupId: state.activeTimer?.timerGroupId || getPausedTimerGroupId(),
         ...(transition.nextRun?.processId ? {
           processId: transition.nextRun.processId,
           processName: transition.nextRun.processName,
@@ -2623,6 +2628,7 @@ export function createUI({
       content: contents.content,
       startContent: contents.startContent,
       endContent: contents.endContent,
+      timerGroupId: state.activeTimer?.timerGroupId || getPausedTimerGroupId(),
       ...(resumed.nextRun?.processId ? {
         processId: resumed.nextRun.processId,
         processName: resumed.nextRun.processName,
@@ -2756,6 +2762,7 @@ export function createUI({
         content: contents.content,
         startContent: contents.startContent,
         endContent: contents.endContent,
+        timerGroupId: getPausedTimerGroupId() || state.activeTimer?.timerGroupId || null,
       });
       lastCompletedEndPrompt = null;
       state.timerUpdatedAt = nowTs;
@@ -16904,13 +16911,22 @@ export function createUI({
     }
   }
 
+  function getPausedTimerGroupId() {
+    const paused = Array.isArray(state.pausedTimers) ? state.pausedTimers[0] : null;
+    return paused?.timerGroupId || paused?.id || null;
+  }
+
   function pushActiveTimerToPausedStack(nowTs = Date.now()) {
     if (!state.activeTimer) return null;
     const basePaused = pauseTimerState(state.activeTimer, nowTs);
     if (!basePaused) return null;
+    const groupedPaused = {
+      ...basePaused,
+      timerGroupId: state.activeTimer.timerGroupId || state.activeTimer.id || crypto.randomUUID(),
+    };
     const pausedItem = state.activeTemplateRun?.stepState === 'running'
-      ? { ...basePaused, pausedTemplateRun: state.activeTemplateRun }
-      : basePaused;
+      ? { ...groupedPaused, pausedTemplateRun: state.activeTemplateRun }
+      : groupedPaused;
     if (state.activeTemplateRun?.stepState === 'running') {
       state.activeTemplateRun = null;
     }
@@ -16969,6 +16985,12 @@ export function createUI({
     let pausedPrevious = null;
     if (prevActive) {
       pausedPrevious = pauseTimerState(prevActive, nowTs);
+      if (pausedPrevious) {
+        pausedPrevious = {
+          ...pausedPrevious,
+          timerGroupId: prevActive.timerGroupId || prevActive.id || crypto.randomUUID(),
+        };
+      }
       if (pausedPrevious && state.activeTemplateRun?.stepState === 'running') {
         pausedPrevious = { ...pausedPrevious, pausedTemplateRun: state.activeTemplateRun };
       }
@@ -17035,6 +17057,7 @@ export function createUI({
         mins: durationMinutes,
         durationSecs,
         viaTimer: true,
+        timerGroupId: target.timerGroupId || target.id || null,
         startLocation,
         ...(finalPauseSummary.totalPausedMs > 0 ? { pausedMs: finalPauseSummary.totalPausedMs } : {}),
         ...(closedPauseHistory.length > 0 ? { pauseHistory: closedPauseHistory } : {}),
@@ -17279,6 +17302,7 @@ export function createUI({
       tags: normalizeEntryTagRefs(options?.tags || []),
       milestones: normalizeEntryMilestones(options?.milestones || []),
       referenceLinks: normalizeReferenceLinks(options?.referenceLinks || []),
+      timerGroupId: pausedPrevious?.timerGroupId || getPausedTimerGroupId(),
     });
     state.timerUpdatedAt = nowTs;
     options?.onStarted?.();
